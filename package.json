@@ -4,10 +4,16 @@
   "private": true,
   "scripts": {
     "studio": "remotion studio src/index.ts",
-    "render": "remotion render src/index.ts FinanceVideo final.mp4 --codec=h264",
     "prezip:freeze": "python scripts/prezip/freeze_narration.py work/prezip/original_narration.txt",
     "prezip:validate": "python scripts/prezip/validate_prezip.py work/prezip",
-    "prezip:pack": "python scripts/prezip/package_prezip.py work/prezip dist/final_package.zip"
+    "prezip:pack": "python scripts/prezip/package_prezip.py work/prezip dist/final_package.zip",
+    "manifest:validate": "python scripts/validate_manifest.py work/prezip/fish_manifest.json --narration work/prezip/original_narration.txt",
+    "fish:tts": "python scripts/fish_tts.py work/prezip/fish_manifest.json --narration work/prezip/original_narration.txt --out work/p0/fish --resume",
+    "voice:process": "python scripts/process_voice.py work/p0/fish/rendered_segments.json --out-audio work/p0/final-voice.m4a --out-timing work/p0/final-timing.json --workers 4",
+    "props:build": "python -m scripts.pipeline.rendering --manifest work/prezip/fish_manifest.json --timing work/p0/final-timing.json --cards work/prezip/visual_cards.json --prezip work/prezip --voice work/p0/final-voice.m4a --public-job public/jobs/current --out work/p0/remotion-job.json",
+    "render": "remotion render src/index.ts FinanceVideo work/p0/final.mp4 --props work/p0/remotion-job.json --codec=h264 --pixel-format=yuv420p",
+    "final:validate": "python scripts/validate_final.py work/p0/final.mp4 --timing work/p0/final-timing.json --receipt work/p0/final.validation.json",
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@fontsource/noto-sans-sc": "5.3.0",

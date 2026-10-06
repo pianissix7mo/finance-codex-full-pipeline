@@ -1,0 +1,175 @@
+#!/usr/bin/env python3
+"""Production Fish segment renderer. This file never logs credentials."""
+import argparse
+from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import time
+
+import requests
+
+from validate_manifest import validate_manifest_file
+
+API_URL = "https://api.fish.audio/v1/tts"
+MODEL = "s2.1-pro-free"
+FISH_SPEED = 1.0
+CONNECT_MAX_ATTEMPTS = 3
+DEFAULT_CONCURRENCY = 4
+_SPOKEN_TWO_BLOCKING_PREFIXES = "零〇一二两三四五六七八九十百千万亿点第之"
+_SPOKEN_TWO_RE = re.compile(rf"(?<![{_SPOKEN_TWO_BLOCKING_PREFIXES}])二[ \u00a0\u3000]*(?=[百千万亿])")
+_SPOKEN_LIANG_RE = re.compile(r"两[ \u00a0\u3000]*(?=[百千万亿])")
+_LIANG_PHONEME = "<|phoneme_start|>liang3<|phoneme_end|>"
+_ARABIC_TWO_HUNDREDS_RE = re.compile(
+    r"(?<![\d.第])2(\d{2})(?![\d.])(?=\s*(?:[万亿]?(?:美元|美金|加元|加币|人民币|欧元|日元|英镑|元)|万|亿|股|家|人|辆|台|份|个|倍|基点|bps?\b))",
+    re.I,
+)
+_CHINESE_DIGITS = "零一二三四五六七八九"
+
+
+def _arabic_two_hundreds_to_chinese(match: re.Match) -> str:
+    value = int(match.group(0)); remainder = value - 200
+    if remainder == 0: return "两百"
+    tens, ones = divmod(remainder, 10)
+    if tens == 0: return "两百零" + _CHINESE_DIGITS[ones]
+    tail = "一十" if tens == 1 else _CHINESE_DIGITS[tens] + "十"
+    if ones: tail += _CHINESE_DIGITS[ones]
+    return "两百" + tail
+
+
+def normalize_spoken_two(text: str) -> str:
+    text = _ARABIC_TWO_HUNDREDS_RE.sub(_arabic_two_hundreds_to_chinese, text)
+    text = _SPOKEN_TWO_RE.sub(_LIANG_PHONEME, text)
+    return _SPOKEN_LIANG_RE.sub(_LIANG_PHONEME, text)
+
+
+def ffprobe_duration(path: Path) -> float:
+    result = subprocess.run(["ffprobe","-v","error","-show_entries","format=duration","-of","default=noprint_wrappers=1:nokey=1",str(path)], check=True, text=True, capture_output=True)
+    return float(result.stdout.strip())
+
+
+def request_headers(api_key: str) -> dict:
+    return {"Authorization": f"Bearer {api_key}", "Content-Type":"application/json", "model": MODEL}
+
+
+def request_body(text: str, reference_id: str) -> dict:
+    return {"text":normalize_spoken_two(text),"reference_id":reference_id,"format":"mp3","temperature":0.8,"top_p":0.7,
+            "prosody":{"speed":FISH_SPEED,"volume":0},"normalize":True,"latency":"normal"}
+
+
+def synthesize(text: str, api_key: str, reference_id: str, *, retry_402: bool) -> bytes:
+    headers = request_headers(api_key); body = request_body(text, reference_id)
+    response = requests.post(API_URL, headers=headers, json=body, timeout=(30,600))
+    if retry_402 and response.status_code == 402:
+        time.sleep(1); response = requests.post(API_URL, headers=headers, json=body, timeout=(30,600))
+    if response.status_code == 402:
+        raise RuntimeError("Fish Audio rejected model=s2.1-pro-free with HTTP 402")
+    response.raise_for_status(); return response.content
+
+
+def identity_for(tts_text: str, reference_id: str) -> str:
+    return hashlib.sha256(json.dumps({"text":normalize_spoken_two(tts_text),"voice":reference_id,"model":MODEL,
+        "temperature":0.8,"top_p":0.7,"speed":FISH_SPEED}, sort_keys=True).encode()).hexdigest()
+
+
+def write_segment(audio: bytes, target: Path, receipt: Path, identity: str) -> float:
+    temp = target.with_suffix(".tmp.mp3"); temp.write_bytes(audio)
+    duration = ffprobe_duration(temp)
+    if duration <= 0:
+        temp.unlink(missing_ok=True); raise RuntimeError("Fish returned empty audio")
+    temp.replace(target)
+    temp_receipt = receipt.with_suffix(".tmp")
+    temp_receipt.write_text(json.dumps({"identity":identity,"sha256":hashlib.sha256(audio).hexdigest(),"duration":duration}))
+    temp_receipt.replace(receipt); return duration
+
+
+def generate_segment(item: dict, api_key: str, reference_id: str) -> None:
+    """Retry only proven pre-connect failures; leave uncertain request markers in place."""
+    for attempt in range(1, CONNECT_MAX_ATTEMPTS + 1):
+        item["pending"].write_text(item["identity"])
+        try:
+            audio = synthesize(item["tts_text"], api_key, reference_id, retry_402=True)
+            item["duration"] = write_segment(audio,item["target"],item["receipt"],item["identity"])
+            item["status"] = "generated"; item["pending"].unlink(missing_ok=True); return
+        except requests.ConnectTimeout:
+            item["pending"].unlink(missing_ok=True)
+            if attempt == CONNECT_MAX_ATTEMPTS: raise
+            time.sleep(attempt)
+        except (requests.HTTPError, RuntimeError):
+            item["pending"].unlink(missing_ok=True); raise
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Generate ordered Fish Audio semantic segments")
+    parser.add_argument("manifest")
+    parser.add_argument("--narration", required=True)
+    parser.add_argument("--out", required=True)
+    parser.add_argument("--resume", action="store_true")
+    args = parser.parse_args()
+
+    manifest_path = Path(args.manifest)
+    if not manifest_path.is_file(): raise FileNotFoundError(manifest_path)
+    validate_manifest_file(manifest_path, Path(args.narration))
+    data = json.loads(manifest_path.read_text(encoding="utf-8")); segments = data.get("segments", [])
+    if not segments: raise ValueError("manifest must contain at least one segment")
+
+    api_key = os.getenv("FISH_AUDIO_API_KEY", "").strip(); reference_id = os.getenv("FISH_AUDIO_REFERENCE_ID", "").strip()
+    if not api_key: raise RuntimeError("FISH_AUDIO_API_KEY is required")
+    if not reference_id: raise RuntimeError("FISH_AUDIO_REFERENCE_ID is required")
+
+    out_dir = Path(args.out); out_dir.mkdir(parents=True, exist_ok=True); planned=[]
+    for index, segment in enumerate(segments):
+        tts_text = str(segment.get("tts_text", "")).strip()
+        if not tts_text: raise ValueError(f"segment {index} has empty tts_text")
+        segment_id = str(segment.get("id") or f"seg-{index+1:03d}")
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", segment_id): raise ValueError("Unsafe segment id")
+        target = out_dir / f"{index+1:03d}-{segment_id}.mp3"; receipt = target.with_suffix(".receipt.json"); pending=target.with_suffix(".pending")
+        identity = identity_for(tts_text, reference_id)
+        cached = json.loads(receipt.read_text()) if args.resume and receipt.is_file() else None
+        if cached and target.is_file() and cached.get("identity") == identity:
+            if cached.get("sha256") != hashlib.sha256(target.read_bytes()).hexdigest():
+                raise RuntimeError("Cached Fish segment changed; refusing automatic regeneration")
+            duration=ffprobe_duration(target); pending.unlink(missing_ok=True); status="cached"
+        else:
+            if pending.exists() or receipt.exists() or target.exists():
+                raise RuntimeError("Fish segment already exists or request outcome is uncertain; reconcile before retry")
+            duration=None; status="fresh"
+        planned.append({"index":index,"segment":segment,"segment_id":segment_id,"tts_text":tts_text,"target":target,"receipt":receipt,
+                        "pending":pending,"identity":identity,"duration":duration,"status":status})
+
+    fresh=[x for x in planned if x["status"]=="fresh"]
+    def generate(item):
+        started=time.monotonic(); generate_segment(item,api_key,reference_id)
+        print(f"Fish segment complete: {item['segment_id']} elapsed={time.monotonic()-started:.2f}s", flush=True); return item
+    if fresh:
+        try: requested=int(os.getenv("FISH_TTS_CONCURRENCY", str(DEFAULT_CONCURRENCY)))
+        except ValueError: requested=DEFAULT_CONCURRENCY
+        concurrency=max(1,min(4,requested,len(fresh))); errors=[]
+        with ThreadPoolExecutor(max_workers=concurrency,thread_name_prefix="fish-tts") as pool:
+            pending={pool.submit(generate,x) for x in fresh[:concurrency]}; remaining=iter(fresh[concurrency:])
+            while pending:
+                done,pending=wait(pending,return_when=FIRST_COMPLETED)
+                for future in done:
+                    try: future.result()
+                    except Exception as exc: errors.append(exc)
+                if errors:
+                    for future in pending: future.cancel()
+                    break
+                for _ in done:
+                    item=next(remaining,None)
+                    if item is not None: pending.add(pool.submit(generate,item))
+        if errors: raise errors[0]
+
+    rendered=[]
+    for item in planned:
+        rendered.append({**item["segment"],"id":item["segment_id"],"file":str(item["target"]),"raw_duration":item["duration"]})
+    result={**data,"segments":rendered,"model":MODEL}; output=out_dir/"rendered_segments.json"; tmp=output.with_suffix(".tmp.json")
+    tmp.write_text(json.dumps(result,ensure_ascii=False,separators=(",",":")),encoding="utf-8"); os.replace(tmp,output)
+    print(output); return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

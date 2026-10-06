@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Finance Long P0 Fish Manifest",
+  "type": "object",
+  "required": ["schema_version", "source_narration_sha256", "source_body_text", "closing_appended", "segments"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "source_narration_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "source_body_text": {"type": "string", "minLength": 1},
+    "closing_appended": {"const": false},
+    "segments": {
+      "type": "array",
+      "minItems": 4,
+      "items": {
+        "type": "object",
+        "required": ["id", "scene_id", "beat_index", "card_index", "display_text", "tts_text", "tts_replacements"],
+        "properties": {
+          "id": {"type": "string", "minLength": 1},
+          "scene_id": {"type": "string", "pattern": "^scene-[0-9]{3}$"},
+          "beat_index": {"type": "integer", "minimum": 1, "maximum": 4},
+          "card_index": {"type": "integer", "minimum": 1, "maximum": 4},
+          "display_text": {"type": "string", "minLength": 1},
+          "tts_text": {"type": "string", "minLength": 1},
+          "tts_replacements": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["kind", "original", "spoken"],
+              "properties": {
+                "kind": {"enum": ["pronunciation", "spoken_link"]},
+                "original": {"type": "string", "minLength": 1},
+                "spoken": {"type": "string", "minLength": 1}
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

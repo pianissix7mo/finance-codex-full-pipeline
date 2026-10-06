@@ -24,19 +24,32 @@ Never invent, infer, extrapolate, round into a different truth, or add unsupport
 
 ## Pre-ZIP execution order
 
-Read and follow `docs/PREZIP_WORKFLOW.md`.
+Read and follow `docs/PREZIP_WORKFLOW.md` and `docs/FISH_MANIFEST.md`.
 
 1. Generate one independent 16:9 Clean / Remotion background per Slide, in Slide order.
 2. Generate one independent 16:9 YouTube Thumbnail.
-3. Create authoritative `visual_cards.json` with exactly four cards per Scene.
-4. Create `long_title.txt` and `long_description.txt` (description requires at least 8 hashtags).
-5. Perform one final semantic and visual QA pass. Write `work/prezip/qa_report.json` only after the checks actually pass.
-6. Run deterministic validation:
-   `python scripts/prezip/validate_prezip.py work/prezip`
-7. Package only the allowlisted final files:
+3. In one Luna semantic pass, create authoritative `visual_cards.json` with exactly four cards per Scene, `long_title.txt`, `long_description.txt`, and task-control `fish_manifest.json` with exactly four Fish beats per Scene. `fish_manifest.json` is required for P0 validation but is never packaged into the final ZIP.
+4. Perform one final semantic and visual QA pass. Write `work/prezip/qa_report.json` only after the checks actually pass.
+5. Run deterministic validation:
+   `python scripts/prezip/validate_p0.py work/prezip`
+6. Package only the allowlisted final files:
    `python scripts/prezip/package_prezip.py work/prezip dist/final_package.zip`
 
 Do not regenerate successful images merely for aesthetics or packaging. Re-generate an image only for a clear failure: wrong aspect ratio, wrong title/text, wrong number, obvious generation failure, or severe layout violation.
+
+## P0 Long audio/render continuation
+
+After Pre-ZIP validation, the Long-only artifact chain is deterministic:
+
+`fish_manifest.json -> validate_manifest.py -> fish_tts.py -> process_voice.py -> visual_cards.py binding -> remotion-job.json -> Remotion --props -> validate_final.py`.
+
+Fish credentials are runtime environment variables only: `FISH_AUDIO_API_KEY` and `FISH_AUDIO_REFERENCE_ID`. Never hardcode, commit, or print them. Fish validation must pass before credentials are read or a request can be made.
+
+`voice-speed.json` is a persisted per-job decision. Randomize once in the range `1.080x–1.110x` to three decimals and reuse it for every retry, resume, timing rebuild, and rerender. The same speed must drive `atempo`, segment timing, and final duration.
+
+The generated `work/p0/remotion-job.json` is the production render input. Never use the dummy `src/job.ts` defaults as production input. `npm run render` must render with `--props work/p0/remotion-job.json`.
+
+Do not call Fish or upload YouTube in dry/smoke tests.
 
 ## Image rules
 
@@ -51,6 +64,8 @@ If real complete market data is not supplied, do not create charts that look lik
 Each Scene must contain exactly four cards in narration order. Card text must be one or two displayed lines only. Two-line cards use exactly one explicit `\n`. Allowed font sizes are 38, 36, 34, 32, 30, 28, 26, 24. Never use a third line, font size below 24, clipping, overflow, or cropping to make text fit. Compress copy instead while preserving numeric truth and financial meaning.
 
 Card fields are only `text`, `fontSize`, `emphasis_terms`, and `count_up`. Every emphasis term must be an exact substring of `text`.
+
+Card i binds deterministically to Fish Beat i. A model must never re-decide timing after `fish_manifest.json` is accepted.
 
 ## Narration editing
 
