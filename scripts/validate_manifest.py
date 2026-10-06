@@ -199,6 +199,7 @@ def _validate_replacements(display: str, tts: str, replacements: list[dict], seg
 
 
 def _scene_bodies(narration: str) -> list[tuple[str,str]]:
+    """Split on structural headings and return only the spoken body for each Scene."""
     matches = list(HEADING_RE.finditer(narration))
     if not matches:
         raise ValueError("narration has no Slide/Scene headings")
@@ -253,6 +254,8 @@ def validate_manifest_data(data: dict, narration_text: str, narration_sha256: st
         tts = str(seg.get("tts_text", "")).strip()
         if not display or not tts:
             raise ValueError(f"segment {seg_id} text must be nonempty")
+        if HEADING_RE.search(display) or HEADING_RE.search(tts):
+            raise ValueError(f"segment {seg_id} contains a structural Slide/Scene heading; headings are not spoken or captioned")
         if TAG_RE.search(display):
             raise ValueError(f"segment {seg_id} display_text must not contain Fish tags")
         beat_index = seg.get("beat_index")
@@ -309,7 +312,7 @@ def validate_manifest_data(data: dict, narration_text: str, narration_sha256: st
 
     return {"ok": True, "scenes": len(scenes), "segments": len(segments), "beats_per_scene": 4,
             "closing_appended": False, "body_integrity": True, "unique_segment_ids": True,
-            "fish_tags_preserved": True, "tts_equivalence_valid": True}
+            "fish_tags_preserved": True, "tts_equivalence_valid": True, "structural_headings_excluded": True}
 
 
 def validate_manifest_file(manifest_path: Path, narration_path: Path | None = None) -> dict:
