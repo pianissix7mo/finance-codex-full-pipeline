@@ -1,6 +1,8 @@
 # Finance / Tech Narration Editor Contract
 
-Use this only when the task includes drafting or editing narration before the narration is frozen for production. Once `original_narration.txt` is frozen, do not apply edits from this document to that file.
+> Historical/manual reference only. The normal production pipeline on `remotion-long-only` expects user-approved final narration and must not invoke this document as an automatic stage. Do not add `FINALIZE_NARRATION`, narration rewrite, narration polish, or equivalent controller stages. Once the user supplies the production narration, save it as `work/prezip/original_narration.txt` byte-for-byte and proceed to `FREEZE_NARRATION`.
+
+Use this document only for a separate, explicitly requested drafting/editing task outside the normal production flow. Never apply these editing rules to `work/prezip/original_narration.txt` during production.
 
 ## Goal and voice
 
