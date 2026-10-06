@@ -30,6 +30,14 @@ _ARABIC_TWO_HUNDREDS_RE = re.compile(
 _CHINESE_DIGITS = "零一二三四五六七八九"
 
 
+class FishRejected(RuntimeError):
+    """The server definitely rejected the request; no successful TTS result exists."""
+
+
+class FishUncertain(RuntimeError):
+    """The POST reached a response state that is unsafe to retry blindly."""
+
+
 def _arabic_two_hundreds_to_chinese(match: re.Match) -> str:
     value = int(match.group(0)); remainder = value - 200
     if remainder == 0: return "两百"
@@ -66,8 +74,14 @@ def synthesize(text: str, api_key: str, reference_id: str, *, retry_402: bool) -
     if retry_402 and response.status_code == 402:
         time.sleep(1); response = requests.post(API_URL, headers=headers, json=body, timeout=(30,600))
     if response.status_code == 402:
-        raise RuntimeError("Fish Audio rejected model=s2.1-pro-free with HTTP 402")
-    response.raise_for_status(); return response.content
+        raise FishRejected("Fish Audio rejected model=s2.1-pro-free with HTTP 402")
+    if response.status_code >= 500 or response.status_code in {408, 409, 425, 429}:
+        raise FishUncertain(f"Fish Audio POST returned HTTP {response.status_code}; reconcile before retry")
+    try:
+        response.raise_for_status()
+    except requests.HTTPError as exc:
+        raise FishRejected(f"Fish Audio rejected request with HTTP {response.status_code}") from exc
+    return response.content
 
 
 def identity_for(tts_text: str, reference_id: str) -> str:
@@ -87,7 +101,7 @@ def write_segment(audio: bytes, target: Path, receipt: Path, identity: str) -> f
 
 
 def generate_segment(item: dict, api_key: str, reference_id: str) -> None:
-    """Retry only proven pre-connect failures; leave uncertain request markers in place."""
+    """Retry only proven pre-connect failures; preserve uncertain POST markers for reconciliation."""
     for attempt in range(1, CONNECT_MAX_ATTEMPTS + 1):
         item["pending"].write_text(item["identity"])
         try:
@@ -98,8 +112,13 @@ def generate_segment(item: dict, api_key: str, reference_id: str) -> None:
             item["pending"].unlink(missing_ok=True)
             if attempt == CONNECT_MAX_ATTEMPTS: raise
             time.sleep(attempt)
-        except (requests.HTTPError, RuntimeError):
+        except FishRejected:
             item["pending"].unlink(missing_ok=True); raise
+        except Exception:
+            # Read/connection failures after connect, 5xx/429-style responses, and
+            # post-response decode/write failures are not proven safe to resend.
+            # Keep the identity marker so --resume refuses a blind duplicate POST.
+            raise
 
 
 def main() -> int:
