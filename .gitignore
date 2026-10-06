@@ -1,7 +1,8 @@
 .env
 node_modules/
 final.mp4
-public/jobs/current/*
+public/jobs/*
+!public/jobs/current/
 !public/jobs/current/.gitkeep
 work/
 dist/
