@@ -185,7 +185,8 @@ def _validate_replacements(display: str, tts: str, replacements: list[dict], seg
                 raise ValueError(f"segment {seg_id} spoken_link must be exact embedded 2 -> to")
         else:
             original_nums = _numeric_tokens(original)
-            if original_nums and original_nums != _numeric_tokens(spoken):
+            spoken_nums = _numeric_tokens(spoken)
+            if original_nums != spoken_nums:
                 raise ValueError(f"segment {seg_id} replacement {i} changes numeric truth: {original!r} -> {spoken!r}")
         expected = expected.replace(original, spoken, 1)
     required = _required_2_to_links(display)
