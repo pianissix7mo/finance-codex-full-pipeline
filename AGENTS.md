@@ -67,6 +67,16 @@ Card fields are only `text`, `fontSize`, `emphasis_terms`, and `count_up`. Every
 
 Card i binds deterministically to Fish Beat i. A model must never re-decide timing after `fish_manifest.json` is accepted.
 
+## Long-only controller and upload
+
+`scripts/run_long_pipeline.py` is the only controller for the experimental Long path. It uses job-local checkpoints under `work/jobs/<run_id>/pipeline_state.json`, `AUTO_CONTINUE`, output SHA validation, and `CACHED_OK` resume. It must consume the already-validated `work/prezip/` artifacts directly after packaging; never unpack `dist/final_package.zip` back into the same job.
+
+The controller does not replace model-owned Clean image, Thumbnail, semantic-package, or Pre-ZIP visual QA work. Those stages are artifact gates: when the required artifact already exists, `AUTO_CONTINUE` proceeds; when it is absent, fail closed instead of fabricating an image or rewriting metadata.
+
+Finance upload is Long-only and always `unlisted`. `scripts/publish_finance.py` may use only runtime `YOUTUBE_CLOUD_PUBLISHER_URL` and `YOUTUBE_CLOUD_PUBLISHER_KEY`. Never hardcode, commit, log, checkpoint, or echo those values. Upload requires the exact final-media validation receipt, frozen metadata from `long_title.txt` / `long_description.txt`, the validated Thumbnail, and the current final video SHA.
+
+Never blindly repeat a publisher POST. A saved confirmed receipt/attempt may be recovered; only a definite pre-POST proxy/connect failure may retry automatically. Any `request_sent`, `uncertain`, HTTP-error, or unconfirmed-response state must stop for reconciliation before another POST.
+
 ## Narration editing
 
 If the task includes drafting or editing narration before it is approved/frozen, follow `docs/NARRATION_EDITOR.md`. Once frozen, the narration is immutable for the pre-ZIP workflow.
