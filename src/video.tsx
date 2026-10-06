@@ -1,0 +1,458 @@
+import React from 'react';
+import '@fontsource/noto-sans-sc/400.css';
+import '@fontsource/noto-sans-sc/600.css';
+import '@fontsource/noto-sans-sc/700.css';
+import '@fontsource/noto-sans-sc/800.css';
+import {
+  AbsoluteFill,
+  Audio,
+  Easing,
+  Img,
+  Sequence,
+  interpolate,
+  staticFile,
+  useCurrentFrame,
+} from 'remotion';
+import type {InfoBlock, Scene, VideoJob} from './job';
+
+// Bundle the Chinese font with the Remotion app so fresh sandboxes do not
+// depend on OS-installed CJK fonts or runtime web-font downloads.
+const CJK_FONT_FAMILY = '"Noto Sans SC", sans-serif';
+
+const weightedTextUnits = (text: string): number =>
+  Array.from(text).reduce((sum, ch) => {
+    if (/\s/.test(ch)) return sum + 0.35;
+    if (/[\x00-\x7F]/.test(ch)) return sum + 0.58;
+    return sum + 1;
+  }, 0);
+
+type PanelStyle = {
+  accent: string;
+  tint: string;
+  border: string;
+};
+
+type CountSpec = {
+  start: number;
+  length: number;
+  target: number;
+  decimals: number;
+  forcePlus: boolean;
+};
+
+const NUMBER_TOKEN = /[+-]?\d[\d,]*(?:\.\d+)?/g;
+const RATIO_LINE = /^\s*[+-]?\d[\d,]*(?:\.\d+)?\s*\/\s*\d[\d,]*(?:\.\d+)?(?:\s*位)?\s*$/;
+
+const countSpecForLine = (line: string): CountSpec | null => {
+  const trimmed = line.trim();
+  if (!trimmed || /^(?:19|20)\d{2}$/.test(trimmed) || /(?:19|20)\d{2}\s*年/.test(trimmed)) return null;
+
+  const matches = Array.from(line.matchAll(NUMBER_TOKEN));
+  if (!matches.length) return null;
+  if (matches.length > 1 && !RATIO_LINE.test(trimmed)) return null;
+
+  const remainder = trimmed
+    .replace(NUMBER_TOKEN, '')
+    .replace(/[%％+\-–—/：:·×xX倍bBpPsSkKmMtT万亿兆位\s]/g, '');
+  if (matches.length === 1 && weightedTextUnits(remainder) > 3) return null;
+
+  const first = matches[0];
+  if (first.index == null) return null;
+  const raw = first[0];
+  const target = Number(raw.replace(/,/g, ''));
+  if (!Number.isFinite(target)) return null;
+
+  const decimalPart = raw.replace(/[+-]/g, '').split('.')[1] ?? '';
+  return {
+    start: first.index,
+    length: raw.length,
+    target,
+    decimals: decimalPart.length,
+    forcePlus: raw.startsWith('+'),
+  };
+};
+
+const formatAnimatedNumber = (
+  value: number,
+  decimals: number,
+  forcePlus: boolean,
+): string => {
+  const rounded = Math.abs(value).toFixed(decimals);
+  const [integerPart, decimalPart] = rounded.split('.');
+  const grouped = integerPart.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  const sign = value < 0 ? '-' : forcePlus ? '+' : '';
+  return `${sign}${grouped}${decimalPart == null ? '' : `.${decimalPart}`}`;
+};
+
+const animatedMetricText = (line: string, localFrame: number): string => {
+  const spec = countSpecForLine(line);
+  if (!spec) return line;
+
+  const progress = interpolate(localFrame, [3, 29], [0, 1], {
+    easing: Easing.out(Easing.cubic),
+    extrapolateLeft: 'clamp',
+    extrapolateRight: 'clamp',
+  });
+  const replacement = formatAnimatedNumber(spec.target * progress, spec.decimals, spec.forcePlus);
+  return `${line.slice(0, spec.start)}${replacement}${line.slice(spec.start + spec.length)}`;
+};
+
+const CARD_STACK_STYLES: PanelStyle[] = [
+  {accent: '#f4c65f', tint: 'rgba(244,198,95,0.105)', border: 'rgba(145,181,211,0.25)'},
+  {accent: '#ff6b73', tint: 'rgba(255,107,115,0.10)', border: 'rgba(145,181,211,0.25)'},
+  {accent: '#83dcff', tint: 'rgba(131,220,255,0.10)', border: 'rgba(145,181,211,0.25)'},
+  {accent: '#7be0a2', tint: 'rgba(123,224,162,0.095)', border: 'rgba(145,181,211,0.25)'},
+];
+
+type StyledRun = {
+  text: string;
+  kind: 'normal' | 'emphasis' | 'number';
+};
+
+const CARD_NUMBER_TOKEN = /[+-]?\d[\d,]*(?:\.\d+)?(?:[%％]|bps|bp|万|亿|兆|倍|财年|年|美元|人民币|元)?/gi;
+
+const styledRunsForLine = (line: string, emphasisTerms: string[]): StyledRun[] => {
+  const numberRanges = Array.from(line.matchAll(CARD_NUMBER_TOKEN))
+    .filter((match) => match.index != null)
+    .map((match) => ({start: match.index as number, end: (match.index as number) + match[0].length}));
+  const emphasisRanges: Array<{start: number; end: number}> = [];
+  for (const term of emphasisTerms) {
+    if (!term) continue;
+    let from = 0;
+    while (from < line.length) {
+      const at = line.indexOf(term, from);
+      if (at < 0) break;
+      emphasisRanges.push({start: at, end: at + term.length});
+      from = at + term.length;
+    }
+  }
+  const kindAt = (index: number): StyledRun['kind'] => {
+    if (numberRanges.some((range) => index >= range.start && index < range.end)) return 'number';
+    if (emphasisRanges.some((range) => index >= range.start && index < range.end)) return 'emphasis';
+    return 'normal';
+  };
+  const runs: StyledRun[] = [];
+  for (let i = 0; i < line.length; i += 1) {
+    const kind = kindAt(i);
+    const last = runs[runs.length - 1];
+    if (last?.kind === kind) last.text += line[i];
+    else runs.push({text: line[i], kind});
+  }
+  return runs;
+};
+
+const styledLineUnits = (line: string, emphasisTerms: string[]): number =>
+  styledRunsForLine(line, emphasisTerms).reduce((sum, run) => {
+    const multiplier = run.kind === 'number' ? 1.28 : run.kind === 'emphasis' ? 1.18 : 1;
+    return sum + weightedTextUnits(run.text) * multiplier;
+  }, 0);
+
+const fittedCardFontSize = (
+  lines: string[],
+  requested: number,
+  width: number,
+  height: number,
+  emphasisTerms: string[],
+): number => {
+  let base = Math.max(24, requested);
+  while (base >= 24) {
+    const paddingX = Math.max(36, Math.round(base * 0.46));
+    const paddingY = Math.max(22, Math.round(base * 0.32));
+    const contentWidth = Math.max(1, width - paddingX * 2);
+    const contentHeight = Math.max(1, height - paddingY * 2);
+    const maxWidth = Math.max(...lines.map((line) => styledLineUnits(line, emphasisTerms) * base * 1.02));
+    const lineHeight = base * 1.44;
+    const neededHeight = lines.length * lineHeight + Math.max(0, lines.length - 1) * Math.max(6, base * 0.10);
+    if (maxWidth <= contentWidth && neededHeight <= contentHeight) return base;
+    base -= 2;
+  }
+  return 24;
+};
+
+const clampProgress = (frame: number, start: number, end: number): number =>
+  interpolate(frame, [start, end], [0, 1], {
+    easing: Easing.out(Easing.cubic),
+    extrapolateLeft: 'clamp',
+    extrapolateRight: 'clamp',
+  });
+
+const CardStackBlock: React.FC<{block: InfoBlock; index: number}> = ({block, index}) => {
+  const frame = useCurrentFrame();
+  const textStart = block.textStartFrame;
+  const textEnd = Math.max(textStart + 1, block.textEndFrame);
+  const enterProgress = clampProgress(frame, block.enterFrame, block.enterFrame + 10);
+  const translateX = interpolate(enterProgress, [0, 1], [-120, 0], {
+    easing: Easing.out(Easing.cubic),
+    extrapolateLeft: 'clamp',
+    extrapolateRight: 'clamp',
+  });
+  const revealProgress = interpolate(frame, [textStart, textEnd], [0, 1], {
+    easing: Easing.out(Easing.cubic),
+    extrapolateLeft: 'clamp',
+    extrapolateRight: 'clamp',
+  });
+  const revealRight = Math.max(0, (1 - revealProgress) * 100);
+  const textOpacity = interpolate(revealProgress, [0, 0.16, 1], [0, 1, 1], {
+    easing: Easing.out(Easing.cubic),
+    extrapolateLeft: 'clamp',
+    extrapolateRight: 'clamp',
+  });
+  const panel = CARD_STACK_STYLES[index % CARD_STACK_STYLES.length];
+  const lines = block.text.split('\n').map((line) => line.trim()).filter(Boolean);
+  const visibleLines = lines.length ? lines : [block.text];
+  const boxHeight = block.height;
+  const baseFont = fittedCardFontSize(
+    visibleLines,
+    block.fontSize,
+    block.width,
+    boxHeight,
+    block.emphasisTerms ?? [],
+  );
+  const paddingX = Math.max(36, Math.round(baseFont * 0.46));
+  const paddingY = Math.max(22, Math.round(baseFont * 0.32));
+  const totalChars = Math.max(1, visibleLines.reduce((sum, line) => sum + Array.from(line).length, 0));
+  let globalOffset = 0;
+  let countUpUsed = false;
+
+  return (
+    <div
+      style={{
+        position: 'absolute',
+        left: block.x,
+        top: block.y,
+        width: block.width,
+        height: boxHeight,
+        boxSizing: 'border-box',
+        padding: `${paddingY}px ${paddingX}px`,
+        border: `1.25px solid ${panel.border}`,
+        borderRadius: 22,
+        background: `linear-gradient(90deg, ${panel.tint} 0%, rgba(3,16,36,0.96) 22%, rgba(1,8,20,0.97) 100%)`,
+        boxShadow: '0 12px 30px rgba(0,0,0,0.30), inset 0 1px 0 rgba(255,255,255,0.028)',
+        fontFamily: CJK_FONT_FAMILY,
+        color: 'white',
+        textShadow: '0 2px 10px rgba(0,0,0,0.58)',
+        opacity: enterProgress,
+        transform: `translateX(${translateX}px)`,
+        fontVariantNumeric: 'tabular-nums',
+        display: 'flex',
+        flexDirection: 'column',
+        justifyContent: 'center',
+        alignItems: 'flex-start',
+        overflow: 'hidden',
+      }}
+    >
+      <div
+        style={{
+          position: 'absolute',
+          left: -1.25,
+          top: -1.25,
+          bottom: -1.25,
+          width: 8,
+          borderRadius: '22px 0 0 22px',
+          background: panel.accent,
+          boxShadow: `0 0 12px ${panel.tint}`,
+        }}
+      />
+      <div
+        style={{
+          width: '100%',
+          position: 'relative',
+          zIndex: 1,
+          clipPath: `inset(0 ${revealRight}% 0 0)`,
+          opacity: textOpacity,
+        }}
+      >
+      {visibleLines.map((line, lineIndex) => {
+        const lineRuns = styledRunsForLine(line, block.emphasisTerms ?? []);
+        let runOffset = globalOffset;
+        const rendered = lineRuns.map((run, runIndex) => {
+          const chars = Array.from(run.text);
+          const startOffset = runOffset;
+          runOffset += chars.length;
+          const scale = run.kind === 'number' ? 1.28 : run.kind === 'emphasis' ? 1.18 : 1;
+          const weight = run.kind === 'normal' ? 600 : 800;
+          const color = run.kind === 'normal' ? 'rgba(250,252,255,0.98)' : panel.accent;
+          if (block.countUp && run.kind === 'number' && !countUpUsed) {
+            countUpUsed = true;
+            const runStartProgress = startOffset / totalChars;
+            const runEndProgress = Math.max(runStartProgress + 0.001, runOffset / totalChars);
+            const countProgress = interpolate(revealProgress, [runStartProgress, runEndProgress], [0, 1], {
+              easing: Easing.out(Easing.cubic),
+              extrapolateLeft: 'clamp',
+              extrapolateRight: 'clamp',
+            });
+            return (
+              <span
+                key={`${lineIndex}-${runIndex}-count`}
+                style={{
+                  opacity: 1,
+                  fontSize: baseFont * scale,
+                  fontWeight: weight,
+                  color,
+                  lineHeight: 1.08,
+                }}
+              >
+                {animatedMetricText(run.text, countProgress * 29)}
+              </span>
+            );
+          }
+          return (
+            <span
+              key={`${lineIndex}-${runIndex}`}
+              style={{
+                display: 'inline-block',
+                fontSize: baseFont * scale,
+                fontWeight: weight,
+                color,
+                lineHeight: 1.08,
+              }}
+            >
+              {run.text}
+            </span>
+          );
+        });
+        globalOffset = runOffset;
+        return (
+          <div
+            key={`${lineIndex}-${line}`}
+            style={{
+              width: '100%',
+              minHeight: baseFont * 1.36,
+              marginTop: lineIndex === 0 ? 0 : Math.max(6, Math.round(baseFont * 0.10)),
+              textAlign: 'left',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {rendered}
+          </div>
+        );
+      })}
+      </div>
+    </div>
+  );
+};
+
+const SceneVisual: React.FC<{scene: Scene}> = ({scene}) => {
+  if (scene.layoutFamily !== 'card_stack' || scene.layoutVariant !== 'long_stack' || scene.motionFamily !== 'fish_reveal') {
+    throw new Error('CARD_LAYOUT_FAMILY');
+  }
+  if (scene.blocks.length !== 4) throw new Error('CARD_COUNT');
+  scene.blocks.forEach((block, index) => {
+    if (block.x !== 20 || block.y !== [224, 392, 560, 728][index] || block.width !== 684 || block.height !== 148) {
+      throw new Error('CARD_FIXED_GEOMETRY');
+    }
+  });
+  return <>{scene.blocks.map((block, index) => <CardStackBlock key={index} block={block} index={index} />)}</>;
+};
+
+const CAPTION_MAX_CHARS = 40;
+const CAPTION_BREAK = /[。！？!?；;，,、：:]/;
+
+const splitCaption = (text: string, maxChars = CAPTION_MAX_CHARS): string[] => {
+  let remaining = Array.from(text.trim());
+  if (remaining.length <= maxChars) return [remaining.join('')];
+  const chunks: string[] = [];
+  while (remaining.length > maxChars) {
+    let cut = maxChars;
+    const preferredFloor = Math.max(1, Math.floor(maxChars * 0.55));
+    for (let i = maxChars - 1; i >= preferredFloor - 1; i -= 1) {
+      if (CAPTION_BREAK.test(remaining[i])) {
+        cut = i + 1;
+        break;
+      }
+    }
+    if (cut === maxChars) {
+      for (let i = maxChars - 1; i >= preferredFloor - 1; i -= 1) {
+        if (/\s/.test(remaining[i])) {
+          cut = i + 1;
+          break;
+        }
+      }
+    }
+    const chunk = remaining.slice(0, cut).join('').trim();
+    if (chunk) chunks.push(chunk);
+    remaining = remaining.slice(cut);
+    while (remaining.length && /\s/.test(remaining[0])) remaining = remaining.slice(1);
+  }
+  const tail = remaining.join('').trim();
+  if (tail) chunks.push(tail);
+  return chunks;
+};
+
+const captionChunkForFrame = (
+  text: string,
+  frame: number,
+  startFrame: number,
+  endFrame: number,
+): string => {
+  const chunks = splitCaption(text);
+  if (chunks.length <= 1) return chunks[0] ?? '';
+  const weights = chunks.map((chunk) => Math.max(1, Array.from(chunk).length));
+  const total = weights.reduce((sum, value) => sum + value, 0);
+  const duration = Math.max(1, endFrame - startFrame);
+  const progress = Math.min(0.999999, Math.max(0, (frame - startFrame) / duration));
+  const target = progress * total;
+  let accumulated = 0;
+  for (let i = 0; i < chunks.length; i += 1) {
+    accumulated += weights[i];
+    if (target < accumulated) return chunks[i];
+  }
+  return chunks[chunks.length - 1];
+};
+
+const CaptionLayer: React.FC<{captions: VideoJob['captions']}> = ({captions}) => {
+  const frame = useCurrentFrame();
+  const active = captions.find((c) => frame >= c.startFrame && frame < c.endFrame);
+  if (!active) return null;
+  const visibleText = captionChunkForFrame(active.text, frame, active.startFrame, active.endFrame);
+
+  return (
+    <div
+      style={{
+        position: 'absolute',
+        left: 130,
+        right: 130,
+        bottom: 44,
+        minHeight: 88,
+        maxHeight: 116,
+        overflow: 'hidden',
+        display: 'flex',
+        justifyContent: 'center',
+        alignItems: 'center',
+        textAlign: 'center',
+        fontFamily: CJK_FONT_FAMILY,
+        fontSize: 40,
+        fontWeight: 600,
+        lineHeight: 1.35,
+        color: 'white',
+        textShadow: '-2px -2px 2px #000, 2px -2px 2px #000, -2px 2px 2px #000, 2px 2px 2px #000',
+      }}
+    >
+      {visibleText}
+    </div>
+  );
+};
+
+export const FinanceVideo: React.FC<VideoJob> = ({audio, scenes, captions}) => {
+  return (
+    <AbsoluteFill style={{backgroundColor: '#000'}}>
+      <Audio src={staticFile(audio)} />
+      {scenes.map((scene, index) => (
+        <Sequence
+          key={`${scene.background}-${index}`}
+          from={scene.startFrame}
+          durationInFrames={scene.durationInFrames}
+        >
+          <AbsoluteFill style={{backgroundColor: '#000'}}>
+            <Img
+              src={staticFile(scene.background)}
+              style={{width: '100%', height: '100%', objectFit: 'contain'}}
+            />
+            <SceneVisual scene={scene} />
+          </AbsoluteFill>
+        </Sequence>
+      ))}
+      <CaptionLayer captions={captions} />
+    </AbsoluteFill>
+  );
+};
