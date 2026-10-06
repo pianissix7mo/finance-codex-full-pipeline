@@ -2,12 +2,13 @@
 from __future__ import annotations
 
 import copy
-import math
+import re
 
 from .io import Blocked, read_json
 
 GEOMETRY = ((20,224,684,148),(20,392,684,148),(20,560,684,148),(20,728,684,148))
 ALLOWED_FONTS = (38,36,34,32,30,28,26,24)
+NUMBER_TOKEN_RE = re.compile(r"[+-]?\d[\d,]*(?:\.\d+)?(?:[%％]|bps|bp|万|亿|兆|倍|财年|年|美元|人民币|元)?", re.I)
 
 
 def load_visual_cards(path, scene_ids):
@@ -38,16 +39,46 @@ def load_visual_cards(path, scene_ids):
     return data
 
 
+def _weighted_units(text: str) -> float:
+    return sum(.35 if ch.isspace() else .58 if ord(ch) <= 0x7F else 1.0 for ch in text)
+
+
+def _styled_units(line: str, emphasis_terms: list[str]) -> float:
+    number_ranges = [(match.start(), match.end()) for match in NUMBER_TOKEN_RE.finditer(line)]
+    emphasis_ranges: list[tuple[int, int]] = []
+    for term in emphasis_terms:
+        start = 0
+        while True:
+            at = line.find(term, start)
+            if at < 0:
+                break
+            emphasis_ranges.append((at, at + len(term)))
+            start = at + len(term)
+
+    total = 0.0
+    for index, ch in enumerate(line):
+        if any(a <= index < b for a, b in number_ranges):
+            scale = 1.28
+        elif any(a <= index < b for a, b in emphasis_ranges):
+            scale = 1.18
+        else:
+            scale = 1.0
+        total += _weighted_units(ch) * scale
+    return total
+
+
 def _fit(card):
+    """Use the same width/height estimate as Pre-ZIP validation and the renderer."""
     lines = card['text'].split('\n')
+    emphasis = card['emphasis_terms']
     for font in [f for f in ALLOWED_FONTS if f <= card['fontSize']]:
         px = max(36, round(font * .46))
         py = max(22, round(font * .32))
         width = 684 - 2 * px
         height = 148 - 2 * py
-        units = max(sum(.35 if ch.isspace() else .58 if ord(ch) < 128 else 1.0 for ch in line) for line in lines)
-        needed = len(lines) * font * 1.44 + max(0, len(lines)-1) * max(6, font*.10)
-        if units * font * 1.28 <= width and needed <= height:
+        needed_width = max(_styled_units(line, emphasis) * font * 1.02 for line in lines)
+        needed_height = len(lines) * font * 1.44 + max(0, len(lines)-1) * max(6, font*.10)
+        if needed_width <= width and needed_height <= height:
             return font
     raise Blocked('CARD_TEXT_OVERFLOW', 'Authoritative copy does not fit at >=24px in two lines')
 
