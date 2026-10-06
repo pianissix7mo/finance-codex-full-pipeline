@@ -9,7 +9,7 @@ import sys
 
 try:
     from PIL import Image
-except ImportError:  # pragma: no cover
+except ImportError:  # Pillow is used only for compression, never visual generation.
     Image = None
 
 LIMIT = 2 * 1024 * 1024
@@ -28,7 +28,7 @@ def main() -> int:
         print(source)
         return 0
     if Image is None:
-        print("ERROR: Pillow is required; run pip install -r requirements.txt", file=sys.stderr)
+        print("ERROR: Pillow is required for compression (install Pillow); do not redesign the Thumbnail", file=sys.stderr)
         return 2
 
     try:
@@ -40,7 +40,7 @@ def main() -> int:
         print(f"ERROR: cannot open thumbnail: {exc}", file=sys.stderr)
         return 2
 
-    # First try a format-native optimization. Pixel dimensions and composition are unchanged.
+    # First try format-native optimization. Dimensions and composition remain unchanged.
     native_tmp = source.with_name(source.stem + ".optimized" + source.suffix.lower())
     try:
         save_kwargs = {"optimize": True}
@@ -57,7 +57,7 @@ def main() -> int:
         if native_tmp.exists():
             native_tmp.unlink()
 
-    # If native optimization is insufficient, convert compression format only. Do not resize/crop.
+    # If native optimization is insufficient, change compression format only. Never resize/crop.
     target = source.with_name("thumbnail.webp")
     for quality in (95, 92, 90, 88, 85, 82, 80, 76, 72, 68):
         tmp = target.with_name("thumbnail.tmp.webp")
