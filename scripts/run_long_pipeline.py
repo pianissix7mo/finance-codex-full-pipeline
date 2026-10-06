@@ -1,207 +1,596 @@
 #!/usr/bin/env python3
 """Long-only Finance orchestrator: checkpointed AUTO_CONTINUE through safe unlisted upload."""
 from __future__ import annotations
-import argparse, json, re, subprocess, sys, time, uuid
+
+import argparse
+import json
+import subprocess
+import sys
+import time
+import uuid
 from pathlib import Path
 
-ROOT=Path(__file__).resolve().parents[1]
-if str(ROOT) not in sys.path: sys.path.insert(0,str(ROOT))
-from scripts.publish_finance import UploadBlocked,UploadUncertain,canonical_sha256,publish_long,sha256,write_json_atomic
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
-STAGES=['PREFLIGHT','FREEZE_NARRATION','GENERATE_CLEAN_IMAGES','GENERATE_THUMBNAIL','SEMANTIC_PACKAGE','PREZIP_QA','PREZIP_VALIDATE','PREZIP_PACKAGE','VALIDATE_FISH_MANIFEST','FISH_AUDIO','PROCESS_VOICE','BIND_CARDS','PREPARE_REMOTION','RENDER','VALIDATE_FINAL_MEDIA','FINAL_VISUAL_QA','MATERIALIZE_METADATA','UPLOAD_LONG','COMPLETE']
-IMAGE_EXTS={'.png','.jpg','.jpeg','.webp'}
+from scripts.final_visual_qa import build_evidence, sha256 as qa_sha256, validate_model_receipt
+from scripts.publish_finance import UploadBlocked, UploadUncertain, canonical_sha256, publish_long, sha256, write_json_atomic
+
+STAGES = [
+    "PREFLIGHT", "FREEZE_NARRATION", "GENERATE_CLEAN_IMAGES", "GENERATE_THUMBNAIL", "SEMANTIC_PACKAGE",
+    "PREZIP_QA", "PREZIP_VALIDATE", "PREZIP_PACKAGE", "VALIDATE_FISH_MANIFEST", "FISH_AUDIO", "PROCESS_VOICE",
+    "BIND_CARDS", "PREPARE_REMOTION", "RENDER", "VALIDATE_FINAL_MEDIA", "FINAL_VISUAL_QA",
+    "MATERIALIZE_METADATA", "UPLOAD_LONG", "COMPLETE",
+]
+IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
+
 
 class PipelineBlocked(RuntimeError):
-    def __init__(self,code,message,stage=None): super().__init__(f'{code}: {message}'); self.code=code; self.message=message; self.stage=stage
+    def __init__(self, code, message, stage=None):
+        super().__init__(f"{code}: {message}")
+        self.code = code
+        self.message = message
+        self.stage = stage
 
-def emit(marker,**data): print('[LONG] '+marker+(' '+json.dumps(data,ensure_ascii=False,separators=(',',':')) if data else ''),flush=True)
-def ref(root,p):
-    p=Path(p).resolve()
-    try:return p.relative_to(root.resolve()).as_posix()
-    except ValueError:return str(p)
-def resolve(root,v):
-    p=Path(v); return p if p.is_absolute() else root/p
-def narration(prezip): return prezip/'original_narration.txt'
-def run(cmd,root): subprocess.run(cmd,cwd=root,check=True)
-def save(path,state): state['updated_at']=time.time(); write_json_atomic(path,state)
-def fingerprint(root,prezip,nsha): return canonical_sha256({'prezip':ref(root,prezip),'narration_sha256':nsha})
 
-def create_initial_state(root,prezip,run_id=None):
-    n=narration(prezip)
-    if not n.is_file(): raise PipelineBlocked('NARRATION_MISSING',str(n),0)
-    nsha=sha256(n); rid=run_id or time.strftime('%Y%m%dT%H%M%SZ',time.gmtime())+'-'+nsha[:8]+'-'+uuid.uuid4().hex[:6]
-    job=root/'work/jobs'/rid; sp=job/'pipeline_state.json'
-    if sp.exists(): raise PipelineBlocked('RUN_ID_EXISTS',str(sp),0)
-    state={'schema_version':1,'run_id':rid,'input_fingerprint':fingerprint(root,prezip,nsha),'prezip_dir':ref(root,prezip),'narration_sha256':nsha,'stages':{},'fish_state':{},'persisted_voice_speed':None,'final_video_sha256':None,'metadata_sha256':None,'upload_attempt_state':None,'upload_receipt':None,'terminal_status':'running','created_at':time.time()}
-    job.mkdir(parents=True,exist_ok=True); save(sp,state); return state,sp
+def emit(marker, **data):
+    print("[LONG] " + marker + (" " + json.dumps(data, ensure_ascii=False, separators=(",", ":")) if data else ""), flush=True)
 
-def load_resume_state(root,sp,prezip_override=None):
-    if not sp.is_file(): raise PipelineBlocked('STATE_MISSING',str(sp))
-    s=json.loads(sp.read_text(encoding='utf-8'))
-    if s.get('schema_version')!=1 or not s.get('run_id'): raise PipelineBlocked('STATE_INVALID','malformed checkpoint')
-    if sp.resolve()!=(root/'work/jobs'/str(s['run_id'])/'pipeline_state.json').resolve(): raise PipelineBlocked('STATE_PATH_MISMATCH','state must be job-local')
-    p=resolve(root,s.get('prezip_dir','work/prezip')).resolve()
-    if prezip_override is not None and prezip_override.resolve()!=p: raise PipelineBlocked('RESUME_PREZIP_MISMATCH','prezip differs from checkpoint')
-    n=narration(p)
-    if not n.is_file() or sha256(n)!=s.get('narration_sha256') or fingerprint(root,p,sha256(n))!=s.get('input_fingerprint'): raise PipelineBlocked('INPUT_CHANGED','narration/input fingerprint changed')
-    return s,p
 
-def out_records(root,paths):
-    rows=[]
-    for p in paths:
-        if not p.is_file(): raise PipelineBlocked('STAGE_OUTPUT_MISSING',str(p))
-        rows.append({'path':ref(root,p),'sha256':sha256(p),'size':p.stat().st_size})
+def ref(root, path):
+    path = Path(path).resolve()
+    try:
+        return path.relative_to(root.resolve()).as_posix()
+    except ValueError:
+        return str(path)
+
+
+def resolve(root, value):
+    path = Path(value)
+    return path if path.is_absolute() else root / path
+
+
+def narration(prezip):
+    return prezip / "original_narration.txt"
+
+
+def run(command, root):
+    subprocess.run(command, cwd=root, check=True)
+
+
+def save(path, state):
+    state["updated_at"] = time.time()
+    write_json_atomic(path, state)
+
+
+def fingerprint(root, prezip, narration_sha):
+    return canonical_sha256({"prezip": ref(root, prezip), "narration_sha256": narration_sha})
+
+
+def create_initial_state(root, prezip, run_id=None):
+    source = narration(prezip)
+    if not source.is_file():
+        raise PipelineBlocked("NARRATION_MISSING", str(source), 0)
+    narration_sha = sha256(source)
+    rid = run_id or time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()) + "-" + narration_sha[:8] + "-" + uuid.uuid4().hex[:6]
+    job = root / "work/jobs" / rid
+    state_path = job / "pipeline_state.json"
+    if state_path.exists():
+        raise PipelineBlocked("RUN_ID_EXISTS", str(state_path), 0)
+    state = {
+        "schema_version": 1,
+        "run_id": rid,
+        "input_fingerprint": fingerprint(root, prezip, narration_sha),
+        "prezip_dir": ref(root, prezip),
+        "narration_sha256": narration_sha,
+        "stages": {},
+        "fish_state": {},
+        "persisted_voice_speed": None,
+        "final_video_sha256": None,
+        "metadata_sha256": None,
+        "upload_attempt_state": None,
+        "upload_receipt": None,
+        "terminal_status": "running",
+        "created_at": time.time(),
+    }
+    job.mkdir(parents=True, exist_ok=True)
+    save(state_path, state)
+    return state, state_path
+
+
+def load_resume_state(root, state_path, prezip_override=None):
+    if not state_path.is_file():
+        raise PipelineBlocked("STATE_MISSING", str(state_path))
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    if state.get("schema_version") != 1 or not state.get("run_id"):
+        raise PipelineBlocked("STATE_INVALID", "malformed checkpoint")
+    if state_path.resolve() != (root / "work/jobs" / str(state["run_id"]) / "pipeline_state.json").resolve():
+        raise PipelineBlocked("STATE_PATH_MISMATCH", "state must be job-local")
+    prezip = resolve(root, state.get("prezip_dir", "work/prezip")).resolve()
+    if prezip_override is not None and prezip_override.resolve() != prezip:
+        raise PipelineBlocked("RESUME_PREZIP_MISMATCH", "prezip differs from checkpoint")
+    source = narration(prezip)
+    if (
+        not source.is_file()
+        or sha256(source) != state.get("narration_sha256")
+        or fingerprint(root, prezip, sha256(source)) != state.get("input_fingerprint")
+    ):
+        raise PipelineBlocked("INPUT_CHANGED", "narration/input fingerprint changed")
+    return state, prezip
+
+
+def out_records(root, paths):
+    rows = []
+    for path in paths:
+        if not path.is_file():
+            raise PipelineBlocked("STAGE_OUTPUT_MISSING", str(path))
+        rows.append({"path": ref(root, path), "sha256": sha256(path), "size": path.stat().st_size})
     return rows
-def record_stage(root,s,sp,n,paths): s['stages'][str(n)]={'name':STAGES[n],'status':'completed','outputs':out_records(root,paths),'completed_at':time.time()}; save(sp,s)
-def mark(s,sp,n,status,**extra): s['stages'][str(n)]={**s['stages'].get(str(n),{}),'name':STAGES[n],'status':status,**extra}; save(sp,s)
-def cached_stage_ok(root,s,n):
-    r=s.get('stages',{}).get(str(n))
-    if not isinstance(r,dict) or r.get('status')!='completed': return False
-    for x in r.get('outputs',[]):
-        p=resolve(root,x['path'])
-        if not p.is_file() or sha256(p)!=x['sha256']: raise PipelineBlocked('CHECKPOINT_OUTPUT_CHANGED',f'{STAGES[n]}: {p}',n)
+
+
+def record_stage(root, state, state_path, number, paths):
+    state["stages"][str(number)] = {
+        "name": STAGES[number], "status": "completed", "outputs": out_records(root, paths), "completed_at": time.time()
+    }
+    save(state_path, state)
+
+
+def mark(state, state_path, number, status, **extra):
+    state["stages"][str(number)] = {**state["stages"].get(str(number), {}), "name": STAGES[number], "status": status, **extra}
+    save(state_path, state)
+
+
+def cached_stage_ok(root, state, number):
+    record = state.get("stages", {}).get(str(number))
+    if not isinstance(record, dict) or record.get("status") != "completed":
+        return False
+    for item in record.get("outputs", []):
+        path = resolve(root, item["path"])
+        if not path.is_file() or sha256(path) != item["sha256"]:
+            raise PipelineBlocked("CHECKPOINT_OUTPUT_CHANGED", f"{STAGES[number]}: {path}", number)
     return True
 
-def source_lock(prezip):
-    p=prezip/'source_lock.json'
-    if not p.is_file(): raise PipelineBlocked('SOURCE_LOCK_MISSING',str(p))
-    return json.loads(p.read_text(encoding='utf-8'))
-def clean_images(prezip):
-    count=int(source_lock(prezip).get('slide_count',0)); out=[]
-    if count<1: raise PipelineBlocked('SOURCE_LOCK_INVALID','slide_count')
-    for i in range(1,count+1):
-        m=[prezip/f'clean_scene_{i:03d}{e}' for e in ('.png','.jpg','.jpeg','.webp')]; m=[p for p in m if p.is_file()]
-        if len(m)!=1: raise PipelineBlocked('MODEL_ARTIFACT_REQUIRED',f'clean_scene_{i:03d}',2)
-        out+=m
-    return out
-def thumbnail(prezip):
-    m=[p for p in prezip.iterdir() if p.is_file() and p.stem.casefold()=='thumbnail' and p.suffix.casefold() in IMAGE_EXTS]
-    if len(m)!=1: raise PipelineBlocked('MODEL_ARTIFACT_REQUIRED','exactly one thumbnail required',3)
-    return m[0]
-def semantic_files(prezip):
-    ps=[prezip/x for x in ('visual_cards.json','long_title.txt','long_description.txt','fish_manifest.json')]; missing=[p.name for p in ps if not p.is_file()]
-    if missing: raise PipelineBlocked('MODEL_ARTIFACT_REQUIRED',','.join(missing),4)
-    return ps
-def prezip_snapshot(prezip):
-    ps=[narration(prezip),prezip/'source_lock.json',*clean_images(prezip),thumbnail(prezip),prezip/'visual_cards.json',prezip/'long_title.txt',prezip/'long_description.txt',prezip/'qa_report.json']
-    return {p.name:sha256(p) for p in ps}
 
-def stage(root,prezip,job,s,sp,n):
-    py=sys.executable
-    if n==0:
-        req=['scripts/prezip/freeze_narration.py','scripts/prezip/validate_prezip.py','scripts/prezip/package_prezip.py','scripts/validate_manifest.py','scripts/fish_tts.py','scripts/process_voice.py','scripts/validate_final.py']
-        missing=[x for x in req if not (root/x).is_file()]
-        if missing: raise PipelineBlocked('CORE_FILE_MISSING',','.join(missing),0)
+def source_lock(prezip):
+    path = prezip / "source_lock.json"
+    if not path.is_file():
+        raise PipelineBlocked("SOURCE_LOCK_MISSING", str(path))
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def clean_images(prezip):
+    count = int(source_lock(prezip).get("slide_count", 0))
+    if count < 1:
+        raise PipelineBlocked("SOURCE_LOCK_INVALID", "slide_count")
+    output = []
+    for index in range(1, count + 1):
+        matches = [prezip / f"clean_scene_{index:03d}{ext}" for ext in (".png", ".jpg", ".jpeg", ".webp")]
+        matches = [path for path in matches if path.is_file()]
+        if len(matches) != 1:
+            raise PipelineBlocked("MODEL_ARTIFACT_REQUIRED", f"clean_scene_{index:03d}", 2)
+        output.extend(matches)
+    return output
+
+
+def thumbnail(prezip):
+    matches = [p for p in prezip.iterdir() if p.is_file() and p.stem.casefold() == "thumbnail" and p.suffix.casefold() in IMAGE_EXTS]
+    if len(matches) != 1:
+        raise PipelineBlocked("MODEL_ARTIFACT_REQUIRED", "exactly one thumbnail required", 3)
+    return matches[0]
+
+
+def semantic_files(prezip):
+    paths = [prezip / name for name in ("visual_cards.json", "long_title.txt", "long_description.txt", "fish_manifest.json")]
+    missing = [path.name for path in paths if not path.is_file()]
+    if missing:
+        raise PipelineBlocked("MODEL_ARTIFACT_REQUIRED", ",".join(missing), 4)
+    return paths
+
+
+def prezip_snapshot(prezip):
+    paths = [
+        narration(prezip), prezip / "source_lock.json", *clean_images(prezip), thumbnail(prezip),
+        prezip / "visual_cards.json", prezip / "long_title.txt", prezip / "long_description.txt", prezip / "qa_report.json",
+    ]
+    return {path.name: sha256(path) for path in paths}
+
+
+def _visual_evidence_current(evidence_path: Path, video: Path, props: Path) -> bool:
+    if not evidence_path.is_file():
+        return False
+    try:
+        data = json.loads(evidence_path.read_text(encoding="utf-8"))
+        if data.get("ok") is not True or data.get("final_mp4_sha256") != qa_sha256(video) or data.get("remotion_job_sha256") != qa_sha256(props):
+            return False
+        for row in data.get("scenes", []):
+            frame = Path(str(row.get("evidence_path", "")))
+            if not frame.is_absolute():
+                frame = evidence_path.parent / frame
+            if not frame.is_file() or qa_sha256(frame) != row.get("evidence_sha256"):
+                return False
+        return True
+    except Exception:
+        return False
+
+
+def _single_changed_output(root: Path, state: dict, stage_number: int, allowed_name: str, current_paths: list[Path]) -> None:
+    previous = state.get("stages", {}).get(str(stage_number), {})
+    old = {Path(item["path"]).name: item["sha256"] for item in previous.get("outputs", [])}
+    current = {path.name: sha256(path) for path in current_paths}
+    if set(old) != set(current):
+        raise PipelineBlocked("TARGETED_REPAIR_SCOPE", "repair changed the producing stage file set")
+    changed = [name for name in current if current[name] != old[name]]
+    if changed != [allowed_name]:
+        raise PipelineBlocked("TARGETED_REPAIR_SCOPE", f"expected only {allowed_name} to change; changed={changed}")
+
+
+def _invalidate_records(root: Path, state: dict, stages: list[int]) -> None:
+    if state.get("stages", {}).get("17", {}).get("status") == "completed":
+        raise PipelineBlocked("ALREADY_UPLOADED_REPAIR_FORBIDDEN", "do not automatically replace a confirmed YouTube upload")
+    attempt = state.get("upload_attempt_state")
+    if isinstance(attempt, dict) and attempt.get("status") not in {None, "transport_not_sent"}:
+        raise PipelineBlocked("UPLOAD_RECONCILE_BEFORE_REPAIR", "publisher request state is not safe for media mutation")
+    for number in stages:
+        record = state.get("stages", {}).pop(str(number), None)
+        if not isinstance(record, dict):
+            continue
+        for item in record.get("outputs", []):
+            path = resolve(root, item["path"])
+            if path.is_file() and path.is_relative_to(root / "work/jobs"):
+                path.unlink(missing_ok=True)
+    state["terminal_status"] = "running"
+
+
+def apply_targeted_scene_repair(root: Path, state: dict, state_path: Path, prezip: Path, scene_id: str, kind: str) -> None:
+    if not scene_id.startswith("scene-") or not scene_id[6:].isdigit():
+        raise PipelineBlocked("SCENE_ID", "repair scene must look like scene-001")
+    index = int(scene_id[6:])
+    if index < 1 or index > int(source_lock(prezip).get("slide_count", 0)):
+        raise PipelineBlocked("SCENE_ID", "repair scene is outside source_lock")
+    if kind == "background":
+        current = clean_images(prezip)
+        target = next((path.name for path in current if path.stem == f"clean_scene_{index:03d}"), None)
+        if target is None:
+            raise PipelineBlocked("TARGETED_REPAIR_SCOPE", "repaired background is missing")
+        _single_changed_output(root, state, 2, target, current)
+        record_stage(root, state, state_path, 2, current)
+        _invalidate_records(root, state, [5, 6, 7, 12, 13, 14, 15, 17, 18])
+    elif kind == "cards":
+        current = semantic_files(prezip)
+        _single_changed_output(root, state, 4, "visual_cards.json", current)
+        record_stage(root, state, state_path, 4, current)
+        _invalidate_records(root, state, [5, 6, 7, 11, 12, 13, 14, 15, 17, 18])
+    elif kind == "render":
+        _invalidate_records(root, state, [13, 14, 15, 17, 18])
+    else:
+        raise PipelineBlocked("REPAIR_KIND", "repair kind must be background, cards, or render")
+    state["targeted_repair"] = {"scene_id": scene_id, "kind": kind, "applied_at": time.time()}
+    save(state_path, state)
+
+
+def stage(root, prezip, job, state, state_path, number):
+    py = sys.executable
+    if number == 0:
+        required = [
+            "scripts/prezip/freeze_narration.py", "scripts/prezip/validate_prezip.py", "scripts/prezip/package_prezip.py",
+            "scripts/validate_manifest.py", "scripts/fish_tts.py", "scripts/process_voice.py", "scripts/validate_final.py",
+            "scripts/final_visual_qa.py", "scripts/publish_finance.py", "scripts/pipeline/rendering.py",
+            "scripts/remotion_network_compat.cjs", "package.json",
+        ]
+        missing = [name for name in required if not (root / name).is_file()]
+        if missing:
+            raise PipelineBlocked("CORE_FILE_MISSING", ",".join(missing), 0)
         return []
-    if n==1: run([py,str(root/'scripts/prezip/freeze_narration.py'),str(narration(prezip))],root); return [prezip/'source_lock.json']
-    if n==2:return clean_images(prezip)
-    if n==3:return [thumbnail(prezip)]
-    if n==4:return semantic_files(prezip)
-    if n==5:
-        q=prezip/'qa_report.json'
-        if not q.is_file(): raise PipelineBlocked('MODEL_ARTIFACT_REQUIRED','qa_report.json',5)
-        d=json.loads(q.read_text(encoding='utf-8'))
-        if d.get('schema_version')!=1 or any(v!='passed' for k,v in d.items() if k!='schema_version'): raise PipelineBlocked('PREZIP_QA_FAILED','qa_report not fully passed',5)
-        return [q]
-    if n==6:
-        run([py,str(root/'scripts/prezip/validate_prezip.py'),str(prezip)],root); r=job/'prezip-validation.json'; snap=prezip_snapshot(prezip)
-        write_json_atomic(r,{'ok':True,'narration_sha256':sha256(narration(prezip)),'thumbnail_sha256':sha256(thumbnail(prezip)),'snapshot':snap,'snapshot_sha256':canonical_sha256(snap)}); return [r]
-    if n==7:
-        z=root/'dist/final_package.zip'; run([py,str(root/'scripts/prezip/package_prezip.py'),str(prezip),str(z)],root); r=job/'prezip-package.json'
-        write_json_atomic(r,{'ok':True,'zip_path':ref(root,z),'zip_sha256':sha256(z),'prezip_validation_sha256':sha256(job/'prezip-validation.json'),'consumption_source':ref(root,prezip),'zip_reextracted':False}); return [z,r]
-    if n==8:
+    if number == 1:
+        run([py, str(root / "scripts/prezip/freeze_narration.py"), str(narration(prezip))], root)
+        return [prezip / "source_lock.json"]
+    if number == 2:
+        return clean_images(prezip)
+    if number == 3:
+        return [thumbnail(prezip)]
+    if number == 4:
+        return semantic_files(prezip)
+    if number == 5:
+        report = prezip / "qa_report.json"
+        if not report.is_file():
+            raise PipelineBlocked("MODEL_ARTIFACT_REQUIRED", "qa_report.json must be completed inside Pass 1", 5)
+        data = json.loads(report.read_text(encoding="utf-8"))
+        if data.get("schema_version") != 1 or any(value != "passed" for key, value in data.items() if key != "schema_version"):
+            raise PipelineBlocked("PREZIP_QA_FAILED", "qa_report not fully passed", 5)
+        return [report]
+    if number == 6:
+        run([py, str(root / "scripts/prezip/validate_prezip.py"), str(prezip)], root)
+        receipt = job / "prezip-validation.json"
+        snapshot = prezip_snapshot(prezip)
+        write_json_atomic(receipt, {
+            "ok": True, "narration_sha256": sha256(narration(prezip)), "thumbnail_sha256": sha256(thumbnail(prezip)),
+            "snapshot": snapshot, "snapshot_sha256": canonical_sha256(snapshot),
+        })
+        return [receipt]
+    if number == 7:
+        archive = root / "dist/final_package.zip"
+        run([py, str(root / "scripts/prezip/package_prezip.py"), str(prezip), str(archive)], root)
+        receipt = job / "prezip-package.json"
+        write_json_atomic(receipt, {
+            "ok": True, "zip_path": ref(root, archive), "zip_sha256": sha256(archive),
+            "prezip_validation_sha256": sha256(job / "prezip-validation.json"), "consumption_source": ref(root, prezip),
+            "zip_reextracted": False,
+        })
+        return [archive, receipt]
+    if number == 8:
         from scripts.validate_manifest import validate_manifest_file
-        m=prezip/'fish_manifest.json'; d=validate_manifest_file(m,narration(prezip)); r=job/'fish-manifest-validation.json'; write_json_atomic(r,{**d,'manifest_sha256':sha256(m),'narration_sha256':sha256(narration(prezip))}); return [r]
-    if n==9:
-        out=job/'fish'
-        try: run([py,str(root/'scripts/fish_tts.py'),str(prezip/'fish_manifest.json'),'--narration',str(narration(prezip)),'--out',str(out),'--resume'],root)
+        manifest = prezip / "fish_manifest.json"
+        data = validate_manifest_file(manifest, narration(prezip))
+        receipt = job / "fish-manifest-validation.json"
+        write_json_atomic(receipt, {**data, "manifest_sha256": sha256(manifest), "narration_sha256": sha256(narration(prezip))})
+        return [receipt]
+    if number == 9:
+        output = job / "fish"
+        try:
+            run([
+                py, str(root / "scripts/fish_tts.py"), str(prezip / "fish_manifest.json"), "--narration", str(narration(prezip)),
+                "--out", str(output), "--resume",
+            ], root)
         finally:
-            s['fish_state']={'manifest_sha256':sha256(prezip/'fish_manifest.json'),'directory':ref(root,out),'pending':sorted(p.name for p in out.glob('*.pending')) if out.is_dir() else []}; save(sp,s)
-        rend=out/'rendered_segments.json'; s['fish_state'].update(rendered_segments_sha256=sha256(rend),pending=[]); save(sp,s); return [rend]
-    if n==10:
-        a=job/'final-voice.m4a'; t=job/'final-timing.json'; run([py,str(root/'scripts/process_voice.py'),str(job/'fish/rendered_segments.json'),'--out-audio',str(a),'--out-timing',str(t),'--workers','4'],root); v=job/'voice-speed.json'; s['persisted_voice_speed']=json.loads(v.read_text())['speed']; save(sp,s); return [a,t,v]
-    if n==11:
-        from scripts.pipeline.io import read_json,write_json
-        from scripts.pipeline.visual_cards import bind_cards,load_visual_cards
-        mp=prezip/'fish_manifest.json'; tp=job/'final-timing.json'; cp=prezip/'visual_cards.json'; m=read_json(mp); ids=[]
-        for x in m.get('segments',[]):
-            if x.get('scene_id') not in ids: ids.append(x.get('scene_id'))
-        o=job/'bound-cards.json'; write_json(o,{'visual_cards_sha256':sha256(cp),'manifest_sha256':sha256(mp),'timing_sha256':sha256(tp),'layouts':bind_cards(load_visual_cards(cp,ids),m,read_json(tp))},compact=True); return [o]
-    if n==12:
+            state["fish_state"] = {
+                "manifest_sha256": sha256(prezip / "fish_manifest.json"), "directory": ref(root, output),
+                "pending": sorted(path.name for path in output.glob("*.pending")) if output.is_dir() else [],
+            }
+            save(state_path, state)
+        rendered = output / "rendered_segments.json"
+        state["fish_state"].update(rendered_segments_sha256=sha256(rendered), pending=[])
+        save(state_path, state)
+        return [rendered]
+    if number == 10:
+        audio = job / "final-voice.m4a"
+        timing = job / "final-timing.json"
+        run([
+            py, str(root / "scripts/process_voice.py"), str(job / "fish/rendered_segments.json"), "--out-audio", str(audio),
+            "--out-timing", str(timing), "--workers", "4",
+        ], root)
+        speed = job / "voice-speed.json"
+        state["persisted_voice_speed"] = json.loads(speed.read_text())["speed"]
+        save(state_path, state)
+        return [audio, timing, speed]
+    if number == 11:
+        from scripts.pipeline.io import read_json, write_json
+        from scripts.pipeline.visual_cards import bind_cards, load_visual_cards
+        manifest_path = prezip / "fish_manifest.json"
+        timing_path = job / "final-timing.json"
+        cards_path = prezip / "visual_cards.json"
+        manifest = read_json(manifest_path)
+        ids = []
+        for item in manifest.get("segments", []):
+            if item.get("scene_id") not in ids:
+                ids.append(item.get("scene_id"))
+        output = job / "bound-cards.json"
+        write_json(output, {
+            "visual_cards_sha256": sha256(cards_path), "manifest_sha256": sha256(manifest_path),
+            "timing_sha256": sha256(timing_path), "layouts": bind_cards(load_visual_cards(cards_path, ids), manifest, read_json(timing_path)),
+        }, compact=True)
+        return [output]
+    if number == 12:
         from scripts.pipeline.rendering import prepare_remotion_job
-        o=job/'remotion-job.json'; public=root/'public/jobs/current'; prepare_remotion_job(prezip/'fish_manifest.json',job/'final-timing.json',prezip/'visual_cards.json',prezip,job/'final-voice.m4a',public,o); props=json.loads(o.read_text()); return [o,public/'final-voice.m4a',*[root/'public'/x['background'] for x in props['scenes']]]
-    if n==13:
-        cli=root/'node_modules/.bin/remotion'
-        if not cli.is_file(): raise PipelineBlocked('REMOTION_NOT_INSTALLED',str(cli),13)
-        o=job/'final.mp4'; run([str(cli),'render','src/index.ts','FinanceVideo',str(o),'--props',str(job/'remotion-job.json'),'--codec=h264','--pixel-format=yuv420p'],root); s['final_video_sha256']=sha256(o); save(sp,s); return [o]
-    if n==14:
-        r=job/'final.validation.json'; run([py,str(root/'scripts/validate_final.py'),str(job/'final.mp4'),'--timing',str(job/'final-timing.json'),'--receipt',str(r)],root); s['final_video_sha256']=sha256(job/'final.mp4'); save(sp,s); return [r]
-    if n==15:
-        pp=job/'remotion-job.json'; fp=job/'final.validation.json'; props=json.loads(pp.read_text()); valid=json.loads(fp.read_text()); expected=[(20,224,684,148),(20,392,684,148),(20,560,684,148),(20,728,684,148)]
-        if valid.get('ok') is not True or valid.get('final_mp4_sha256')!=sha256(job/'final.mp4'): raise PipelineBlocked('FINAL_VISUAL_QA_INPUT','validation mismatch',15)
-        scenes=props.get('scenes',[])
-        if not scenes or any(len(x.get('blocks',[]))!=4 or [(b.get('x'),b.get('y'),b.get('width'),b.get('height')) for b in x['blocks']]!=expected for x in scenes): raise PipelineBlocked('FINAL_VISUAL_QA_FAILED','card structure',15)
-        r=job/'final-visual-qa.json'; write_json_atomic(r,{'ok':True,'scope':'deterministic_render_structure','final_mp4_sha256':sha256(job/'final.mp4'),'remotion_job_sha256':sha256(pp),'scenes_checked':len(scenes),'exactly_four_cards_per_scene':True,'fixed_geometry':True}); return [r]
-    if n==16:
-        tp=prezip/'long_title.txt'; dp=prezip/'long_description.txt'; th=thumbnail(prezip); payload={'title':tp.read_text(encoding='utf-8').strip(),'description':dp.read_text(encoding='utf-8').strip(),'privacy':'unlisted','category_id':'22','channel':'finance'}
-        if not payload['title']: raise PipelineBlocked('METADATA_INVALID','empty title',16)
-        o=job/'long-metadata.json'; write_json_atomic(o,{'schema_version':1,'frozen':True,**payload,'source_sha256':{'long_title.txt':sha256(tp),'long_description.txt':sha256(dp),'thumbnail':sha256(th)}}); s['metadata_sha256']=canonical_sha256(payload); save(sp,s); return [o]
-    if n==17:
-        attempt=job/'upload-attempt.json'; result=job/'long-upload.json'
-        try:r=publish_long(video=job/'final.mp4',timing=job/'final-timing.json',validation_receipt=job/'final.validation.json',metadata_path=job/'long-metadata.json',thumbnail=thumbnail(prezip),prezip_validation_receipt=job/'prezip-validation.json',run_id=str(s['run_id']),result_path=result,attempt_path=attempt,dry_run=False)
+        output = job / "remotion-job.json"
+        public = root / "public/jobs/current"
+        prepare_remotion_job(
+            prezip / "fish_manifest.json", job / "final-timing.json", prezip / "visual_cards.json", prezip,
+            job / "final-voice.m4a", public, output,
+        )
+        props = json.loads(output.read_text())
+        return [output, public / "final-voice.m4a", *[root / "public" / item["background"] for item in props["scenes"]]]
+    if number == 13:
+        from scripts.pipeline.rendering import render_long
+        output = job / "final.mp4"
+        render_long(root, job / "remotion-job.json", output)
+        state["final_video_sha256"] = sha256(output)
+        save(state_path, state)
+        return [output]
+    if number == 14:
+        receipt = job / "final.validation.json"
+        run([
+            py, str(root / "scripts/validate_final.py"), str(job / "final.mp4"), "--timing", str(job / "final-timing.json"),
+            "--receipt", str(receipt),
+        ], root)
+        state["final_video_sha256"] = sha256(job / "final.mp4")
+        save(state_path, state)
+        return [receipt]
+    if number == 15:
+        video = job / "final.mp4"
+        props = job / "remotion-job.json"
+        media = json.loads((job / "final.validation.json").read_text(encoding="utf-8"))
+        if media.get("ok") is not True or media.get("final_mp4_sha256") != sha256(video):
+            raise PipelineBlocked("FINAL_VISUAL_QA_INPUT", "deterministic media validation mismatch", 15)
+        evidence = job / "final-visual-evidence.json"
+        frames = job / "visual-qa-frames"
+        if not _visual_evidence_current(evidence, video, props):
+            build_evidence(video, props, prezip, root / "public", frames, evidence)
+        receipt = job / "final-visual-qa.json"
+        if not receipt.is_file():
+            raise PipelineBlocked(
+                "MODEL_ARTIFACT_REQUIRED",
+                "Luna Pass 2 must inspect final-visual-evidence.json + scene frames and write final-visual-qa.json; resume the same checkpoint without user interaction",
+                15,
+            )
+        try:
+            validate_model_receipt(receipt, evidence, video, props)
+        except ValueError as exc:
+            raise PipelineBlocked("FINAL_VISUAL_QA_FAILED", str(exc), 15) from exc
+        evidence_data = json.loads(evidence.read_text(encoding="utf-8"))
+        frame_paths = [job / row["evidence_path"] for row in evidence_data["scenes"]]
+        return [evidence, receipt, *frame_paths]
+    if number == 16:
+        title_path = prezip / "long_title.txt"
+        description_path = prezip / "long_description.txt"
+        thumb = thumbnail(prezip)
+        payload = {
+            "title": title_path.read_text(encoding="utf-8").strip(),
+            "description": description_path.read_text(encoding="utf-8").strip(),
+            "privacy": "unlisted", "category_id": "22", "channel": "finance",
+        }
+        if not payload["title"]:
+            raise PipelineBlocked("METADATA_INVALID", "empty title", 16)
+        output = job / "long-metadata.json"
+        write_json_atomic(output, {
+            "schema_version": 1, "frozen": True, **payload,
+            "source_sha256": {"long_title.txt": sha256(title_path), "long_description.txt": sha256(description_path), "thumbnail": sha256(thumb)},
+        })
+        state["metadata_sha256"] = canonical_sha256(payload)
+        save(state_path, state)
+        return [output]
+    if number == 17:
+        validate_model_receipt(job / "final-visual-qa.json", job / "final-visual-evidence.json", job / "final.mp4", job / "remotion-job.json")
+        attempt = job / "upload-attempt.json"
+        result = job / "long-upload.json"
+        try:
+            uploaded = publish_long(
+                video=job / "final.mp4", timing=job / "final-timing.json", validation_receipt=job / "final.validation.json",
+                metadata_path=job / "long-metadata.json", thumbnail=thumbnail(prezip),
+                prezip_validation_receipt=job / "prezip-validation.json", run_id=str(state["run_id"]),
+                result_path=result, attempt_path=attempt, dry_run=False,
+            )
         finally:
             if attempt.is_file():
-                a=json.loads(attempt.read_text()); s['upload_attempt_state']={'path':ref(root,attempt),'status':a.get('status'),'attempt_count':a.get('attempt_count'),'request_identity':a.get('request_identity')}; save(sp,s)
-        s['upload_receipt']={'path':ref(root,result),'video_id':r['video_id'],'media_sha256':r['media_sha256'],'metadata_sha256':r['metadata_sha256'],'request_identity':r['request_identity']}; save(sp,s); return [result,attempt]
-    if n==18:
-        if not isinstance(s.get('upload_receipt'),dict) or not s['upload_receipt'].get('video_id'): raise PipelineBlocked('UPLOAD_NOT_CONFIRMED','missing video_id',18)
-        s['terminal_status']='completed'; save(sp,s); return []
-    raise AssertionError(n)
+                attempt_data = json.loads(attempt.read_text())
+                state["upload_attempt_state"] = {
+                    "path": ref(root, attempt), "status": attempt_data.get("status"), "attempt_count": attempt_data.get("attempt_count"),
+                    "request_identity": attempt_data.get("request_identity"),
+                }
+                save(state_path, state)
+        state["upload_receipt"] = {
+            "path": ref(root, result), "video_id": uploaded["video_id"], "media_sha256": uploaded["media_sha256"],
+            "metadata_sha256": uploaded["metadata_sha256"], "request_identity": uploaded["request_identity"],
+        }
+        save(state_path, state)
+        return [result, attempt]
+    if number == 18:
+        if not isinstance(state.get("upload_receipt"), dict) or not state["upload_receipt"].get("video_id"):
+            raise PipelineBlocked("UPLOAD_NOT_CONFIRMED", "missing video_id", 18)
+        state["terminal_status"] = "completed"
+        save(state_path, state)
+        return []
+    raise AssertionError(number)
 
-def execute(root,s,sp,prezip):
-    job=sp.parent; emit('AUTO_CONTINUE',run_id=s['run_id'],state=ref(root,sp))
-    for n,name in enumerate(STAGES):
-        try:
-            if cached_stage_ok(root,s,n): emit(f'STAGE_{n}_{name}_CACHED_OK'); continue
-            emit(f'STAGE_{n}_{name}_START'); mark(s,sp,n,'running',started_at=time.time()); paths=stage(root,prezip,job,s,sp,n); record_stage(root,s,sp,n,paths); emit(f'STAGE_{n}_{name}_OK')
-        except (PipelineBlocked,UploadBlocked,UploadUncertain) as e:
-            mark(s,sp,n,'blocked',code=type(e).__name__,message=str(e)); s['terminal_status']='blocked'; save(sp,s); emit(f'STAGE_{n}_{name}_BLOCKED',error=str(e)); return 2
-        except Exception as e:
-            mark(s,sp,n,'failed',code=type(e).__name__,message=str(e)); s['terminal_status']='failed'; save(sp,s); emit(f'STAGE_{n}_{name}_FAILED',error=type(e).__name__); return 2
-    emit('PIPELINE_COMPLETE',run_id=s['run_id'],video_id=s.get('upload_receipt',{}).get('video_id')); return 0
 
-def dry_run_assess(root,prezip):
-    n=narration(prezip)
-    if not n.is_file(): return {'ok':False,'blocker':'NARRATION_MISSING','fish_called':False,'publisher_posted':False}
-    pending=None; rows=[]
-    for i,name in enumerate(STAGES):
-        status='WOULD_RUN'
+def execute(root, state, state_path, prezip):
+    job = state_path.parent
+    emit("AUTO_CONTINUE", run_id=state["run_id"], state=ref(root, state_path))
+    for number, name in enumerate(STAGES):
         try:
-            if i==1 and not (prezip/'source_lock.json').is_file(): raise RuntimeError()
-            if i==2: clean_images(prezip)
-            if i==3: thumbnail(prezip)
-            if i==4: semantic_files(prezip)
-            if i==5 and not (prezip/'qa_report.json').is_file(): raise RuntimeError()
-        except Exception: status='ARTIFACT_PENDING'; pending=i if pending is None else pending
-        if i==9: status='NO_FISH_IN_DRY_RUN'
-        if i==17: status='NO_POST_IN_DRY_RUN'
-        rows.append({'stage':i,'name':name,'status':status})
-    return {'ok':True,'input_fingerprint':fingerprint(root,prezip,sha256(n)),'first_artifact_pending_stage':pending,'stages':rows,'fish_called':False,'publisher_posted':False}
+            if cached_stage_ok(root, state, number):
+                emit(f"STAGE_{number}_{name}_CACHED_OK")
+                continue
+            emit(f"STAGE_{number}_{name}_START")
+            mark(state, state_path, number, "running", started_at=time.time())
+            paths = stage(root, prezip, job, state, state_path, number)
+            record_stage(root, state, state_path, number, paths)
+            emit(f"STAGE_{number}_{name}_OK")
+        except (PipelineBlocked, UploadBlocked, UploadUncertain) as exc:
+            if isinstance(exc, PipelineBlocked) and exc.code == "MODEL_ARTIFACT_REQUIRED":
+                mark(state, state_path, number, "waiting_model", code=exc.code, message=exc.message)
+                state["terminal_status"] = "running"
+                save(state_path, state)
+                emit(f"STAGE_{number}_{name}_MODEL_HANDOFF", message=exc.message)
+                return 3
+            mark(state, state_path, number, "blocked", code=type(exc).__name__, message=str(exc))
+            state["terminal_status"] = "blocked"
+            save(state_path, state)
+            emit(f"STAGE_{number}_{name}_BLOCKED", error=str(exc))
+            return 2
+        except Exception as exc:
+            mark(state, state_path, number, "failed", code=type(exc).__name__, message=str(exc))
+            state["terminal_status"] = "failed"
+            save(state_path, state)
+            emit(f"STAGE_{number}_{name}_FAILED", error=type(exc).__name__)
+            return 2
+    emit("PIPELINE_COMPLETE", run_id=state["run_id"], video_id=state.get("upload_receipt", {}).get("video_id"))
+    return 0
+
+
+def dry_run_assess(root, prezip):
+    source = narration(prezip)
+    if not source.is_file():
+        return {"ok": False, "blocker": "NARRATION_MISSING", "fish_called": False, "publisher_posted": False}
+    pending = None
+    rows = []
+    for number, name in enumerate(STAGES):
+        status = "WOULD_RUN"
+        try:
+            if number == 1 and not (prezip / "source_lock.json").is_file():
+                raise RuntimeError()
+            if number == 2:
+                clean_images(prezip)
+            if number == 3:
+                thumbnail(prezip)
+            if number == 4:
+                semantic_files(prezip)
+            if number == 5 and not (prezip / "qa_report.json").is_file():
+                raise RuntimeError()
+        except Exception:
+            status = "ARTIFACT_PENDING"
+            pending = number if pending is None else pending
+        if number == 9:
+            status = "NO_FISH_IN_DRY_RUN"
+        if number == 15:
+            status = "LUNA_PASS_2_AFTER_RENDER"
+        if number == 17:
+            status = "NO_POST_IN_DRY_RUN"
+        rows.append({"stage": number, "name": name, "status": status})
+    return {
+        "ok": True,
+        "input_fingerprint": fingerprint(root, prezip, sha256(source)),
+        "first_artifact_pending_stage": pending,
+        "stages": rows,
+        "fish_called": False,
+        "publisher_posted": False,
+    }
+
 
 def main(argv=None):
-    p=argparse.ArgumentParser(description=__doc__); mode=p.add_mutually_exclusive_group(required=True); mode.add_argument('--execute',action='store_true'); mode.add_argument('--dry-run',action='store_true'); p.add_argument('--resume',action='store_true'); p.add_argument('--state'); p.add_argument('--prezip'); p.add_argument('--run-id'); a=p.parse_args(argv)
-    pre=Path(a.prezip) if a.prezip else None
-    if pre is not None: pre=(pre if pre.is_absolute() else ROOT/pre).resolve()
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--execute", action="store_true")
+    mode.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--state")
+    parser.add_argument("--prezip")
+    parser.add_argument("--run-id")
+    parser.add_argument("--repair-scene")
+    parser.add_argument("--repair-kind", choices=("background", "cards", "render"))
+    args = parser.parse_args(argv)
+    pre = Path(args.prezip) if args.prezip else None
+    if pre is not None:
+        pre = (pre if pre.is_absolute() else ROOT / pre).resolve()
     try:
-        if a.dry_run:
-            if a.resume or a.state or a.run_id: raise PipelineBlocked('MODE_ERROR','dry-run does not create/resume checkpoints')
-            d=dry_run_assess(ROOT,pre or (ROOT/'work/prezip').resolve()); print(json.dumps(d,ensure_ascii=False,indent=2)); return 0 if d['ok'] else 2
-        if a.resume:
-            if not a.state: raise PipelineBlocked('STATE_REQUIRED','--resume requires --state')
-            sp=Path(a.state); sp=(sp if sp.is_absolute() else ROOT/sp).resolve(); s,prezip=load_resume_state(ROOT,sp,pre); s['terminal_status']='running'; save(sp,s)
+        if args.dry_run:
+            if args.resume or args.state or args.run_id or args.repair_scene or args.repair_kind:
+                raise PipelineBlocked("MODE_ERROR", "dry-run does not create/resume/repair checkpoints")
+            result = dry_run_assess(ROOT, pre or (ROOT / "work/prezip").resolve())
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0 if result["ok"] else 2
+        if args.resume:
+            if not args.state:
+                raise PipelineBlocked("STATE_REQUIRED", "--resume requires --state")
+            state_path = Path(args.state)
+            state_path = (state_path if state_path.is_absolute() else ROOT / state_path).resolve()
+            state, prezip = load_resume_state(ROOT, state_path, pre)
+            if bool(args.repair_scene) != bool(args.repair_kind):
+                raise PipelineBlocked("MODE_ERROR", "--repair-scene and --repair-kind must be supplied together")
+            if args.repair_scene:
+                apply_targeted_scene_repair(ROOT, state, state_path, prezip, args.repair_scene, args.repair_kind)
+            state["terminal_status"] = "running"
+            save(state_path, state)
         else:
-            if a.state: raise PipelineBlocked('MODE_ERROR','new run creates its own checkpoint')
-            prezip=pre or (ROOT/'work/prezip').resolve(); s,sp=create_initial_state(ROOT,prezip,a.run_id)
-        return execute(ROOT,s,sp,prezip)
-    except PipelineBlocked as e: emit('PIPELINE_BLOCKED',code=e.code,stage=e.stage,message=e.message); return 2
-if __name__=='__main__': raise SystemExit(main())
+            if args.state or args.repair_scene or args.repair_kind:
+                raise PipelineBlocked("MODE_ERROR", "new run creates its own checkpoint; repairs require --resume")
+            prezip = pre or (ROOT / "work/prezip").resolve()
+            state, state_path = create_initial_state(ROOT, prezip, args.run_id)
+        return execute(ROOT, state, state_path, prezip)
+    except PipelineBlocked as exc:
+        emit("PIPELINE_BLOCKED", code=exc.code, stage=exc.stage, message=exc.message)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
