@@ -33,6 +33,19 @@ def _copy(src: Path, dst: Path):
         shutil.copy2(src, dst)
 
 
+def _public_ref(public_job_dir: Path, target: Path) -> str:
+    """Return a staticFile-compatible path relative to public/, preserving run isolation."""
+    public_job_dir = public_job_dir.resolve()
+    target = target.resolve()
+    if public_job_dir.parent.name != "jobs":
+        raise Blocked("PUBLIC_JOB_PATH", "public job directory must live under public/jobs/<run_id>")
+    public_root = public_job_dir.parent.parent
+    try:
+        return target.relative_to(public_root).as_posix()
+    except ValueError as exc:
+        raise Blocked("PUBLIC_JOB_PATH", f"asset escaped public root: {target}") from exc
+
+
 def _backgrounds(prezip: Path, public_job: Path, scene_ids: list[str]):
     result = []
     for index, scene_id in enumerate(scene_ids, 1):
@@ -42,7 +55,7 @@ def _backgrounds(prezip: Path, public_job: Path, scene_ids: list[str]):
             raise Blocked("BACKGROUND_INPUT", f"{scene_id}: expected exactly one clean background")
         target = public_job / found[0].name
         _copy(found[0], target)
-        result.append({"id": scene_id, "background": f"jobs/current/{target.name}"})
+        result.append({"id": scene_id, "background": _public_ref(public_job, target)})
     return result
 
 
@@ -76,7 +89,8 @@ def prepare_remotion_job(
         compact=True,
     )
     plates = _backgrounds(prezip_dir, public_job_dir, scene_ids)
-    _copy(final_voice_path, public_job_dir / "final-voice.m4a")
+    public_voice = public_job_dir / "final-voice.m4a"
+    _copy(final_voice_path, public_voice)
     segments = timing.get("segments", [])
     by_scene: dict[str, list[dict]] = {}
     for seg in segments:
@@ -146,7 +160,7 @@ def prepare_remotion_job(
                 "motionFamily": "fish_reveal",
             }
         )
-    job = {"audio": "jobs/current/final-voice.m4a", "durationInFrames": duration, "scenes": scenes, "captions": captions}
+    job = {"audio": _public_ref(public_job_dir, public_voice), "durationInFrames": duration, "scenes": scenes, "captions": captions}
     write_json(output_path, job, compact=True)
     return job
 
