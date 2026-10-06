@@ -2,9 +2,45 @@
 
 Long-only Finance video pipeline for Codex Cloud. The existing production repository is read-only reference material; this branch does not create Shorts.
 
+## Narration input contract
+
+**This pipeline expects user-approved final narration as input. It does not rewrite or polish narration.**
+
+The user is responsible for providing:
+- the complete final narration;
+- the final Slide / Scene order;
+- final Fish emotion tags;
+- final numbers, facts, and views;
+- the final closing.
+
+The authoritative source is saved as `work/prezip/original_narration.txt` byte-for-byte. Production does not normalize, reformat, polish, expand, shorten, reorder, or otherwise edit that file. `docs/NARRATION_EDITOR.md` is historical/manual reference only and is not a production controller stage.
+
+The production entry is:
+
+`INPUT_FINAL_NARRATION -> FREEZE_NARRATION -> AUTO_CONTINUE`
+
+`FREEZE_NARRATION` writes `source_lock.json` with the narration SHA256, byte length, Scene count, Scene IDs, and extracted Scene titles. After Freeze, the controller verifies the locked narration before every later stage. Any byte change to `original_narration.txt` blocks the job.
+
+### Slide / Scene headings are structural, not spoken
+
+The authoritative file may contain structural heading lines such as:
+
+```text
+【Slide 1｜英伟达突然跌了 8%】
+Scene 2｜市场真正担心什么
+```
+
+These lines are retained in `original_narration.txt` and in the source lock because they define Scene boundaries and Clean / Remotion titles. They are **not narration speech**.
+
+Production derivation is deliberately split:
+- heading -> Scene structure, Scene ID, Clean / Remotion background title;
+- Scene body -> Fish `display_text`, Fish `tts_text`, final speech, timing, captions, subtitles, Remotion caption layer.
+
+The heading prefix (`Slide N｜` / `Scene N｜`) is removed when deriving the background title. Fish manifest validation reconstructs only Scene bodies from the frozen source before any Fish request. Remotion captions are created only from the same body-derived `display_text`; structural headings are never used as caption input.
+
 ## End-to-end flow
 
-`Narration -> Clean images -> Thumbnail -> Cards / Long metadata / Fish 4-beat plan -> Pre-ZIP validation -> dist/final_package.zip -> Fish -> voice processing / timing -> deterministic card binding -> Remotion props -> Long render -> deterministic media validation -> final visual QA -> frozen metadata -> Finance unlisted upload receipt`
+`User-approved final narration -> Freeze narration -> Clean images -> Thumbnail -> Cards / Long metadata / Fish 4-beat plan -> Pre-ZIP QA -> Pre-ZIP validation -> dist/final_package.zip -> Fish manifest validation -> Fish Audio -> voice cleanup -> persisted random speed 1.080x-1.110x -> final timing -> deterministic card binding -> Remotion props -> Long render -> deterministic media validation -> final visual QA -> frozen metadata -> Finance unlisted upload receipt -> COMPLETE`
 
 The working branch is `remotion-long-only`.
 
@@ -73,7 +109,7 @@ Every run owns:
 work/jobs/<run_id>/pipeline_state.json
 ```
 
-The checkpoint records input identity, per-stage outputs and SHA256 values, Fish state, persisted voice speed, final video SHA, metadata SHA, upload attempt state, upload receipt, and terminal status. Completed stages are reused only when their saved hashes still match.
+The checkpoint records input identity, per-stage outputs and SHA256 values, Fish state, persisted voice speed, final video SHA, metadata SHA, upload attempt state, upload receipt, and terminal status. Completed stages are reused only when their saved hashes still match. The frozen narration SHA is rechecked before every stage after Freeze.
 
 If final visual QA identifies one repaired Scene, do not restart the full job. After fixing only the affected asset, resume with a targeted dependency invalidation:
 
@@ -89,13 +125,13 @@ Supported repair kinds are `background`, `cards`, and `render`. Background or ca
 
 The intended normal path uses two major Luna semantic passes.
 
-**Pass 1** creates / coordinates, in one narration read:
+**Pass 1** derives production artifacts from the already-final narration. It does not edit narration. In one narration read it creates / coordinates:
 - ordered Clean image plan and sequential Clean image production;
 - Thumbnail;
 - `visual_cards.json`;
 - `long_title.txt`;
 - `long_description.txt`;
-- `fish_manifest.json` with exactly 4 beats per Scene;
+- `fish_manifest.json` with exactly 4 body-only beats per Scene;
 - numeric-truth review;
 - `qa_report.json` as the end-of-pass gate.
 
@@ -119,19 +155,19 @@ No parallel Clean image generation. Runtime dependency recovery stays simple and
 
 | # | Stage | Main owner |
 |---:|---|---|
-| 0 | PREFLIGHT | deterministic |
-| 1 | FREEZE_NARRATION | deterministic |
+| 0 | INPUT_FINAL_NARRATION | deterministic source presence / identity |
+| 1 | FREEZE_NARRATION | deterministic SHA / source lock |
 | 2 | GENERATE_CLEAN_IMAGES | Luna Pass 1 + image generation, sequential |
 | 3 | GENERATE_THUMBNAIL | Luna Pass 1 + image generation |
 | 4 | SEMANTIC_PACKAGE | Luna Pass 1 |
 | 5 | PREZIP_QA | Pass 1 gate |
 | 6 | PREZIP_VALIDATE | deterministic |
 | 7 | PREZIP_PACKAGE | deterministic |
-| 8 | VALIDATE_FISH_MANIFEST | deterministic |
+| 8 | VALIDATE_FISH_MANIFEST | deterministic body-only narration validation |
 | 9 | FISH_AUDIO | external TTS, <=4 concurrent |
 | 10 | PROCESS_VOICE | deterministic audio processing, <=4 cleanup workers |
 | 11 | BIND_CARDS | deterministic |
-| 12 | PREPARE_REMOTION | deterministic |
+| 12 | PREPARE_REMOTION | deterministic body-derived captions / props |
 | 13 | RENDER | deterministic Remotion/runtime |
 | 14 | VALIDATE_FINAL_MEDIA | deterministic |
 | 15 | FINAL_VISUAL_QA | deterministic evidence + Luna Pass 2 |
