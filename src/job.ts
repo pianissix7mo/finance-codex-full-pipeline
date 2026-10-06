@@ -24,6 +24,7 @@ export type Caption = {
 };
 
 export type Scene = {
+  id: string;
   background: string;
   startFrame: number;
   durationInFrames: number;
@@ -47,6 +48,7 @@ export const job: VideoJob = {
   durationInFrames: 300,
   scenes: [
     {
+      id: 'scene-001',
       background: 'jobs/current/scene-01.png',
       startFrame: 0,
       durationInFrames: 300,
