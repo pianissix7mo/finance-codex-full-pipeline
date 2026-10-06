@@ -13,6 +13,9 @@
     "props:build": "python -m scripts.pipeline.rendering --manifest work/prezip/fish_manifest.json --timing work/p0/final-timing.json --cards work/prezip/visual_cards.json --prezip work/prezip --voice work/p0/final-voice.m4a --public-job public/jobs/current --out work/p0/remotion-job.json",
     "render": "remotion render src/index.ts FinanceVideo work/p0/final.mp4 --props work/p0/remotion-job.json --codec=h264 --pixel-format=yuv420p",
     "final:validate": "python scripts/validate_final.py work/p0/final.mp4 --timing work/p0/final-timing.json --receipt work/p0/final.validation.json",
+    "long:dry-run": "python scripts/run_long_pipeline.py --dry-run",
+    "long:execute": "python scripts/run_long_pipeline.py --execute",
+    "test:long-controller": "python -m unittest -v tests/test_long_pipeline.py",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
