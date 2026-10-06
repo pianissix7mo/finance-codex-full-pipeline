@@ -12,17 +12,67 @@ User attention is exception-only: surface only a genuine missing source, an unav
 
 Resume an existing valid checkpoint before starting a new run. Never regenerate a completed stage merely for aesthetics or convenience.
 
+## Production narration entry
+
+**This pipeline expects user-approved final narration as input. It does not rewrite or polish narration.**
+
+The user supplies the complete final narration, correct Slide / Scene order, final Fish emotion tags, final numbers and views, and final closing. Codex production begins from that final input; it does not perform narration rewrite, narration polish, de-AI rewriting, conversational rewriting, automatic expansion, structure changes, added opinions, Slide reorganization, or numeric-expression rewriting.
+
+`docs/NARRATION_EDITOR.md` is historical/manual reference only. It is not a production stage and must not be invoked by `scripts/run_long_pipeline.py`.
+
+The production source is:
+
+`work/prezip/original_narration.txt`
+
+It must be the user-approved input bytes. Do not normalize line endings, punctuation, tags, whitespace, numeric formatting, headings, or closing text.
+
+Normal entry:
+
+`INPUT_FINAL_NARRATION -> FREEZE_NARRATION -> AUTO_CONTINUE`
+
+Do not add `FINALIZE_NARRATION`, `EDIT_NARRATION`, `POLISH_NARRATION`, or equivalent stages to the controller.
+
 ## Frozen narration
 
-The approved narration in `work/prezip/original_narration.txt` is authoritative. Freeze it with:
+Freeze the authoritative narration with:
 
 ```bash
 python scripts/prezip/freeze_narration.py work/prezip/original_narration.txt
 ```
 
-After `source_lock.json` exists, never rewrite, normalize, translate, clean, reorder, or reformat the frozen narration. Keep all original Fish tags.
+`source_lock.json` binds the exact file bytes through SHA256 and byte length and records the Scene structure. After Freeze, never rewrite, normalize, translate, clean, reorder, reformat, or otherwise mutate the narration. The controller must re-check the source lock before every later stage and block if the bytes changed.
 
-All numbers in generated artifacts must come from the frozen narration or facts explicitly verified in the current task context. Never invent financial values.
+All numbers in generated artifacts must come from the frozen narration or facts explicitly verified in the current task context. Never invent financial values. TTS pronunciation replacements may change only the spoken pronunciation layer; they must not change display truth or numeric truth.
+
+## Structural headings are not narration speech
+
+The frozen authoritative source may contain lines such as:
+
+```text
+【Slide 1｜英伟达突然跌了 8%】
+【Slide 2｜市场真正担心什么】
+Scene 3｜估值怎么理解
+```
+
+These lines are structural metadata. Preserve them in `original_narration.txt` and use them for:
+- Scene splitting;
+- Scene IDs / pipeline mapping;
+- Clean / Remotion background titles.
+
+For a background title, remove only the structural `Slide N｜` / `Scene N｜` prefix and brackets so the visual title is the real heading text.
+
+Structural heading lines are **not spoken content**. They must never enter:
+- Fish `display_text`;
+- Fish `tts_text`;
+- Fish Audio request text;
+- final narration speech;
+- timing caption text;
+- subtitles / SRT / VTT;
+- Remotion caption layer.
+
+Fish planning must split the frozen source into heading + body and segment only the body. `scripts/validate_manifest.py` must reconstruct exactly those body slices before Fish. `scripts/fish_tts.py` validates the manifest before reading credentials or sending any request. Remotion captions must be built only from the same body-derived `display_text` carried through timing.
+
+Do not treat this as a post-render visual-QA cleanup problem. Prevent headings from becoming Fish/caption inputs in the derivation code.
 
 ## Two-pass model budget
 
@@ -30,14 +80,14 @@ Use one Luna 5.6 Max controller. Do not create extra Luna agents.
 
 ### Pass 1
 
-Read the narration once and coordinate all semantic preparation:
+Read the already-final narration once and coordinate all semantic preparation without editing the source:
 - image planning;
 - strictly sequential Clean image generation, one Slide at a time;
 - Thumbnail;
 - authoritative `visual_cards.json`;
 - `long_title.txt`;
 - `long_description.txt`;
-- `fish_manifest.json`, exactly four ordered Fish beats per Scene;
+- body-only `fish_manifest.json`, exactly four ordered Fish beats per Scene;
 - numeric-truth review;
 - final `qa_report.json` for the Pre-ZIP package.
 
@@ -102,7 +152,8 @@ Validate the manifest before any Fish request.
 
 Requirements:
 - exactly four Fish beats per Scene;
-- narration complete and in order;
+- only Scene body text is segmented; Slide / Scene heading lines are excluded;
+- narration body complete and in order;
 - Fish tags anchored at original positions;
 - pronunciation replacements do not change numeric truth;
 - embedded English `2` linker follows the production `to` rule;
@@ -130,6 +181,8 @@ Every Scene has exactly four cards, fixed geometry, at most two visible lines, f
 
 Production render input is the generated `remotion-job.json`. Never render production media from the dummy `src/job.ts` default. The render command must include `--props <generated remotion-job.json>`.
 
+Remotion captions are derived from body-only timing `display_text`. Do not derive captions from raw `original_narration.txt` headings or source-lock titles.
+
 Codex runtime recovery may:
 - install the exact pinned npm dependencies from `package.json`;
 - restore pinned `@fontsource/noto-sans-sc@5.3.0`;
@@ -145,7 +198,9 @@ Studio never opens a system browser. Use the Codex wrapper (`npm run studio`), w
 
 Deterministic final media validation must pass before visual QA.
 
-Final visual QA is a hard upload gate. Stage 17 must revalidate the visual-QA receipt against the current `final.mp4`, `remotion-job.json`, and deterministic visual evidence before any publisher POST.
+Final visual QA is a hard upload gate for visual/media correctness, not the mechanism for removing narration headings. Heading exclusion belongs upstream in Fish/caption derivation.
+
+Stage 17 must revalidate the visual-QA receipt against the current `final.mp4`, `remotion-job.json`, and deterministic visual evidence before any publisher POST.
 
 Metadata is frozen from the validated Pre-ZIP:
 - `long_title.txt`
