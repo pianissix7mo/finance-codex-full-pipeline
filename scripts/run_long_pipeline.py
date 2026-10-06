@@ -19,7 +19,7 @@ from scripts.final_visual_qa import build_evidence, sha256 as qa_sha256, validat
 from scripts.publish_finance import UploadBlocked, UploadUncertain, canonical_sha256, publish_long, sha256, write_json_atomic
 
 STAGES = [
-    "PREFLIGHT", "FREEZE_NARRATION", "GENERATE_CLEAN_IMAGES", "GENERATE_THUMBNAIL", "SEMANTIC_PACKAGE",
+    "INPUT_FINAL_NARRATION", "FREEZE_NARRATION", "GENERATE_CLEAN_IMAGES", "GENERATE_THUMBNAIL", "SEMANTIC_PACKAGE",
     "PREZIP_QA", "PREZIP_VALIDATE", "PREZIP_PACKAGE", "VALIDATE_FISH_MANIFEST", "FISH_AUDIO", "PROCESS_VOICE",
     "BIND_CARDS", "PREPARE_REMOTION", "RENDER", "VALIDATE_FINAL_MEDIA", "FINAL_VISUAL_QA",
     "MATERIALIZE_METADATA", "UPLOAD_LONG", "COMPLETE",
@@ -160,6 +160,20 @@ def source_lock(prezip):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def assert_frozen_narration(prezip, expected_sha=None):
+    """Verify the authoritative narration still matches the byte-level source lock."""
+    lock = source_lock(prezip)
+    source = narration(prezip)
+    if not source.is_file():
+        raise PipelineBlocked("FROZEN_NARRATION_MISSING", str(source))
+    current_sha = sha256(source)
+    if lock.get("sha256") != current_sha or lock.get("byte_length") != source.stat().st_size:
+        raise PipelineBlocked("FROZEN_NARRATION_CHANGED", "original_narration.txt changed after FREEZE_NARRATION")
+    if expected_sha is not None and current_sha != expected_sha:
+        raise PipelineBlocked("FROZEN_NARRATION_CHANGED", "original_narration.txt no longer matches the job input SHA")
+    return lock
+
+
 def clean_images(prezip):
     count = int(source_lock(prezip).get("slide_count", 0))
     if count < 1:
@@ -282,9 +296,12 @@ def stage(root, prezip, job, state, state_path, number):
         missing = [name for name in required if not (root / name).is_file()]
         if missing:
             raise PipelineBlocked("CORE_FILE_MISSING", ",".join(missing), 0)
+        if not narration(prezip).is_file():
+            raise PipelineBlocked("NARRATION_MISSING", str(narration(prezip)), 0)
         return []
     if number == 1:
         run([py, str(root / "scripts/prezip/freeze_narration.py"), str(narration(prezip))], root)
+        assert_frozen_narration(prezip, state.get("narration_sha256"))
         return [prezip / "source_lock.json"]
     if number == 2:
         return clean_images(prezip)
@@ -483,6 +500,8 @@ def execute(root, state, state_path, prezip):
     emit("AUTO_CONTINUE", run_id=state["run_id"], state=ref(root, state_path))
     for number, name in enumerate(STAGES):
         try:
+            if number >= 2:
+                assert_frozen_narration(prezip, state.get("narration_sha256"))
             if cached_stage_ok(root, state, number):
                 emit(f"STAGE_{number}_{name}_CACHED_OK")
                 continue
