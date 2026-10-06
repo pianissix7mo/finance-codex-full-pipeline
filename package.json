@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "studio": "remotion studio src/index.ts",
+    "studio": "python scripts/remotion_studio.py",
     "prezip:freeze": "python scripts/prezip/freeze_narration.py work/prezip/original_narration.txt",
     "prezip:validate": "python scripts/prezip/validate_prezip.py work/prezip",
     "prezip:pack": "python scripts/prezip/package_prezip.py work/prezip dist/final_package.zip",
@@ -11,11 +11,12 @@
     "fish:tts": "python scripts/fish_tts.py work/prezip/fish_manifest.json --narration work/prezip/original_narration.txt --out work/p0/fish --resume",
     "voice:process": "python scripts/process_voice.py work/p0/fish/rendered_segments.json --out-audio work/p0/final-voice.m4a --out-timing work/p0/final-timing.json --workers 4",
     "props:build": "python -m scripts.pipeline.rendering --manifest work/prezip/fish_manifest.json --timing work/p0/final-timing.json --cards work/prezip/visual_cards.json --prezip work/prezip --voice work/p0/final-voice.m4a --public-job public/jobs/current --out work/p0/remotion-job.json",
-    "render": "remotion render src/index.ts FinanceVideo work/p0/final.mp4 --props work/p0/remotion-job.json --codec=h264 --pixel-format=yuv420p",
+    "render": "python scripts/render_long.py",
     "final:validate": "python scripts/validate_final.py work/p0/final.mp4 --timing work/p0/final-timing.json --receipt work/p0/final.validation.json",
     "long:dry-run": "python scripts/run_long_pipeline.py --dry-run",
     "long:execute": "python scripts/run_long_pipeline.py --execute",
     "test:long-controller": "python -m unittest -v tests/test_long_pipeline.py",
+    "test:offline": "python -m unittest -v tests/test_long_pipeline.py tests/test_runtime_visual_qa.py",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
