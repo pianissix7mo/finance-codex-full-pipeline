@@ -14,6 +14,7 @@ RATE = 48000
 INTRO_SILENCE_SECONDS = 1.0
 SPEED_MIN = 1.08
 SPEED_MAX = 1.11
+SPEED_STATE_FILENAME = "voice-speed.json"
 
 
 def run(cmd: list[str]) -> None:
@@ -70,6 +71,73 @@ def write_wav(path: Path, audio: np.ndarray) -> None:
         wf.writeframes(pcm.tobytes())
 
 
+def _validated_speed(value, source: Path) -> float:
+    if isinstance(value, bool):
+        raise ValueError(f"Invalid voice speed in {source}: {value!r}")
+    try:
+        speed = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Invalid voice speed in {source}: {value!r}") from exc
+    rounded = round(speed, 3)
+    if abs(speed - rounded) > 1e-9 or not SPEED_MIN <= rounded <= SPEED_MAX:
+        raise ValueError(
+            f"Voice speed in {source} must be a 3-decimal value between "
+            f"{SPEED_MIN:.2f} and {SPEED_MAX:.2f}: {value!r}"
+        )
+    return rounded
+
+
+def _write_speed_state(path: Path, speed: float) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "version": 1,
+        "speed": speed,
+        "speed_range": [SPEED_MIN, SPEED_MAX],
+    }
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            "w",
+            encoding="utf-8",
+            dir=path.parent,
+            prefix=f".{path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as handle:
+            json.dump(payload, handle, ensure_ascii=False, separators=(",", ":"))
+            handle.flush()
+            tmp_path = Path(handle.name)
+        tmp_path.replace(path)
+    finally:
+        if tmp_path is not None and tmp_path.exists():
+            tmp_path.unlink()
+
+
+def resolve_voice_speed(out_timing: Path) -> tuple[float, Path, str]:
+    state_path = out_timing.with_name(SPEED_STATE_FILENAME)
+    if state_path.is_file():
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        if not isinstance(state, dict) or "speed" not in state:
+            raise ValueError(f"Invalid voice speed state: {state_path}")
+        return _validated_speed(state["speed"], state_path), state_path, "persisted"
+
+    # Backfill pre-state jobs from their completed timing so a resume does not
+    # silently pick a different speed after this change is deployed.
+    if out_timing.is_file():
+        try:
+            timing = json.loads(out_timing.read_text(encoding="utf-8"))
+            if isinstance(timing, dict) and "speed" in timing:
+                speed = _validated_speed(timing["speed"], out_timing)
+                _write_speed_state(state_path, speed)
+                return speed, state_path, "timing-migration"
+        except (OSError, json.JSONDecodeError, ValueError):
+            pass
+
+    speed = round(random.SystemRandom().uniform(SPEED_MIN, SPEED_MAX), 3)
+    _write_speed_state(state_path, speed)
+    return speed, state_path, "random"
+
+
 def smoothstep(x: np.ndarray) -> np.ndarray:
     x = np.clip(x, 0.0, 1.0)
     return x * x * (3.0 - 2.0 * x)
@@ -121,7 +189,8 @@ def main() -> int:
     if not segments:
         raise ValueError("No rendered segments")
 
-    speed = round(random.SystemRandom().uniform(SPEED_MIN, SPEED_MAX), 3)
+    out_timing = Path(args.out_timing)
+    speed, speed_state, speed_source = resolve_voice_speed(out_timing)
     pieces: list[np.ndarray] = []
     raw_offsets: list[dict] = []
     cursor = 0.0
@@ -178,10 +247,16 @@ def main() -> int:
         "reference_db": reference_db,
         "final_duration": INTRO_SILENCE_SECONDS + cursor / speed,
     }
-    out_timing = Path(args.out_timing)
     out_timing.parent.mkdir(parents=True, exist_ok=True)
     out_timing.write_text(json.dumps(timing, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-    print(json.dumps({"audio":str(args.out_audio),"timing":str(out_timing),"duration":timing["final_duration"],"speed":speed}, ensure_ascii=False))
+    print(json.dumps({
+        "audio": str(args.out_audio),
+        "timing": str(out_timing),
+        "duration": timing["final_duration"],
+        "speed": speed,
+        "speed_state": str(speed_state),
+        "speed_source": speed_source,
+    }, ensure_ascii=False))
     return 0
 
 
