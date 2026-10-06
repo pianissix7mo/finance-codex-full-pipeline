@@ -15,6 +15,10 @@ from .visual_cards import bind_cards, load_visual_cards
 
 FPS = 30
 TAG_RE = re.compile(r"\[[A-Za-z_-]+\]")
+HEADING_RE = re.compile(
+    r"^[\s【\[]*(?:Slide|Scene)\s*\d+\s*[｜|]\s*.+?[】\]]?\s*$",
+    re.IGNORECASE | re.MULTILINE,
+)
 FIRST_INFO_MAX_FRAME = 6
 CARD_SHELL_LEAD_FRAMES = 10
 CARD_TEXT_REVEAL_TARGET_FRAMES = 45
@@ -103,7 +107,10 @@ def prepare_remotion_job(
         end = min(duration, max(start + 1, round(float(seg["final_end"]) * FPS)))
         if end <= start:
             raise Blocked("CAPTION_TIMING", f"caption {seg.get('id')} has no positive frame window")
-        captions.append({"text": TAG_RE.sub("", str(seg["display_text"])).strip(), "startFrame": start, "endFrame": end})
+        caption_text = TAG_RE.sub("", str(seg["display_text"])).strip()
+        if HEADING_RE.search(caption_text):
+            raise Blocked("CAPTION_SOURCE_HEADING", f"caption {seg.get('id')} contains a structural Slide/Scene heading")
+        captions.append({"text": caption_text, "startFrame": start, "endFrame": end})
         previous_caption_end = end
 
     scenes = []
