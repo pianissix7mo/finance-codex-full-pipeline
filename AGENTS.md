@@ -1,86 +1,194 @@
 # Finance Codex Full Pipeline Agent Contract
 
-This repository is an experimental Finance pipeline. On branch `remotion-long-only`, the current target is Long video only. Do not add Short generation, Short metadata, or Short publishing unless the user explicitly asks for it.
+This repository is a Long-only Finance pipeline. On branch `remotion-long-only`, do not add Short generation, Short metadata, Short rendering, or Short publishing.
 
-## Default execution mode
+Never modify the existing production repository. It may be read only to migrate proven Long-only behavior.
 
-When the user supplies or clearly identifies a complete narration and asks to produce the package, use `AUTO_CONTINUE`: complete each stage and immediately continue to the next stage without asking whether to proceed. Only stop when genuinely blocked by missing source narration, unavailable required image-generation capability, or a hard validation failure that cannot be repaired from the supplied facts.
+## Default behavior: AUTO_CONTINUE
 
-Never modify the existing production repository as part of work in this repository.
+Normal execution is `AUTO_CONTINUE`. Once a job starts, move through the stage graph without asking the user to approve each stage.
 
-## Source of truth
+User attention is exception-only: surface only a genuine missing source, an unavailable required capability, a non-recoverable validation error, or an ambiguous external request that requires reconciliation. Internal model-artifact handoffs are not user consent checkpoints.
 
-The approved complete narration from the user/current conversation is authoritative. Save it byte-for-byte as `work/prezip/original_narration.txt`, including every Fish Audio emotion tag. Freeze it before producing assets:
+Resume an existing valid checkpoint before starting a new run. Never regenerate a completed stage merely for aesthetics or convenience.
 
-`python scripts/prezip/freeze_narration.py work/prezip/original_narration.txt`
+## Frozen narration
 
-After the source lock exists, never rewrite, normalize, translate, clean, or reformat `original_narration.txt`.
+The approved narration in `work/prezip/original_narration.txt` is authoritative. Freeze it with:
 
-All numbers in generated assets may come only from:
-1. the original complete narration; or
-2. facts/numbers explicitly verified in the current task context.
+```bash
+python scripts/prezip/freeze_narration.py work/prezip/original_narration.txt
+```
 
-Never invent, infer, extrapolate, round into a different truth, or add unsupported financial numbers. Equivalent display formatting is allowed only when meaning is unchanged.
+After `source_lock.json` exists, never rewrite, normalize, translate, clean, reorder, or reformat the frozen narration. Keep all original Fish tags.
 
-## Pre-ZIP execution order
+All numbers in generated artifacts must come from the frozen narration or facts explicitly verified in the current task context. Never invent financial values.
 
-Read and follow `docs/PREZIP_WORKFLOW.md` and `docs/FISH_MANIFEST.md`.
+## Two-pass model budget
 
-1. Generate one independent 16:9 Clean / Remotion background per Slide, in Slide order.
-2. Generate one independent 16:9 YouTube Thumbnail.
-3. In one Luna semantic pass, create authoritative `visual_cards.json` with exactly four cards per Scene, `long_title.txt`, `long_description.txt`, and task-control `fish_manifest.json` with exactly four Fish beats per Scene. `fish_manifest.json` is required for P0 validation but is never packaged into the final ZIP.
-4. Perform one final semantic and visual QA pass. Write `work/prezip/qa_report.json` only after the checks actually pass.
-5. Run deterministic validation:
-   `python scripts/prezip/validate_p0.py work/prezip`
-6. Package only the allowlisted final files:
-   `python scripts/prezip/package_prezip.py work/prezip dist/final_package.zip`
+Use one Luna 5.6 Max controller. Do not create extra Luna agents.
 
-Do not regenerate successful images merely for aesthetics or packaging. Re-generate an image only for a clear failure: wrong aspect ratio, wrong title/text, wrong number, obvious generation failure, or severe layout violation.
+### Pass 1
 
-## P0 Long audio/render continuation
+Read the narration once and coordinate all semantic preparation:
+- image planning;
+- strictly sequential Clean image generation, one Slide at a time;
+- Thumbnail;
+- authoritative `visual_cards.json`;
+- `long_title.txt`;
+- `long_description.txt`;
+- `fish_manifest.json`, exactly four ordered Fish beats per Scene;
+- numeric-truth review;
+- final `qa_report.json` for the Pre-ZIP package.
 
-After Pre-ZIP validation, the Long-only artifact chain is deterministic:
+Do not reread the full narration in a separate model pass just to segment Fish.
 
-`fish_manifest.json -> validate_manifest.py -> fish_tts.py -> process_voice.py -> visual_cards.py binding -> remotion-job.json -> Remotion --props -> validate_final.py`.
+### Pass 2
 
-Fish credentials are runtime environment variables only: `FISH_AUDIO_API_KEY` and `FISH_AUDIO_REFERENCE_ID`. Never hardcode, commit, or print them. Fish validation must pass before credentials are read or a request can be made.
+After `final.mp4` passes deterministic media validation, inspect `final-visual-evidence.json` and every sampled `visual-qa-frames/scene-*.png`.
 
-`voice-speed.json` is a persisted per-job decision. Randomize once in the range `1.080x–1.110x` to three decimals and reuse it for every retry, resume, timing rebuild, and rerender. The same speed must drive `atempo`, segment timing, and final duration.
+Write `work/jobs/<run_id>/final-visual-qa.json` bound to the exact:
+- final video SHA256;
+- Remotion props SHA256;
+- deterministic evidence SHA256.
 
-The generated `work/p0/remotion-job.json` is the production render input. Never use the dummy `src/job.ts` defaults as production input. `npm run render` must render with `--props work/p0/remotion-job.json`.
+The receipt must mark every Scene `passed` and mark these checks `passed`:
+- `blank_scene`
+- `missing_background`
+- `wrong_scene`
+- `missing_card`
+- `obvious_clipping`
+- `third_line`
+- `catastrophic_overflow`
+- `duplicated_scene`
+- `image_title_association`
+- `catastrophic_render_artifact`
 
-Do not call Fish or upload YouTube in dry/smoke tests.
+Do not redesign successful Scenes. If one Scene fails, repair only that Scene and use the targeted resume invalidation path. Extra model work is exception-only.
 
-## Image rules
+## Pre-ZIP contract
 
-Use an image-generation capability for Clean backgrounds and Thumbnail. Never use Python, matplotlib, plotting libraries, SVG chart fabrication, or programmatic drawing to create the requested visuals. Python/Pillow may be used only for deterministic file inspection, validation, or non-compositional compression/format conversion of an already-approved Thumbnail.
+Follow `docs/PREZIP_WORKFLOW.md` and `docs/FISH_MANIFEST.md`.
 
-If real complete market data is not supplied, do not create charts that look like real measured financial time series with fabricated values, axes, scales, or price paths. Use conceptual visualizations instead.
+Run deterministic validation with the real existing script:
 
-## Visual Cards
+```bash
+python scripts/prezip/validate_prezip.py work/prezip
+```
 
-`visual_cards.json` is authoritative copy. Downstream code may assign deterministic geometry, fixed color, Fish timing, animation, and rendering, but may not rewrite card text.
+Then package:
 
-Each Scene must contain exactly four cards in narration order. Card text must be one or two displayed lines only. Two-line cards use exactly one explicit `\n`. Allowed font sizes are 38, 36, 34, 32, 30, 28, 26, 24. Never use a third line, font size below 24, clipping, overflow, or cropping to make text fit. Compress copy instead while preserving numeric truth and financial meaning.
+```bash
+python scripts/prezip/package_prezip.py work/prezip dist/final_package.zip
+```
 
-Card fields are only `text`, `fontSize`, `emphasis_terms`, and `count_up`. Every emphasis term must be an exact substring of `text`.
+`dist/final_package.zip` remains the formal artifact. The same job must continue from the validated `work/prezip/` directory; never unpack the ZIP you just created merely to continue the pipeline.
 
-Card i binds deterministically to Fish Beat i. A model must never re-decide timing after `fish_manifest.json` is accepted.
+`fish_manifest.json`, source locks, QA sidecars, failed versions, temporary files, and Shorts are excluded from the ZIP.
 
-## Long-only controller and upload
+## Long-only controller and checkpointing
 
-`scripts/run_long_pipeline.py` is the only controller for the experimental Long path. It uses job-local checkpoints under `work/jobs/<run_id>/pipeline_state.json`, `AUTO_CONTINUE`, output SHA validation, and `CACHED_OK` resume. It must consume the already-validated `work/prezip/` artifacts directly after packaging; never unpack `dist/final_package.zip` back into the same job.
+`scripts/run_long_pipeline.py` is the controller for this branch. Job-local state lives at:
 
-The controller does not replace model-owned Clean image, Thumbnail, semantic-package, or Pre-ZIP visual QA work. Those stages are artifact gates: when the required artifact already exists, `AUTO_CONTINUE` proceeds; when it is absent, fail closed instead of fabricating an image or rewriting metadata.
+`work/jobs/<run_id>/pipeline_state.json`
 
-Finance upload is Long-only and always `unlisted`. `scripts/publish_finance.py` may use only runtime `YOUTUBE_CLOUD_PUBLISHER_URL` and `YOUTUBE_CLOUD_PUBLISHER_KEY`. Never hardcode, commit, log, checkpoint, or echo those values. Upload requires the exact final-media validation receipt, frozen metadata from `long_title.txt` / `long_description.txt`, the validated Thumbnail, and the current final video SHA.
+Completed stages may be reused only when their saved output SHA256 values still match. Resume before creating a new run. The controller consumes validated `work/prezip/` directly after packaging; it must never unpack `dist/final_package.zip` back into the same job.
 
-Never blindly repeat a publisher POST. A saved confirmed receipt/attempt may be recovered; only a definite pre-POST proxy/connect failure may retry automatically. Any `request_sent`, `uncertain`, HTTP-error, or unconfirmed-response state must stop for reconciliation before another POST.
+Model-owned stages use internal handoff state rather than user approval. Missing model artifacts should return `MODEL_ARTIFACT_REQUIRED`, remain resumable, and continue from the same checkpoint after the controller produces the artifact.
 
-## Narration editing
+## Fish / voice safety
 
-If the task includes drafting or editing narration before it is approved/frozen, follow `docs/NARRATION_EDITOR.md`. Once frozen, the narration is immutable for the pre-ZIP workflow.
+Validate the manifest before any Fish request.
 
-## Fail closed
+Requirements:
+- exactly four Fish beats per Scene;
+- narration complete and in order;
+- Fish tags anchored at original positions;
+- pronunciation replacements do not change numeric truth;
+- embedded English `2` linker follows the production `to` rule;
+- no pipeline-owned closing;
+- segment IDs unique;
+- no empty segment text.
 
-Do not substitute unsupported shortcuts for a missing capability. In particular, if image generation is unavailable, do not silently replace it with Python-created graphics. If numeric truth cannot be verified, remove the unsupported number from generated copy/visuals rather than guessing.
+Fish credentials are runtime-only:
+- `FISH_AUDIO_API_KEY`
+- `FISH_AUDIO_REFERENCE_ID`
+
+Never hardcode, commit, log, checkpoint, or echo secrets.
+
+Fish may use at most 4 concurrent requests. Voice cleanup may use at most 4 workers.
+
+`voice-speed.json` is a persisted per-job decision. Randomize once in `1.080x-1.110x` to three decimals and reuse the same value for retry, resume, timing rebuild, and rerender. The same speed must drive `atempo`, segment timing, and final duration.
+
+Never repeat an uncertain Fish request blindly. Resume verified segment receipts first.
+
+## Cards / Remotion
+
+`visual_cards.json` is authoritative copy. Card i binds deterministically to Fish Beat i. Models do not re-decide timing downstream.
+
+Every Scene has exactly four cards, fixed geometry, at most two visible lines, font size >=24, preserved emphasis/count-up behavior, and no downstream copy rewrite.
+
+Production render input is the generated `remotion-job.json`. Never render production media from the dummy `src/job.ts` default. The render command must include `--props <generated remotion-job.json>`.
+
+Codex runtime recovery may:
+- install the exact pinned npm dependencies from `package.json`;
+- restore pinned `@fontsource/noto-sans-sc@5.3.0`;
+- use a local Chrome/Chromium when available;
+- run Remotion browser ensure when no local browser exists;
+- apply the minimal `remotion_network_compat.cjs` workaround for known sandbox network-interface failures.
+
+Do not migrate Short runtime code.
+
+Studio never opens a system browser. Use the Codex wrapper (`npm run studio`), which starts `remotion studio src/index.ts --no-open` and retries watcher/EMFILE failures with `--webpack-poll 1000`.
+
+## Final validation and upload gate
+
+Deterministic final media validation must pass before visual QA.
+
+Final visual QA is a hard upload gate. Stage 17 must revalidate the visual-QA receipt against the current `final.mp4`, `remotion-job.json`, and deterministic visual evidence before any publisher POST.
+
+Metadata is frozen from the validated Pre-ZIP:
+- `long_title.txt`
+- `long_description.txt`
+
+Do not ask a downstream model to rewrite metadata.
+
+Publisher scope is only Finance / Long / `unlisted`.
+
+Publisher credentials are runtime-only:
+- `YOUTUBE_CLOUD_PUBLISHER_URL`
+- `YOUTUBE_CLOUD_PUBLISHER_KEY`
+
+External request rules are fail-safe:
+- recover an already confirmed receipt before sending anything;
+- retry only a definite pre-POST transport failure;
+- never blind-retry an ambiguous POST;
+- never mutate media after an ambiguous or confirmed upload attempt without explicit reconciliation;
+- require upload identity to match run ID + media SHA + metadata SHA + thumbnail SHA + request identity.
+
+## Targeted repair
+
+A single Scene failure must not restart the full pipeline.
+
+After fixing only the affected artifact, resume with:
+
+```bash
+python scripts/run_long_pipeline.py --execute --resume \
+  --state work/jobs/<run_id>/pipeline_state.json \
+  --repair-scene scene-003 --repair-kind background
+```
+
+Repair scopes:
+- `background`: preserve Fish, voice, timing, card binding; rebuild Pre-ZIP validation/package and Remotion downstream;
+- `cards`: preserve Fish/voice/timing; rebuild card binding and downstream render/QA;
+- `render`: rerun only render and downstream validation/QA.
+
+The controller verifies that only the allowed producer artifact changed before accepting targeted repair. Repair is forbidden after a confirmed upload or while an upload POST outcome remains ambiguous.
+
+## Images
+
+Never use Python/matplotlib/SVG to generate production Clean images or Thumbnail. Image generation must use the image capability.
+
+Pillow/Python may be used for deterministic inspection, QA frame analysis, compression of an already approved Thumbnail, hashing, validation, or other non-compositional infrastructure.
+
+Do not fabricate real-looking financial charts when complete real data is unavailable.
