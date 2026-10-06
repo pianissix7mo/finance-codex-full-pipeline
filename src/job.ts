@@ -1,0 +1,60 @@
+export type LayoutFamily = 'card_stack';
+export type LayoutVariant = 'long_stack';
+export type MotionFamily = 'fish_reveal';
+
+export type InfoBlock = {
+  text: string;
+  x: number;
+  y: number;
+  width: number;
+  fontSize: number;
+  height: number;
+  enterFrame: number;
+  textStartFrame: number;
+  textEndFrame: number;
+  segmentId: string;
+  emphasisTerms: string[];
+  countUp: boolean;
+};
+
+export type Caption = {
+  text: string;
+  startFrame: number;
+  endFrame: number;
+};
+
+export type Scene = {
+  background: string;
+  startFrame: number;
+  durationInFrames: number;
+  blocks: InfoBlock[];
+  layoutFamily: LayoutFamily;
+  layoutVariant: LayoutVariant;
+  motionFamily: MotionFamily;
+};
+
+export type VideoJob = {
+  audio: string;
+  durationInFrames: number;
+  scenes: Scene[];
+  captions: Caption[];
+};
+
+// Studio defaults only. Production passes generated JSON with --props; no per-video source edits.
+// Paths are relative to Remotion's public/ directory.
+export const job: VideoJob = {
+  audio: 'jobs/current/final-voice.m4a',
+  durationInFrames: 300,
+  scenes: [
+    {
+      background: 'jobs/current/scene-01.png',
+      startFrame: 0,
+      durationInFrames: 300,
+      blocks: [],
+      layoutFamily: 'card_stack',
+      layoutVariant: 'long_stack',
+      motionFamily: 'fish_reveal',
+    },
+  ],
+  captions: [],
+};
