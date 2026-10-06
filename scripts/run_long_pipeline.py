@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import subprocess
 import sys
 import time
@@ -309,11 +310,15 @@ def stage(root, prezip, job, state, state_path, number):
         })
         return [receipt]
     if number == 7:
-        archive = root / "dist/final_package.zip"
+        archive = job / "final_package.zip"
+        formal_archive = root / "dist/final_package.zip"
         run([py, str(root / "scripts/prezip/package_prezip.py"), str(prezip), str(archive)], root)
+        formal_archive.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(archive, formal_archive)
         receipt = job / "prezip-package.json"
         write_json_atomic(receipt, {
             "ok": True, "zip_path": ref(root, archive), "zip_sha256": sha256(archive),
+            "formal_zip_path": ref(root, formal_archive),
             "prezip_validation_sha256": sha256(job / "prezip-validation.json"), "consumption_source": ref(root, prezip),
             "zip_reextracted": False,
         })
@@ -373,7 +378,7 @@ def stage(root, prezip, job, state, state_path, number):
     if number == 12:
         from scripts.pipeline.rendering import prepare_remotion_job
         output = job / "remotion-job.json"
-        public = root / "public/jobs/current"
+        public = root / "public/jobs" / str(state["run_id"])
         prepare_remotion_job(
             prezip / "fish_manifest.json", job / "final-timing.json", prezip / "visual_cards.json", prezip,
             job / "final-voice.m4a", public, output,
