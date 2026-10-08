@@ -39,7 +39,7 @@ If a user uploads an already-finished Finance Long-only ZIP, start with:
 python scripts/import_finance_zip.py <zip_file>
 ```
 
-Then run this repo's own Long-only controller with `--prezip` pointing to the printed task-local directory. Reuse the supplied narration (byte-for-byte), Clean backgrounds, thumbnail, visual cards and Long metadata. Do not force Luna to recreate existing assets. If `fish_manifest.json` or `qa_report.json` are absent, produce them via the existing governed model handoff rather than inventing completed QA evidence.
+Use `python scripts/run_long_pipeline.py --dry-run --prezip <printed-directory>` first for a no-external-call smoke check. Then run this repo's own Long-only controller with `--execute --prezip` pointing to the printed task-local directory only when the task authorizes Fish Audio and YouTube publishing. Reuse the supplied narration (byte-for-byte), Clean backgrounds, thumbnail, visual cards and Long metadata. Do not force Luna to recreate existing assets. If `fish_manifest.json` or `qa_report.json` are absent, produce them via the existing governed model handoff rather than inventing completed QA evidence.
 
 The imported ZIP may contain additional media, but a leading HOOK and `hook.mp4` are currently fail-closed because Codex's independent HOOK timing path is not implemented. Do not silently omit the HOOK.
 

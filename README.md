@@ -50,12 +50,14 @@ When the task includes a user-uploaded Long-only Finance ZIP, reuse its final na
 
 ```bash
 python scripts/import_finance_zip.py /path/to/uploaded_finance.zip
+python scripts/run_long_pipeline.py --dry-run --prezip work/prezip_imports/<printed-id>
+# Only when Fish Audio and YouTube publishing are intended:
 python scripts/run_long_pipeline.py --execute --prezip work/prezip_imports/<printed-id>
 ```
 
 The importer rejects ZIP-slip paths, duplicate members and unsafe special files; imports into an isolated SHA-identified workspace; and preserves original narration bytes. Missing `fish_manifest.json` / `qa_report.json` are normal model artifact handoffs, not permission to fabricate them. Existing authorized stages continue after those artifacts are supplied.
 
-A leading HOOK/`hook.mp4` pair is currently **blocked with an explicit error** in this Codex-specific implementation because its Fish timing/Remotion integration has not been ported. Do not discard the HOOK or pretend the ZIP is complete. This importer does not invoke Fish Audio or YouTube.
+A leading HOOK/`hook.mp4` pair is currently **blocked with an explicit error** in this Codex-specific implementation because its Fish timing/Remotion integration has not been ported. Do not discard the HOOK or pretend the ZIP is complete. This importer and the `--dry-run` controller path do not invoke Fish Audio or YouTube. **`--execute` is a production path** and can call Fish Audio and publish Finance/Long/unlisted once the required artifacts and validations are complete.
 
 ## Latest upstream speech normalization
 
