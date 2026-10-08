@@ -192,7 +192,7 @@ No parallel Clean image generation. Runtime dependency recovery stays simple and
 | 15 | FINAL_VISUAL_QA | deterministic evidence + Luna Pass 2 |
 | 16 | MATERIALIZE_METADATA | deterministic from frozen Pre-ZIP metadata |
 | 17 | UPLOAD_LONG | Finance publisher, `unlisted` only |
-| 18 | COMPLETE | deterministic |
+| 18 | COMPLETE | YouTube remote Processing + duration/file-size validation (read-only) |
 
 ## Runtime environment
 
@@ -211,9 +211,11 @@ The publisher supports only Finance / Long / `unlisted`. It retries only proven 
 
 ## YouTube Processing status versus successful upload
 
-This Codex implementation uses the independent `youtube-cloud-publisher` service, whose current `POST /publish` response confirms an accepted YouTube upload and ID but **does not prove Processing Completed**. The direct YouTube OAuth processing-poll endpoint used by the Finance main pipeline is not available through this Publisher API, so do not copy that direct-upload code into Codex.
+The `youtube-cloud-publisher` server provides an authenticated **read-only** `GET /processing/{video_id}?channel=finance` endpoint. `POST /publish` supplies an upload receipt only; Codex Stage 18 subsequently polls the same Video ID and channel. **COMPLETE requires** YouTube processing succeeded/processed, a positive duration matching the locally validated MP4, and matching original file size whenever the YouTube API provides it. A video ID or 0-second placeholder is never success.
 
-After upload, this controller records `upload_confirmed_processing_unverified` and emits `UPLOAD_CONFIRMED_PROCESSING_UNVERIFIED`. The original MP4, upload identity, and receipt remain intact. Do not claim the remote video is playable until YouTube processing is checked separately. A video ID, or a 0-second placeholder, is not sufficient proof.
+Stage 18 polls for up to 120 seconds per invocation, saving `work/jobs/<run_id>/processing-verification.json`. A pending video leaves `terminal_status=processing_pending`, keeps the original MP4 and all checkpoint/upload receipts and returns a recoverable handoff. Resume the same state with `python scripts/run_long_pipeline.py --execute --resume --state work/jobs/<run_id>/pipeline_state.json`; stages 0–17 stay cached, **no Fish generation, new rendering or new upload** occurs. Zero-second videos still pending after one hour, or pending videos with no positive duration after two hours, are reported as `PROCESSING_STALLED`.
+
+The Publisher must be redeployed with this endpoint for online checks to work. Its Finance OAuth token must have both `youtube.upload` and `youtube.readonly` scopes; existing upload-only legacy tokens may require new consent using `scripts/create_youtube_token.py` in the Publisher repository. Missing endpoint, wrong channel, read-scope denial, or processing failure blocks completion and never triggers a duplicate upload.
 
 ## Final artifacts
 
@@ -243,6 +245,7 @@ work/jobs/<run_id>/final-visual-qa.json
 work/jobs/<run_id>/long-metadata.json
 work/jobs/<run_id>/upload-attempt.json
 work/jobs/<run_id>/long-upload.json
+work/jobs/<run_id>/processing-verification.json
 ```
 
 ## Tests

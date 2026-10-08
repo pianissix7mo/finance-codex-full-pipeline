@@ -234,6 +234,12 @@ External request rules are fail-safe:
 - never mutate media after an ambiguous or confirmed upload attempt without explicit reconciliation;
 - require upload identity to match run ID + media SHA + metadata SHA + thumbnail SHA + request identity.
 
+## Mandatory remote YouTube completion gate
+
+A Publisher video ID is only `UPLOAD_CONFIRMED`. Stage 18 must call the authenticated read-only `GET /processing/{video_id}` endpoint via `scripts/pipeline/processing_gate.py`, checking the original Finance channel ID, terminal Processing success, positive duration consistent with `final.validation.json`, and matching remote original file size where YouTube supplies it. A 0-second placeholder, upload receipt alone, missing API endpoint, or failed Processing can never produce `PIPELINE_COMPLETE`.
+
+Pending Processing is recoverable: preserve MP4, `pipeline_state.json`, original upload receipt and video ID; resume Stage 18 on the same run. Never replay stages 9–17 merely to wait for processing. A Finance OAuth token with read-only YouTube scope and a deployed Publisher processing route are required for remote completion. Do not claim verified completion when either is unavailable.
+
 ## Targeted repair
 
 A single Scene failure must not restart the full pipeline.

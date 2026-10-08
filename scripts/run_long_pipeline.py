@@ -17,6 +17,7 @@ if str(ROOT) not in sys.path:
 
 from scripts.final_visual_qa import build_evidence, sha256 as qa_sha256, validate_model_receipt
 from scripts.publish_finance import UploadBlocked, UploadUncertain, canonical_sha256, publish_long, sha256, write_json_atomic
+from scripts.pipeline.processing_gate import ProcessingPending, ProcessingError, verify_processing
 
 STAGES = [
     "INPUT_FINAL_NARRATION", "FREEZE_NARRATION", "GENERATE_CLEAN_IMAGES", "GENERATE_THUMBNAIL", "SEMANTIC_PACKAGE",
@@ -489,14 +490,22 @@ def stage(root, prezip, job, state, state_path, number):
     if number == 18:
         if not isinstance(state.get("upload_receipt"), dict) or not state["upload_receipt"].get("video_id"):
             raise PipelineBlocked("UPLOAD_NOT_CONFIRMED", "missing video_id", 18)
-        # A Publisher video_id proves a YouTube upload was accepted, NOT that
-        # YouTube has produced a playable, nonzero-duration video. This Codex
-        # pipeline has no authenticated read-only processing endpoint yet.
-        # Keep run media and the full receipt for later verification.
-        state["terminal_status"] = "upload_confirmed_processing_unverified"
-        state["youtube_processing_verified"] = False
+        evidence = job / "processing-verification.json"
+        try:
+            proof = verify_processing(
+                state["upload_receipt"]["video_id"], job / "final.mp4",
+                job / "final.validation.json", evidence,
+            )
+        except ProcessingPending:
+            raise
+        except ProcessingError as exc:
+            raise PipelineBlocked(exc.code, exc.message, 18) from exc
+        if proof.get("processing_verified") is not True:
+            raise PipelineBlocked("PROCESSING_UNVERIFIED", "Processing evidence missing", 18)
+        state["terminal_status"] = "completed"
+        state["youtube_processing_verified"] = True
         save(state_path, state)
-        return []
+        return [evidence]
     raise AssertionError(number)
 
 
@@ -507,7 +516,8 @@ def execute(root, state, state_path, prezip):
         try:
             if number >= 2:
                 assert_frozen_narration(prezip, state.get("narration_sha256"))
-            if cached_stage_ok(root, state, number):
+            # Recheck old "COMPLETE" checkpoints created before processing verification.
+            if (number != 18 or state.get("youtube_processing_verified") is True) and cached_stage_ok(root, state, number):
                 emit(f"STAGE_{number}_{name}_CACHED_OK")
                 continue
             emit(f"STAGE_{number}_{name}_START")
@@ -515,6 +525,16 @@ def execute(root, state, state_path, prezip):
             paths = stage(root, prezip, job, state, state_path, number)
             record_stage(root, state, state_path, number, paths)
             emit(f"STAGE_{number}_{name}_OK")
+        except ProcessingPending as exc:
+            mark(state, state_path, number, "waiting_processing", code=exc.code, message=exc.message)
+            state["terminal_status"] = "processing_pending"
+            state["youtube_processing_verified"] = False
+            save(state_path, state)
+            emit("UPLOAD_CONFIRMED_PROCESSING_PENDING",
+                 run_id=state["run_id"],
+                 video_id=state.get("upload_receipt", {}).get("video_id"),
+                 resume_only_stage=18, message=exc.message)
+            return 3
         except (PipelineBlocked, UploadBlocked, UploadUncertain) as exc:
             if isinstance(exc, PipelineBlocked) and exc.code == "MODEL_ARTIFACT_REQUIRED":
                 mark(state, state_path, number, "waiting_model", code=exc.code, message=exc.message)
@@ -533,10 +553,10 @@ def execute(root, state, state_path, prezip):
             save(state_path, state)
             emit(f"STAGE_{number}_{name}_FAILED", error=type(exc).__name__)
             return 2
-    emit("UPLOAD_CONFIRMED_PROCESSING_UNVERIFIED",
+    emit("PIPELINE_COMPLETE",
          run_id=state["run_id"],
          video_id=state.get("upload_receipt", {}).get("video_id"),
-         processing_verified=False, local_mp4_preserved=True)
+         processing_verified=True, local_mp4_preserved=True)
     return 0
 
 
