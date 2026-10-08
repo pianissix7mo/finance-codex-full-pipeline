@@ -177,10 +177,10 @@ def validate_pinned_package(root: Path) -> None:
     data = json.loads(package_path.read_text(encoding="utf-8"))
     required = {
         "@fontsource/noto-sans-sc": "5.3.0",
-        "@remotion/cli": "4.0.529",
+        "@remotion/cli": "4.0.534",
         "react": "19.3.0",
         "react-dom": "19.3.0",
-        "remotion": "4.0.529",
+        "remotion": "4.0.534",
     }
     deps = data.get("dependencies", {})
     for name, version in required.items():
@@ -233,7 +233,20 @@ def _local_browser() -> str | None:
 def _ensure_node_dependencies(root: Path) -> Path:
     validate_pinned_package(root)
     cli = root / "node_modules/.bin/remotion"
-    if cli.is_file():
+    pinned = json.loads((root / "package.json").read_text(encoding="utf-8"))["dependencies"]
+
+    def ready() -> bool:
+        if not cli.is_file():
+            return False
+        for name in ("remotion", "@remotion/cli"):
+            manifest = root / "node_modules" / name / "package.json"
+            if not manifest.is_file():
+                return False
+            if json.loads(manifest.read_text(encoding="utf-8")).get("version") != pinned[name]:
+                return False
+        return True
+
+    if ready():
         return cli
     npm = shutil.which("npm")
     if not npm:
@@ -243,8 +256,8 @@ def _ensure_node_dependencies(root: Path) -> Path:
         root,
         timeout=900,
     )
-    if not cli.is_file():
-        raise Blocked("REMOTION_NOT_INSTALLED", "pinned npm dependency recovery completed but Remotion is still missing")
+    if not ready():
+        raise Blocked("REMOTION_VERSION_MISMATCH", "installed Remotion packages do not match the exact pins")
     return cli
 
 
