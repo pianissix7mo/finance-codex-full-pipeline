@@ -489,7 +489,12 @@ def stage(root, prezip, job, state, state_path, number):
     if number == 18:
         if not isinstance(state.get("upload_receipt"), dict) or not state["upload_receipt"].get("video_id"):
             raise PipelineBlocked("UPLOAD_NOT_CONFIRMED", "missing video_id", 18)
-        state["terminal_status"] = "completed"
+        # A Publisher video_id proves a YouTube upload was accepted, NOT that
+        # YouTube has produced a playable, nonzero-duration video. This Codex
+        # pipeline has no authenticated read-only processing endpoint yet.
+        # Keep run media and the full receipt for later verification.
+        state["terminal_status"] = "upload_confirmed_processing_unverified"
+        state["youtube_processing_verified"] = False
         save(state_path, state)
         return []
     raise AssertionError(number)
@@ -528,7 +533,10 @@ def execute(root, state, state_path, prezip):
             save(state_path, state)
             emit(f"STAGE_{number}_{name}_FAILED", error=type(exc).__name__)
             return 2
-    emit("PIPELINE_COMPLETE", run_id=state["run_id"], video_id=state.get("upload_receipt", {}).get("video_id"))
+    emit("UPLOAD_CONFIRMED_PROCESSING_UNVERIFIED",
+         run_id=state["run_id"],
+         video_id=state.get("upload_receipt", {}).get("video_id"),
+         processing_verified=False, local_mp4_preserved=True)
     return 0
 
 

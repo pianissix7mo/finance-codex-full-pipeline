@@ -207,6 +207,12 @@ Finance publisher:
 
 The publisher supports only Finance / Long / `unlisted`. It retries only proven pre-POST transport failures. Ambiguous POST outcomes require reconciliation and are never blindly resent.
 
+## YouTube Processing status versus successful upload
+
+This Codex implementation uses the independent `youtube-cloud-publisher` service, whose current `POST /publish` response confirms an accepted YouTube upload and ID but **does not prove Processing Completed**. The direct YouTube OAuth processing-poll endpoint used by the Finance main pipeline is not available through this Publisher API, so do not copy that direct-upload code into Codex.
+
+After upload, this controller records `upload_confirmed_processing_unverified` and emits `UPLOAD_CONFIRMED_PROCESSING_UNVERIFIED`. The original MP4, upload identity, and receipt remain intact. Do not claim the remote video is playable until YouTube processing is checked separately. A video ID, or a 0-second placeholder, is not sufficient proof.
+
 ## Final artifacts
 
 Pre-ZIP formal package:

@@ -173,6 +173,8 @@ def clean_confirmed_receipt(payload: dict, identity: dict) -> dict:
         "channel": CHANNEL,
         "privacy": PRIVACY,
         "url": "https://www.youtube.com/watch?v=" + str(payload["video_id"]),
+        # Publisher /publish returns upload acceptance, not YouTube transcode QA.
+        "processing_status": "UNVERIFIED",
         **identity,
     }
 
