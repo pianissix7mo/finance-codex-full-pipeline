@@ -32,6 +32,19 @@ Normal entry:
 
 Do not add `FINALIZE_NARRATION`, `EDIT_NARRATION`, `POLISH_NARRATION`, or equivalent stages to the controller.
 
+## Existing Finance ZIP input
+
+If a user uploads an already-finished Finance Long-only ZIP, start with:
+```bash
+python scripts/import_finance_zip.py <zip_file>
+```
+
+Then run this repo's own Long-only controller with `--prezip` pointing to the printed task-local directory. Reuse the supplied narration (byte-for-byte), Clean backgrounds, thumbnail, visual cards and Long metadata. Do not force Luna to recreate existing assets. If `fish_manifest.json` or `qa_report.json` are absent, produce them via the existing governed model handoff rather than inventing completed QA evidence.
+
+The imported ZIP may contain additional media, but a leading HOOK and `hook.mp4` are currently fail-closed because Codex's independent HOOK timing path is not implemented. Do not silently omit the HOOK.
+
+At the Fish boundary, use `scripts/tts_normalization.py` for source-anchored years, finance numbers and supported Big-O mathematical notation. These pronunciation transformations must affect neither frozen narration nor captions, and the normalized Fish text must be included in segment identity to keep resume safe.
+
 ## Frozen narration
 
 Freeze the authoritative narration with:

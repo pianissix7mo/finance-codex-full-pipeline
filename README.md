@@ -44,6 +44,23 @@ The heading prefix (`Slide N｜` / `Scene N｜`) is removed when deriving the ba
 
 The working branch is `remotion-long-only`.
 
+## Import an already-prepared Finance ZIP (Codex Cloud)
+
+When the task includes a user-uploaded Long-only Finance ZIP, reuse its final narration, Clean images, cards, thumbnail and metadata. Do not regenerate or rewrite supplied assets.
+
+```bash
+python scripts/import_finance_zip.py /path/to/uploaded_finance.zip
+python scripts/run_long_pipeline.py --execute --prezip work/prezip_imports/<printed-id>
+```
+
+The importer rejects ZIP-slip paths, duplicate members and unsafe special files; imports into an isolated SHA-identified workspace; and preserves original narration bytes. Missing `fish_manifest.json` / `qa_report.json` are normal model artifact handoffs, not permission to fabricate them. Existing authorized stages continue after those artifacts are supplied.
+
+A leading HOOK/`hook.mp4` pair is currently **blocked with an explicit error** in this Codex-specific implementation because its Fish timing/Remotion integration has not been ported. Do not discard the HOOK or pretend the ZIP is complete. This importer does not invoke Fish Audio or YouTube.
+
+## Latest upstream speech normalization
+
+Fish-bound speech applies deterministic numeric, calendar-year, and mathematical-complexity pronunciation normalization from the production main branch. The original source, metadata, visual cards, captions, and display text stay unchanged; only the Fish request text and matching segment identity change.
+
 ## Install
 
 Python:

@@ -13,6 +13,7 @@ import time
 import requests
 
 from validate_manifest import validate_manifest_file
+from tts_normalization import normalize_calendar_years, normalize_mixed_tts_text
 
 API_URL = "https://api.fish.audio/v1/tts"
 MODEL = "s2.1-pro-free"
@@ -63,13 +64,21 @@ def request_headers(api_key: str) -> dict:
     return {"Authorization": f"Bearer {api_key}", "Content-Type":"application/json", "model": MODEL}
 
 
-def request_body(text: str, reference_id: str) -> dict:
-    return {"text":normalize_spoken_two(text),"reference_id":reference_id,"format":"mp3","temperature":0.8,"top_p":0.7,
+def final_fish_text(text: str, display_text: str | None = None) -> str:
+    """Normalize pronunciation at the final Fish boundary, without changing source or captions."""
+    spoken = normalize_mixed_tts_text(text)
+    if display_text is not None:
+        spoken = normalize_calendar_years(spoken, display_text)
+    return normalize_spoken_two(spoken)
+
+
+def request_body(text: str, reference_id: str, *, display_text: str | None = None) -> dict:
+    return {"text":final_fish_text(text, display_text),"reference_id":reference_id,"format":"mp3","temperature":0.8,"top_p":0.7,
             "prosody":{"speed":FISH_SPEED,"volume":0},"normalize":True,"latency":"normal"}
 
 
-def synthesize(text: str, api_key: str, reference_id: str, *, retry_402: bool) -> bytes:
-    headers = request_headers(api_key); body = request_body(text, reference_id)
+def synthesize(text: str, api_key: str, reference_id: str, *, retry_402: bool, display_text: str | None = None) -> bytes:
+    headers = request_headers(api_key); body = request_body(text, reference_id, display_text=display_text)
     response = requests.post(API_URL, headers=headers, json=body, timeout=(30,600))
     if retry_402 and response.status_code == 402:
         time.sleep(1); response = requests.post(API_URL, headers=headers, json=body, timeout=(30,600))
@@ -84,8 +93,8 @@ def synthesize(text: str, api_key: str, reference_id: str, *, retry_402: bool) -
     return response.content
 
 
-def identity_for(tts_text: str, reference_id: str) -> str:
-    return hashlib.sha256(json.dumps({"text":normalize_spoken_two(tts_text),"voice":reference_id,"model":MODEL,
+def identity_for(tts_text: str, reference_id: str, *, display_text: str | None = None) -> str:
+    return hashlib.sha256(json.dumps({"text":final_fish_text(tts_text, display_text),"voice":reference_id,"model":MODEL,
         "temperature":0.8,"top_p":0.7,"speed":FISH_SPEED}, sort_keys=True).encode()).hexdigest()
 
 
@@ -105,7 +114,7 @@ def generate_segment(item: dict, api_key: str, reference_id: str) -> None:
     for attempt in range(1, CONNECT_MAX_ATTEMPTS + 1):
         item["pending"].write_text(item["identity"])
         try:
-            audio = synthesize(item["tts_text"], api_key, reference_id, retry_402=True)
+            audio = synthesize(item["tts_text"], api_key, reference_id, retry_402=True, display_text=item["display_text"])
             item["duration"] = write_segment(audio,item["target"],item["receipt"],item["identity"])
             item["status"] = "generated"; item["pending"].unlink(missing_ok=True); return
         except requests.ConnectTimeout:
@@ -146,7 +155,7 @@ def main() -> int:
         segment_id = str(segment.get("id") or f"seg-{index+1:03d}")
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", segment_id): raise ValueError("Unsafe segment id")
         target = out_dir / f"{index+1:03d}-{segment_id}.mp3"; receipt = target.with_suffix(".receipt.json"); pending=target.with_suffix(".pending")
-        identity = identity_for(tts_text, reference_id)
+        identity = identity_for(tts_text, reference_id, display_text=str(segment.get("display_text", "")))
         cached = json.loads(receipt.read_text()) if args.resume and receipt.is_file() else None
         if cached and target.is_file() and cached.get("identity") == identity:
             if cached.get("sha256") != hashlib.sha256(target.read_bytes()).hexdigest():
@@ -157,7 +166,7 @@ def main() -> int:
                 raise RuntimeError("Fish segment already exists or request outcome is uncertain; reconcile before retry")
             duration=None; status="fresh"
         planned.append({"index":index,"segment":segment,"segment_id":segment_id,"tts_text":tts_text,"target":target,"receipt":receipt,
-                        "pending":pending,"identity":identity,"duration":duration,"status":status})
+                        "pending":pending,"identity":identity,"duration":duration,"status":status,"display_text":str(segment.get("display_text", ""))})
 
     fresh=[x for x in planned if x["status"]=="fresh"]
     def generate(item):
