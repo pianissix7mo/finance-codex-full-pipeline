@@ -11,7 +11,7 @@ root=Path(__file__).resolve().parents[1]
 if os.name != 'nt': raise SystemExit('Build requires native Windows x64')
 commit=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()
 branch=subprocess.check_output(['git','branch','--show-current'],text=True).strip()
-if branch != 'feature/windows-local-oneclick-v2':raise SystemExit('Wrong development branch')
+if branch not in ('feature/windows-local-oneclick-v2','feature/windows-v2-local-test-exe'):raise SystemExit('Wrong development branch')
 subprocess.run([sys.executable,'-m','PyInstaller','--noconfirm','--clean','--onedir','--windowed','--paths',str(root/'scripts'),'--name','FinanceVideoStudio','--collect-all','tkinterdnd2','--collect-all','keyring','--hidden-import','keyring.backends.Windows','FinanceVideoStudio.py'],cwd=root,check=True)
 output=root/'dist/FinanceVideoStudio';payload=output/'payload';payload.mkdir()
 for name in ('scripts','studio','src','node_modules'):
