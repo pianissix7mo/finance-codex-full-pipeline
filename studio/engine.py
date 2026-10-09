@@ -61,6 +61,7 @@ class Engine:
         self.directory=Path(directory);self.profiles=profiles;self.emit=emit;self.process=None
         self.jobs=self.directory/'tasks';self.jobs.mkdir(parents=True,exist_ok=True)
     def save(self,path,config):
+        path=Path(path);path.parent.mkdir(parents=True,exist_ok=True)
         tmp=path.with_suffix('.tmp');tmp.write_text(json.dumps(config,ensure_ascii=False,indent=2),encoding='utf-8');os.replace(tmp,path)
     def newest(self):
         files=list(self.jobs.glob('*.json'))
