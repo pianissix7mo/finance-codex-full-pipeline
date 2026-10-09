@@ -1,7 +1,7 @@
 name: Finance Video Studio Windows local-test build
 on:
   push:
-    branches: [main, feature/windows-local-oneclick-v2, feature/windows-v2-local-test-exe]
+    branches: [main]
   workflow_dispatch:
 env:
   PYTHONUTF8: '1'
