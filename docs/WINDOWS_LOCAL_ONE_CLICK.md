@@ -56,6 +56,35 @@ Official docs:
 
 Use a small, maintained Python desktop toolkit; simplicity > decoration. Controls: select/drop ZIP, validate, Start, Resume, current stage, diagnostic log, Open MP4 folder, Open YouTube. Running stages should not block UI responsiveness.
 
+### Main window — always-visible production selectors (mandatory)
+
+**This is the default screen every time the EXE opens**, not a first-run-only onboarding page and not hidden behind Settings. It must give users three independent, obvious production selections **before** ZIP import and Start:
+
+1. **Fish Audio account/profile** dropdown with friendly saved account labels (e.g. Fish A, Fish B), each mapped securely to its own API key. Provide `+ Add account` and `Manage` actions.
+2. **Fish voice / Reference ID** dropdown scoped to the chosen Fish account, with friendly saved voice labels and an editable `Reference ID`. Changing voice must not require changing API key or rebuilding the EXE. Allow saving multiple voices per account; when an account changes, show only its valid/known voices or ask for a valid ID.
+3. **YouTube destination channel** dropdown with readable channel names, verified immutable channel IDs and authorization state: `Authorized`, `Action required`, etc. Provide `+ Add YouTube channel` inline, leading to the one-time OAuth/import connection flow only if that specific channel lacks valid credentials.
+
+After selectors, show GPU mode (Auto/default, GPU preferred, CPU only), optional status/diagnostics, ZIP dropzone / Choose ZIP, big `Start` button and `Resume previous job`. The `Start` action takes a snapshot of **Fish credential profile ID, Fish voice Reference ID, verified YouTube channel ID, OAuth profile identity and GPU preference** and stores nonsecret profile references in the per-job checkpoint (never secret material). The selected channel must be validated with a **read-only identity check** before any upload; fail closed on a mismatch, missing permission or untrusted channel mapping. Never route to Finance if the user selected another channel, and never change destination behind their back.
+
+**Default startup behavior:** restore the user's last selections, visually show their validity, and require no login/approval if the respective secrets/tokens are present and refreshable. If a user selects a new unauthorized YouTube channel, show `Connect / Authorize once` for only that channel (Google may still require consent). A Finance production OAuth token is not automatically portable from a Work sandbox to the PC; offer safe local import as an alternative to reauthorization. Never extract secrets from GitHub or bake them into the EXE.
+
+**Channel architecture:** the imported production uploader was built for Finance channel only and currently has fixed Finance-channel verification. Generalize the **experimental fork** for explicit selected-channel binding without weakening expected-channel preflight, OAuth session safety, or user-confirmed unlisted upload. Store separate OAuth credentials per authorized destination channel as required by Google's authorization flow. If v1 cannot safely upload beyond Finance, the UI must not misleadingly offer unsupported selectable channels: implement correct multi-channel routing, or mark the extension as not delivered and keep only Finance until verified.
+
+**Settings remains a secondary management screen**, only for add/edit/remove API keys, voices, OAuth profiles and channel connections; ordinary video production must never require visiting it. Changing stored credentials or the active voice/channel during an in-progress job must not silently mutate the frozen job configuration or force paid stages to replay; resume with original identity or request explicit reconciliation. Never expose API keys or refresh tokens in logs, labels, checkpoints or screenshots.
+
+Expected default first screen in plain words:
+
+```text
+Finance Video Studio
+Fish Audio Account  [ Fish A               v ]  [Manage]
+Voice               [ Chinese Finance Voice v ]  [Manage]
+YouTube Channel     [ Finance / Authorized v ]  [+ Add]
+GPU                 [ Auto: NVIDIA RTX 3070 v ]
+ZIP                 [ Drop or Choose .zip      ]
+                     [ Start Production ]
+Status / Resume / Local MP4 / YouTube Link
+```
+
 ### Settings → API & Accounts (required, editable after installation)
 
 Provide a **single dedicated GUI settings page**, accessible at any time (not only first launch), to enter/edit/test/save/revoke external service credentials **without modifying code, environment files or rebuilding the EXE**.

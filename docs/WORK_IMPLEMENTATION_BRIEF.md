@@ -6,6 +6,8 @@ User preference: **ChatGPT Work, not Codex**.
 
 This branch is already seeded with a copy of the latest Long-only production code and offline tests from `youtube-short-publisher/main`, excluding private credentials. Do not modify the production repo or the older `remotion-long-only` branch.
 
+**User-approved homepage requirement (top priority):** on **every launch** show independent dropdowns for saved **Fish Audio API account**, **Fish Voice/Reference ID**, and **YouTube destination channel** (verified name/ID + authorized/not-authorized state), together with GPU mode, ZIP dropzone and Start. Remember last choices. Settings is only for managing stored profiles, not the place where users must select the account/channel for every video. New YouTube channel should have a one-time inline OAuth/import process; previously authorized channels need no repeated consent. Bind each job to exact selected Fish identity/voice and YouTube channel/OAuth identity; reject any wrong-channel upload. Extend the imported Finance-only uploader to correctly support selected channels in this experimental fork, preserving OAuth safety. Never pretend a channel is selectable until actual per-channel credential mapping works. Full contract: `docs/WINDOWS_LOCAL_ONE_CLICK.md` Main window section.
+
 **Your assignment:** implement `docs/WINDOWS_LOCAL_ONE_CLICK.md` and `docs/PRECOMPUTED_STAGE2_ZIP.md` as a working Windows 10/11 x64 EXE with simple drag-ZIP-and-Start GUI, local Remotion render and Finance YouTube `unlisted` upload. The upstream ChatGPT ZIP has all AI work finished, including Fish four-beat segmentation and numeric-card reviews.
 
 Non-negotiable rules:
