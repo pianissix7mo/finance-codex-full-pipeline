@@ -49,6 +49,11 @@ def load_input(folder, root, validation_dir):
     if not isinstance(data,dict) or data.get('schema_version') != 2 or data.get('source_sha256') != digest(narration):
         raise Blocked('SOURCE_HASH', 'Fish Manifest 的 source_sha256 必须对应原稿字节。')
     lines=narration.read_text(encoding='utf-8').splitlines()
+    title=next((line.strip() for line in lines if line.strip()),'')
+    if not title or is_narration_heading(title) or re.fullmatch(r'\[[A-Za-z_-]+\]',title):
+        raise Blocked('NARRATION_TITLE','原稿首个非空行必须是独立完整主标题。')
+    if data.get('closing_appended') is not False:
+        raise Blocked('CLOSING_APPENDED','Fish Manifest 必须明确声明 closing_appended: false。')
     excluded=data.get('excluded_heading_lines')
     if not isinstance(excluded,list) or any(type(n) is not int or not 1 <= n <= len(lines) for n in excluded) or len(set(excluded)) != len(excluded):
         raise Blocked('HEADINGS', 'excluded_heading_lines 必须是唯一原稿行号。')
@@ -109,3 +114,4 @@ def verify_snapshot(inputs):
     for name,sha in inputs['identities'].items():
         if not Path(name).is_file() or digest(name) != sha:
             raise Blocked('INPUT_CHANGED','已冻结的输入缺失或改变：'+name)
+

@@ -10,10 +10,12 @@ def validate(source,root):
     folder=extract(Path(source),Path(root))
     with tempfile.TemporaryDirectory(prefix='finance-v2-validate-') as temp:
         inputs=load_input(folder,root,temp)
-    return {'input_dir':str(folder),'title':Path(inputs['narration']).read_text(encoding='utf-8').splitlines()[0].lstrip('# ').strip(),'scenes':len(inputs['scenes']),'ok':True}
+    title=next(line.strip().lstrip('# ').strip() for line in Path(inputs['narration']).read_text(encoding='utf-8').splitlines() if line.strip())
+    return {'input_dir':str(folder),'title':title,'scenes':len(inputs['scenes']),'ok':True}
 
 if __name__=='__main__':
     p=argparse.ArgumentParser();p.add_argument('zip');p.add_argument('--root',required=True);a=p.parse_args()
     try: print(json.dumps(validate(a.zip,a.root),ensure_ascii=False))
     except Exception as exc:
         print(json.dumps(exc.data if isinstance(exc,Blocked) else {'error':str(exc)},ensure_ascii=False));sys.exit(2)
+

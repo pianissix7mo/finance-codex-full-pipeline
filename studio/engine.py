@@ -80,7 +80,7 @@ class Engine:
         inspect_bundle(root)
         if config.get('state') and Path(config['state']).is_file():
             completed=json.loads(Path(config['state']).read_text(encoding='utf-8'))
-            if completed.get('completed'):
+            if completed.get('completed') and completed.get('cleanup_complete') is True:
                 config['result']=completed['result'];self.save(path,config);self.emit('url',completed['result']['video_url']);return
         config['runtime']=str(root)
         self.save(path,config)
@@ -112,25 +112,37 @@ class Engine:
         self.save(path,config)
         self.process=subprocess.Popen(command,cwd=root,env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,encoding='utf-8',errors='replace',bufsize=1,
             creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
-        self.process.stdin.write(json.dumps(credentials)+'\n');self.process.stdin.close()
-        secrets=[credentials['FISH_AUDIO_API_KEY'],* [str(token.get(k,'')) for k in ('token','refresh_token','client_secret')]]
-        for line in self.process.stdout:
-            for secret in secrets:
-                if secret: line=line.replace(secret,'[REDACTED]')
-            self.emit('log',line.rstrip())
-            if 'JOB_LOCK_ACQUIRED ' in line:
-                detail=json.loads(line.split('JOB_LOCK_ACQUIRED ',1)[1]);config['state']=detail['state'];config['run_id']=detail['run_id'];self.save(path,config)
-            if line.startswith('LOCAL_MP4_SAVED '):
-                config['mp4']=line.split(' ',1)[1].strip();self.save(path,config);self.emit('mp4',config['mp4'])
-            if 'GPU_RENDER_STATUS ' in line: self.emit('gpu',line.split('GPU_RENDER_STATUS ',1)[1].strip())
-            if 'STAGE_' in line: self.emit('status',line.strip())
-            if 'PROCESSING_WAIT ' in line:
-                detail=json.loads(line.split('PROCESSING_WAIT ',1)[1]);self.emit('url',detail['video_url']);self.emit('status','YouTube Processing 等待确认…')
-            if 'YOUTUBE_PROCESSING_CHECK ' in line:
-                detail=json.loads(line.split('YOUTUBE_PROCESSING_CHECK ',1)[1]);self.emit('status','YouTube Processing：'+detail['processing_status'])
-            if 'PIPELINE_FINAL_STATUS ' in line:
-                detail=json.loads(line.split('PIPELINE_FINAL_STATUS ',1)[1]);config['result']=detail;self.save(path,config)
-        code=self.process.wait();self.process=None
+        process=self.process
+        from pipeline.io import child_process_job
+        try:
+            with child_process_job(process):
+                self.process.stdin.write(json.dumps(credentials)+'\n');self.process.stdin.close()
+                secrets=[credentials['FISH_AUDIO_API_KEY'],* [str(token.get(k,'')) for k in ('token','refresh_token','client_secret')]]
+                for line in self.process.stdout:
+                    for secret in secrets:
+                        if secret: line=line.replace(secret,'[REDACTED]')
+                    self.emit('log',line.rstrip())
+                    if 'JOB_LOCK_ACQUIRED ' in line:
+                        detail=json.loads(line.split('JOB_LOCK_ACQUIRED ',1)[1]);config['state']=detail['state'];config['run_id']=detail['run_id'];self.save(path,config)
+                    if line.startswith('LOCAL_MP4_SAVED '):
+                        config['mp4']=line.split(' ',1)[1].strip();self.save(path,config);self.emit('mp4',config['mp4'])
+                    if 'GPU_RENDER_STATUS ' in line: self.emit('gpu',line.split('GPU_RENDER_STATUS ',1)[1].strip())
+                    if 'STAGE_' in line: self.emit('status',line.strip())
+                    if 'PROCESSING_WAIT ' in line:
+                        detail=json.loads(line.split('PROCESSING_WAIT ',1)[1]);self.emit('url',detail['video_url']);self.emit('status','YouTube Processing 等待确认…')
+                    if 'YOUTUBE_PROCESSING_CHECK ' in line:
+                        detail=json.loads(line.split('YOUTUBE_PROCESSING_CHECK ',1)[1]);self.emit('status','YouTube Processing：'+detail['processing_status'])
+                    if 'PIPELINE_FINAL_STATUS ' in line:
+                        detail=json.loads(line.split('PIPELINE_FINAL_STATUS ',1)[1]);config['result']=detail;self.save(path,config)
+                code=self.process.wait()
+        finally:
+            from pipeline.io import terminate_process_tree
+            try:
+                terminate_process_tree(process)
+            finally:
+                for stream in (process.stdin,process.stdout):
+                    if stream and not stream.closed:stream.close()
+                self.process=None
         retained=root/'work/retained'/((config.get('run_id') or '')+'.json')
         if retained.is_file(): config['mp4']=json.loads(retained.read_text(encoding='utf-8'))['path'];self.save(path,config)
         if config.get('mp4'): self.emit('mp4',config['mp4'])
@@ -143,3 +155,4 @@ class Engine:
             self.emit('status','上传完成；Processing 完成；'+label)
         else:
             raise ValueError('任务暂停，可恢复同一任务。'+str(result.get('reason','请查看下方日志。')))
+

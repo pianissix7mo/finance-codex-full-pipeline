@@ -191,7 +191,7 @@ def generate_segment(item: dict, api_key: str, reference_id: str) -> None:
             if attempt == CONNECT_MAX_ATTEMPTS:
                 raise
             time.sleep(attempt)
-        except (requests.HTTPError, RuntimeError):
+        except requests.HTTPError:
             item["pending"].unlink(missing_ok=True)
             raise
 
@@ -328,3 +328,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+

@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+from contextlib import contextmanager
 
 
 class Blocked(Exception):
@@ -55,6 +56,83 @@ def _bounded(value, limit=8000):
     return value if len(value) <= limit else value[-limit:]
 
 
+@contextmanager
+def child_process_job(process):
+    """Windows kills the assigned controller tree even if the GUI crashes.
+
+    The controller waits for stdin credentials; assign it before sending those
+    credentials, so no production child can start outside this noninherited job.
+    """
+    if os.name != 'nt':
+        yield
+        return
+    import ctypes
+    from ctypes import wintypes
+    class Basic(ctypes.Structure):
+        _fields_ = [('process_time', ctypes.c_int64), ('job_time', ctypes.c_int64),
+                    ('flags', wintypes.DWORD), ('min_working', ctypes.c_size_t),
+                    ('max_working', ctypes.c_size_t), ('active_limit', wintypes.DWORD),
+                    ('affinity', ctypes.c_size_t), ('priority', wintypes.DWORD),
+                    ('scheduling', wintypes.DWORD)]
+    class Counters(ctypes.Structure):
+        _fields_ = [(name, ctypes.c_uint64) for name in
+                    ('read_ops','write_ops','other_ops','read_bytes','write_bytes','other_bytes')]
+    class Extended(ctypes.Structure):
+        _fields_ = [('basic', Basic), ('io', Counters), ('process_memory', ctypes.c_size_t),
+                    ('job_memory', ctypes.c_size_t), ('peak_process', ctypes.c_size_t),
+                    ('peak_job', ctypes.c_size_t)]
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    kernel.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
+    kernel.CreateJobObjectW.restype = wintypes.HANDLE
+    kernel.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+    kernel.SetInformationJobObject.restype = wintypes.BOOL
+    kernel.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+    kernel.AssignProcessToJobObject.restype = wintypes.BOOL
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel.CloseHandle.restype = wintypes.BOOL
+    handle = kernel.CreateJobObjectW(None, None)
+    if not handle:
+        terminate_process_tree(process)
+        raise Blocked('PROCESS_JOB_CREATE', 'Cannot create Windows child process job')
+    try:
+        limits = Extended()
+        limits.basic.flags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        if (not kernel.SetInformationJobObject(handle, 9, ctypes.byref(limits), ctypes.sizeof(limits))
+                or not kernel.AssignProcessToJobObject(handle, int(process._handle))):
+            error = ctypes.get_last_error()
+            terminate_process_tree(process)
+            raise Blocked('PROCESS_JOB_ASSIGN', 'Cannot protect Windows controller process tree', winerror=error)
+        yield
+    finally:
+        kernel.CloseHandle(handle)
+
+
+def terminate_process_tree(process):
+    """Stop a still-owned child and its descendants before releasing its task."""
+    if process.poll() is not None:
+        return
+    if os.name == 'nt':
+        killer = Path(os.environ.get('SystemRoot', 'C:/Windows'))/'System32/taskkill.exe'
+        try:
+            subprocess.run([str(killer), '/PID', str(process.pid), '/T', '/F'],
+                           capture_output=True, timeout=15,
+                           creationflags=subprocess.CREATE_NO_WINDOW)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    else:
+        import psutil
+        try:
+            children = psutil.Process(process.pid).children(recursive=True)
+            for child in reversed(children):
+                try: child.kill()
+                except psutil.NoSuchProcess: pass
+        except psutil.NoSuchProcess:
+            pass
+    if process.poll() is None:
+        process.kill()
+    process.wait()
+
+
 def run(cmd, root, timeout=120, env=None):
     rendered = [str(x) for x in cmd]
     if os.name == 'nt' and Path(rendered[0]).name.lower() in {'npm', 'npm.cmd', 'npx', 'npx.cmd'}:
@@ -69,9 +147,16 @@ def run(cmd, root, timeout=120, env=None):
         **(env or {}),
     }
     try:
-        result = subprocess.run(rendered, cwd=root, env=child_env, text=True,
-                                capture_output=True, timeout=timeout, encoding='utf-8', errors='replace',
-                                creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
+        with subprocess.Popen(rendered, cwd=root, env=child_env, text=True,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              encoding='utf-8', errors='replace',
+                              creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0) as process:
+            try:
+                stdout, stderr = process.communicate(timeout=timeout)
+            except BaseException:
+                terminate_process_tree(process)
+                raise
+            result = subprocess.CompletedProcess(rendered, process.returncode, stdout, stderr)
     except subprocess.TimeoutExpired as exc:
         raise Blocked('COMMAND_TIMEOUT', f'Command exceeded {timeout}s',
                       executable=Path(cmd[0]).name, command=rendered,
@@ -135,5 +220,6 @@ def is_narration_heading(line):
         r'[【\[]\s*' + marker + r'\s*(?:[｜|:：\-–—]\s*)?[^】\]\r\n]*[】\]]|[-*_]{3,})',
         text, re.I,
     ))
+
 
 

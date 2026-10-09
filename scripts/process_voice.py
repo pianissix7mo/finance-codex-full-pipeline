@@ -3,6 +3,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
 import random
+import re
 import subprocess
 import tempfile
 import wave
@@ -188,6 +189,90 @@ def asymmetric_expand(audio: np.ndarray) -> tuple[np.ndarray, float]:
     return output.astype(np.float32), reference_db
 
 
+def edge_silence(audio: np.ndarray) -> tuple[int, int]:
+    """Count only contiguous very quiet 10ms edge windows, not internal pauses.
+
+    Both RMS and peak must be low. Breaths/tails above either threshold stop
+    removal. Uncertain/all-silent clips are left untouched and fail final QA.
+    """
+    frame = int(RATE * 0.01)
+    count = len(audio) // frame
+    if count < 2:
+        return 0, 0
+    def quiet(window):
+        return (float(np.sqrt(np.mean(window * window))) < 10 ** (-65 / 20)
+                and float(np.max(np.abs(window))) < 10 ** (-55 / 20))
+    lead = 0
+    while lead < count and quiet(audio[lead * frame:(lead + 1) * frame]):
+        lead += 1
+    if lead == count:
+        return 0, 0
+    trail = 0
+    while trail < count - lead and quiet(audio[len(audio)-(trail+1)*frame:len(audio)-trail*frame]):
+        trail += 1
+    return lead * frame, trail * frame
+
+
+def pause_range(left: dict, right: dict) -> tuple[str, float, float]:
+    if left['scene_id'] != right['scene_id']:
+        return 'scene', 0.30, 0.40
+    text = re.sub(r'\[[A-Za-z_-]+\]', '', left['display_text']).rstrip()
+    text = text.rstrip('”’」』）)]"\'').rstrip()
+    if text.endswith(('。', '.', '？', '?', '！', '!')):
+        return 'sentence', 0.20, 0.30
+    if text.endswith(('，', ',', '、')):
+        return 'comma', 0.12, 0.20
+    # Semicolon / supplied natural semantic boundary: moderate sentence pause.
+    return 'semantic', 0.20, 0.30
+
+
+def join_with_natural_pauses(segments, audio_parts, speed):
+    edges = [edge_silence(audio) for audio in audio_parts]
+    starts = [0] * len(audio_parts)
+    ends = [len(audio) for audio in audio_parts]
+    padding = [0] * len(audio_parts)
+    boundaries = []
+    guard = int(RATE * 0.04)
+    for i in range(len(audio_parts) - 1):
+        kind, low, high = pause_range(segments[i], segments[i + 1])
+        trail, lead = edges[i][1], edges[i + 1][0]
+        existing = trail + lead
+        lower, upper = round(low * speed * RATE), round(high * speed * RATE)
+        left_cut = right_cut = 0
+        if existing > upper:
+            # Keep 40ms on both sides of detected activity. Never crossfade speech.
+            left_room, right_room = max(0, trail - guard), max(0, lead - guard)
+            remove = min(existing - upper, left_room + right_room)
+            left_cut = min(left_room, remove // 2)
+            right_cut = min(right_room, remove - left_cut)
+            left_cut += min(left_room - left_cut, remove - left_cut - right_cut)
+            ends[i] -= left_cut
+            starts[i + 1] += right_cut
+        elif existing < lower:
+            padding[i] = lower - existing
+        boundaries.append({'after_id': segments[i]['id'], 'kind': kind,
+                           'original_pause_seconds': existing / RATE / speed,
+                           'adjusted_pause_seconds': (existing-left_cut-right_cut+padding[i]) / RATE / speed,
+                           'trimmed_samples': left_cut+right_cut, 'added_samples': padding[i]})
+    pieces, offsets = [], []
+    cursor_samples = 0
+    for i, seg in enumerate(segments):
+        audio = audio_parts[i][starts[i]:ends[i]].copy()
+        # Only taper proven silence at a changed join; no fade over speech/breaths.
+        fade = min(int(RATE * 0.003), max(0, edges[i][0] - starts[i]))
+        if starts[i] and fade:
+            audio[:fade] *= np.linspace(0.0, 1.0, fade, dtype=np.float32)
+        if padding[i]:
+            audio = np.concatenate([audio, np.zeros(padding[i], dtype=np.float32)])
+        start = cursor_samples
+        cursor_samples += len(audio)
+        pieces.append(audio)
+        offsets.append({'id':seg['id'], 'scene_id':seg['scene_id'],
+                        'display_text':seg['display_text'],
+                        'clean_start':start / RATE, 'clean_end':cursor_samples / RATE})
+    return pieces, offsets, cursor_samples / RATE, boundaries
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Clean, concatenate, expand, and speed Fish Audio voice")
     parser.add_argument("rendered_manifest")
@@ -210,20 +295,8 @@ def main() -> int:
     with tempfile.TemporaryDirectory() as tmp:
         tmpdir = Path(tmp)
         cleaned_segments = clean_segments(segments, tmpdir, args.workers)
-        for seg, cleaned in zip(segments, cleaned_segments):
-            audio = read_wav(cleaned)
-            start = cursor
-            pieces.append(audio)
-            duration = len(audio) / RATE
-            cursor += duration
-            raw_offsets.append({
-                "id": seg["id"],
-                "scene_id": seg["scene_id"],
-                "display_text": seg["display_text"],
-                "clean_start": start,
-                "clean_end": cursor,
-                "clean_duration": duration,
-            })
+        pieces, raw_offsets, cursor, boundaries = join_with_natural_pauses(
+            segments, [read_wav(path) for path in cleaned_segments], speed)
 
         joined = np.concatenate(pieces) if pieces else np.zeros(1, dtype=np.float32)
         expanded, reference_db = asymmetric_expand(joined)
@@ -233,6 +306,12 @@ def main() -> int:
         run(["ffmpeg","-y","-v","error","-i",str(expanded_wav),"-af",f"atempo={speed:.3f}",
              "-ac","1","-ar",str(RATE),"-c:a","pcm_s16le",str(sped_wav)])
         sped = read_wav(sped_wav)
+        # atempo output has sample rounding/windowing. Use its measured duration
+        # for the common final clock, instead of assuming exact division by speed.
+        playback_duration = len(sped) / RATE
+        timing_scale = playback_duration / cursor
+        for boundary in boundaries:
+            boundary['adjusted_pause_seconds'] *= speed * timing_scale
         intro = np.zeros(int(RATE * INTRO_SILENCE_SECONDS), dtype=np.float32)
         final_pcm = np.concatenate([intro, sped])
         final_wav = tmpdir / "final.wav"
@@ -247,8 +326,8 @@ def main() -> int:
             "id": seg["id"],
             "scene_id": seg["scene_id"],
             "display_text": seg["display_text"],
-            "final_start": INTRO_SILENCE_SECONDS + seg["clean_start"] / speed,
-            "final_end": INTRO_SILENCE_SECONDS + seg["clean_end"] / speed,
+            "final_start": INTRO_SILENCE_SECONDS + seg["clean_start"] * timing_scale,
+            "final_end": INTRO_SILENCE_SECONDS + seg["clean_end"] * timing_scale,
         })
 
     timing = {
@@ -258,7 +337,9 @@ def main() -> int:
         "speed_range": json.loads(speed_state.read_text(encoding="utf-8"))["speed_range"],
         "speed_mode": SPEED_MODE,
         "reference_db": reference_db,
-        "final_duration": INTRO_SILENCE_SECONDS + cursor / speed,
+        "final_duration": INTRO_SILENCE_SECONDS + playback_duration,
+        "pause_processing_version": 1,
+        "pause_boundaries": boundaries,
     }
     out_timing.parent.mkdir(parents=True, exist_ok=True)
     out_timing.write_text(json.dumps(timing, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
@@ -275,3 +356,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+

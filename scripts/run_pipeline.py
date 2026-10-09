@@ -13,6 +13,14 @@ OPERATIONS=[(4,'FISH_AUDIO'),(5,'PROCESS_VOICE'),(6,'BIND_CARDS'),(7,'PREPARE_RE
 
 def emit(marker,**data): print('[PIPELINE] '+marker+' '+json.dumps(data,ensure_ascii=False),flush=True)
 
+def cleanup_completed(job,public,state_path,state):
+    import shutil
+    for p in (job/'tts',public):
+        if p.exists():shutil.rmtree(p)
+    (job/'final.mp4').unlink(missing_ok=True)
+    state['cleanup_complete']=True
+    write_json(state_path,state)
+
 def execute(args):
     if args.resume:
         state_path=Path(args.state).resolve()
@@ -30,6 +38,7 @@ def execute(args):
     with job_lock(job):
         if args.resume: state=read_json(state_path)
         if state and state.get('completed'):
+            cleanup_completed(job,public,state_path,state)
             emit('PIPELINE_FINAL_STATUS',**state['result']);return 0
         if not state:
             inputs=load_input(args.input_dir,ROOT,job)
@@ -71,12 +80,10 @@ def execute(args):
         emit('PROCESSING_WAIT',video_url=uploaded['url'])
         require_processing_complete(ROOT,run_id,uploaded['video_id'],wait_seconds=3600)
         state['completed']=True;state['result']={'status':'completed','run_id':run_id,'video_url':uploaded['url'],'processing':'completed','publish_at':state['publish_at']}
-        write_json(state_path,state);emit('PIPELINE_FINAL_STATUS',**state['result'])
+        write_json(state_path,state)
         # Keep checkpoint, QA, upload receipts and E-drive MP4; delete bulky intermediates only after confirmation.
-        import shutil
-        for p in (job/'tts',public):
-            if p.exists():shutil.rmtree(p)
-        (job/'final.mp4').unlink(missing_ok=True)
+        cleanup_completed(job,public,state_path,state)
+        emit('PIPELINE_FINAL_STATUS',**state['result'])
         return 0
 
 def main():
@@ -84,8 +91,11 @@ def main():
     try:
         if a.runtime_credentials_stdin: hydrate_credentials(sys.stdin)
         locks=Path(os.environ['FINANCE_RESOURCE_LOCK_DIR'])
-        with exclusive_file_lock(locks/'v2-production.lock',wait=False): return execute(a)
+        from pipeline.power import keep_awake
+        with exclusive_file_lock(locks/'v2-production.lock',wait=False), keep_awake():
+            return execute(a)
     except Exception as exc:
         data=exc.data if isinstance(exc,Blocked) else {'code':'UNEXPECTED_ERROR','message':type(exc).__name__}
         emit('PIPELINE_FINAL_STATUS',status='blocked',reason=data['code'],detail=data);return 2
 if __name__=='__main__':sys.exit(main())
+

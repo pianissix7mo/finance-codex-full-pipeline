@@ -56,6 +56,10 @@ class TaskQueue:
                 task['stage'] = '预约公开：' + value
             self.save()
     def run_all(self,engine,defaults,emit,stop_event):
+        from pipeline.power import keep_awake
+        with keep_awake():
+            return self._run_all(engine,defaults,emit,stop_event)
+    def _run_all(self,engine,defaults,emit,stop_event):
         for task in list(self.tasks):
             if stop_event.is_set():return
             if task['status']=='completed':continue
@@ -110,3 +114,4 @@ class TaskQueue:
         task=next(x for x in self.tasks if x['id']==ident)
         if task['status'] not in ('blocked','failed','paused'):raise ValueError('请选择未完成的任务。')
         task['status']='paused';self.save()
+

@@ -106,7 +106,12 @@ class App:
             elif kind == 'gpu': self.gpu_status.set(value)
             elif kind == 'mp4': self.mp4=value;self.path_label.set('本地 MP4：'+value)
             elif kind == 'url': self.url=value;self.path_label.set(self.path_label.get()+'\nYouTube：'+value)
-            elif kind == 'done': self.busy=False;self.progress.stop();self.refresh()
+            elif kind == 'done':
+                self.busy=False;self.progress.stop();self.refresh()
+                if getattr(self,'close_pending',False):
+                    self.instance_lock.__exit__(None,None,None)
+                    self.root.destroy()
+                    return
             elif kind == 'error': self.status.set(value);messagebox.showerror('任务未完成',value,parent=self.root)
             elif kind == 'refresh': self.refresh()
             elif kind == 'queue':self.refresh_queue()
@@ -400,8 +405,15 @@ class App:
             ttk.Button(bar,text=label,command=cmd).pack(side='left',padx=3)
         ttk.Label(win,text='Google 连接需要 Desktop OAuth Client JSON。导入凭据需 upload + readonly 权限。\n频道由 channels.list(mine=true) 验证；不会根据邮箱猜测。').pack(pady=10);refill()
     def close(self):
-        if self.busy and not messagebox.askokcancel('退出','后台任务可能继续运行。重新打开后可恢复同一任务。是否退出界面？'):return
+        if self.busy:
+            if getattr(self,'close_pending',False):return
+            if not messagebox.askokcancel('退出','停止后续队列，等待当前操作结束后退出？',parent=self.root):return
+            self.close_pending=True
+            self.stop_event.set()
+            self.status.set('等待当前操作结束后退出；后续任务不会启动。')
+            return
         self.stop_event.set()
+        self.instance_lock.__exit__(None,None,None)
         self.root.destroy()
 
 def main():
@@ -446,3 +458,4 @@ def main():
                 Path(smoke_path).write_text(json.dumps({'controls':controls,'visible':bool(root.winfo_viewable()),'batch_rows':batch,'reject_31':rejected,'picker_rows':picker_rows,'drop_rows':drop_rows},ensure_ascii=False),encoding='utf-8')
             root.after(500,snapshot)
         root.mainloop()
+

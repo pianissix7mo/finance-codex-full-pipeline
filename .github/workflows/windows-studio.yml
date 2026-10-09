@@ -1,7 +1,7 @@
 name: Finance Video Studio Windows local-test build
 on:
   push:
-    branches: [feature/windows-v2-local-test-exe]
+    branches: [main, feature/windows-local-oneclick-v2, feature/windows-v2-local-test-exe]
   workflow_dispatch:
 env:
   PYTHONUTF8: '1'
@@ -50,3 +50,4 @@ jobs:
           retention-days: 14
           include-hidden-files: true
           if-no-files-found: error
+
