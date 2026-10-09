@@ -29,3 +29,9 @@ E 盘最终副本必须与 QA SHA256 相同。完成后可删除临时音频/pub
 Windows CI：原生依赖安装、所有离线契约测试、PyInstaller 完整包、EXE 真实可见窗口、批量队列 GUI 检查，以及分发包内 Python/Node/Chromium/FFmpeg/中文字体的合成素材 Remotion Smoke Test。
 
 尚无 Windows 10 实机环境；不宣称 Windows 10 实测。无真实 Fish / YouTube 凭据；不执行付费配音或真实上传。无 RTX 3070；NVENC 优先及回退可用 Mock 验证，但没有实机基准。ANGLE 保持默认关闭，不宣称图形加速提速。8 并发是用户指定机器的初始值，需同素材 4/6/8 对比后确定最优。
+
+## 已取得的实际验证证据
+
+2026-10-09 本地离线测试 194 项全部通过。Linux 环境真实合成素材 1080p H.264/AAC Remotion 渲染：4 并发 31.389 秒，6 并发 21.454 秒，8 并发 19.388 秒，三次完整媒体 QA 均通过。4 并发包含首次构建缓存开销，因此不以此断言速度比例，也不将其当作用户主机的基准。
+
+Windows CI 已证实原生 EXE 可见启动、1/5/30 队列以及超过上限提示。CI 构建机仅 2 核，Remotion 会明确拒绝 4/6/8；最终包内媒体 Smoke Test 使用 1/2 并发，不伪造 Windows 上的 8 并发实测。Windows 10、RTX 3070 及真实 Fish/YouTube 验证仍需用户实机进行。

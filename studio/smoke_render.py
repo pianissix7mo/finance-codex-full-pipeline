@@ -34,14 +34,18 @@ def main():
     ctx={'root':root,'job':job,'public':public,'input':{'visual_cards':{'path':str(job/'visual_cards.json'),'sha256':digest(job/'visual_cards.json')}}}
     prepare_remotion(ctx)
     benchmarks=[]
-    for count in (4,6,8):
+    import platform
+    logical_processors=os.cpu_count() or 1
+    counts=[n for n in (4,6,8) if n<=logical_processors]
+    if not counts:counts=sorted(set([1,min(2,logical_processors)]))
+    for count in counts:
         ctx['render_concurrency']=count
         render(ctx)
         qa=json.loads(script(root,'validate_final.py',job/'final.mp4','--timing',job/'final-timing.json',timeout=180))
         if qa.get('ok') is not True:raise ValueError(qa)
         diagnostics=read_json(job/'render-diagnostics.json')
         benchmarks.append({'concurrency':count,'media_qa':qa,'diagnostics':diagnostics,'output_sha256':digest(job/'final.mp4')})
-    report={'synthetic_fixture':True,'paid_fish_calls':0,'youtube_uploads':0,'native_remotion_cpu_render':True,'benchmarks':benchmarks,'note':'Same synthetic fixture at 4/6/8. Windows Server CPU; not an RTX 3070 or Windows 10 benchmark.'}
+    report={'synthetic_fixture':True,'paid_fish_calls':0,'youtube_uploads':0,'native_remotion_cpu_render':True,'benchmarks':benchmarks,'host':platform.platform(),'logical_processors':logical_processors,'unavailable_concurrency':[n for n in (4,6,8) if n>logical_processors],'note':'Same synthetic fixture, bounded by actual available processors. No RTX 3070 or Windows 10 performance claim.'}
     write_json(root/'render-smoke.json',report)
     print(json.dumps(report,ensure_ascii=False))
 

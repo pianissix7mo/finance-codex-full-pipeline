@@ -87,6 +87,8 @@ class Engine:
         input_dir = None
         if not (resume and config.get('state')):
             input_dir = self.validate(root,config,env)
+        if not 1 <= int(config.get('concurrency',8)) <= min(8,os.cpu_count() or 1):
+            raise ValueError('渲染并发超过本机可用 CPU 数量；请为新任务选择 Auto 或较低并发。')
         from .output import check_output_root
         check_output_root()
         # Validate channel before any paid Fish request, using exactly frozen credentials.
@@ -121,6 +123,10 @@ class Engine:
                 config['mp4']=line.split(' ',1)[1].strip();self.save(path,config);self.emit('mp4',config['mp4'])
             if 'GPU_RENDER_STATUS ' in line: self.emit('gpu',line.split('GPU_RENDER_STATUS ',1)[1].strip())
             if 'STAGE_' in line: self.emit('status',line.strip())
+            if 'PROCESSING_WAIT ' in line:
+                detail=json.loads(line.split('PROCESSING_WAIT ',1)[1]);self.emit('url',detail['video_url']);self.emit('status','YouTube Processing 等待确认…')
+            if 'YOUTUBE_PROCESSING_CHECK ' in line:
+                detail=json.loads(line.split('YOUTUBE_PROCESSING_CHECK ',1)[1]);self.emit('status','YouTube Processing：'+detail['processing_status'])
             if 'PIPELINE_FINAL_STATUS ' in line:
                 detail=json.loads(line.split('PIPELINE_FINAL_STATUS ',1)[1]);config['result']=detail;self.save(path,config)
         code=self.process.wait();self.process=None

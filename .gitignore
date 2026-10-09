@@ -36,3 +36,5 @@ build/
 
 studio-build.json
 *.spec
+
+/render-smoke.json
