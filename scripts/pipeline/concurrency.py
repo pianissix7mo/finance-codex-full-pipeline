@@ -76,7 +76,10 @@ def exclusive_file_lock(path: Path, *, wait: bool, on_wait=None):
 @contextmanager
 def job_lock(job: Path):
     """Prevent two controllers from executing the same run_id concurrently."""
-    with exclusive_file_lock(Path(job) / 'pipeline.lock', wait=False) as lease:
+    job = Path(job)
+    # Windows cannot delete an open lock file during verified job cleanup.
+    lock = job.parent / '.job-locks' / (job.name + '.lock') if os.name == 'nt' else job / 'pipeline.lock'
+    with exclusive_file_lock(lock, wait=False) as lease:
         yield lease
 
 

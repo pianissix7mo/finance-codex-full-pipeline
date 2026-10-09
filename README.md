@@ -18,7 +18,7 @@ Windows 桌面 MVP 已实现，开发仅限 `feature/windows-local-oneclick-no-l
 
 ## 验证边界
 
-本地 438 项离线测试通过，禁止网络连接。Windows EXE 以 Actions 实际构建结果为准。
+本地 441 项离线测试执行（本地通过 438 项，3 项需 Windows），禁止网络连接。Windows EXE 以 Actions 实际构建结果为准。
 真实 Fish、真实 YouTube 上传、RTX 3070 速度/质量和 ANGLE 三模式对比尚未实测。
 这是可测试 MVP，不是已经证明完成真实电脑端到端验收的生产发行版。
 

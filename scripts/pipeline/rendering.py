@@ -243,7 +243,7 @@ def _desktop_render(command, ctx, output):
     mode = os.getenv('FINANCE_GPU_MODE', 'Auto')
     use_gpu = mode != 'CPU Only' and detect().get('available', False)
     gpu_flags = ['--hardware-acceleration=required','--video-bitrate=16M','--log=verbose']
-    cpu_flags = ['--hardware-acceleration=disable','--log=verbose']
+    cpu_flags = ['--hardware-acceleration=disable','--gl=swangle','--log=verbose']
     flags = gpu_flags if use_gpu else cpu_flags
     if use_gpu and os.getenv('FINANCE_GPU_GL') == 'angle': flags = [*flags, '--gl=angle']
     with Monitor() as monitor:

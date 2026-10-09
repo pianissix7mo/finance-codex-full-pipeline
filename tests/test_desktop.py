@@ -144,6 +144,44 @@ class DesktopTests(unittest.TestCase):
             _desktop_render(['remotion','render'],{'root':ROOT,'job':job},output)
             self.assertEqual(render.call_count,2)
         report=read_json(job/'render-diagnostics.json');self.assertFalse(report['encoder_confirmed']);self.assertIn('CPU',report['fallback'])
+    @unittest.skipUnless(os.name == 'nt', 'Native Windows DPAPI')
+    def test_upload_session_dpapi_roundtrip_and_no_plaintext(self):
+        from studio.protected import protect,reveal
+        session='https://www.googleapis.com/upload/youtube/v3/videos?upload_id=TEST_SECRET'
+        encrypted=protect(session)
+        self.assertNotIn('TEST_SECRET',encrypted);self.assertEqual(reveal(encrypted),session)
+        with self.assertRaises(RuntimeError):reveal(session)
+
+    @unittest.skipUnless(os.name == 'nt', 'Native Windows credential store')
+    def test_windows_vault_roundtrip(self):
+        from studio.store import Vault
+        import uuid
+        vault=Vault();name='test-'+uuid.uuid4().hex
+        try:
+            vault.put(name,'OFFLINE-TEST-CREDENTIAL');self.assertEqual(vault.get(name),'OFFLINE-TEST-CREDENTIAL')
+        finally:vault.delete(name)
+
+    @unittest.skipUnless(os.name == 'nt', 'Native Tk GUI controls')
+    def test_homepage_profiles_and_schedule_controls(self):
+        import tkinter as tk
+        from studio.app import App
+        vault=MemoryVault();directory=self.base/'gui';profiles=Profiles(directory,vault)
+        fish=profiles.fish('Mock Fish A','MOCK-A');profiles.fish('Mock Fish B','MOCK-B')
+        profiles.data['voices']=[{'id':'voice1','name':'Mock Voice','reference':'mock-ref','account':fish['id']}]
+        profiles.channel('Mock Finance','UC-MOCK',{'refresh_token':'MOCK'})
+        profiles.save();root=tk.Tk()
+        try:
+            with patch.object(App,'worker'):
+                app=App(root,directory,vault)
+            root.update()
+            self.assertEqual(app.account.get(),'Mock Fish A');self.assertEqual(app.voice.get(),'Mock Voice')
+            self.assertIn('UC-MOCK',app.channel.get());self.assertEqual(app.mode.get(),'Unlisted')
+            self.assertEqual(str(app.schedule_widgets[0].cget('state')),'disabled')
+            app.mode.set('Schedule Public');app.schedule_state()
+            self.assertEqual(str(app.schedule_widgets[0].cget('state')),'normal')
+            app.account.current(1);app.refresh_voices();self.assertEqual(app.voice.get(),'')
+        finally:root.destroy()
+
     def test_no_model_clients_in_desktop_modules(self):
         for file in (ROOT/'studio').glob('*.py'):
             source=file.read_text()

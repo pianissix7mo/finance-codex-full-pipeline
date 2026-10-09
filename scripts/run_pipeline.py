@@ -116,7 +116,7 @@ def assess(args, verbose=False):
     if verbose:
         emit('RUNTIME', **runtime)
     blockers = []
-    if runtime['git_root'] != str(ROOT) or runtime['commit'] == 'unknown':
+    if Path(runtime['git_root']).resolve() != ROOT.resolve() or runtime['commit'] == 'unknown':
         _block(blockers,0,'REPO_ROOT','Entrypoint must belong to a Git checkout')
     for path, ok in runtime['core_files'].items():
         if not ok:
@@ -170,7 +170,7 @@ def assess(args, verbose=False):
         status='READY' if not (prior or own[n]) else 'BLOCKED'
         row={'stage':n,'name':name,'depends_on':[] if n==0 else [n-1],
              'input':requires,'output':produces,'status':status,
-             'execution':'MODEL_HANDOFF' if n in MODEL_STAGES else 'SCRIPT',
+             'execution':('PRECOMPUTED_ZIP' if os.getenv('FINANCE_DESKTOP') == '1' else 'MODEL_HANDOFF') if n in MODEL_STAGES else 'SCRIPT',
              'blocked_by':sorted(set(prior+[n] if own[n] else prior))}
         graph.append(row)
         if verbose and n>=2:

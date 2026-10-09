@@ -17,3 +17,10 @@ try:
     (root/'dist/windows-smoke.json').write_text(json.dumps({'exe':str(exe),'visible_homepage':True,'controls':names,'no_service_calls':True},ensure_ascii=False,indent=2),encoding='utf-8')
 finally:
     process.terminate();process.wait(timeout=15)
+
+# Exercise the distributed interpreter, native Node/FFmpeg, Chromium, fonts and QA.
+payload=exe.parent/'payload'
+env=__import__('os').environ.copy()
+env.update(PYTHONPATH=str(payload),PYTHONUTF8='1')
+subprocess.run([str(payload/'python/python.exe'),'-B',str(payload/'studio/smoke_render.py')],env=env,cwd=payload,check=True,timeout=600)
+__import__('shutil').copy2(payload/'render-smoke.json',root/'dist/render-smoke.json')

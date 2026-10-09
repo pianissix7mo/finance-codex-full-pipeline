@@ -128,7 +128,7 @@ def require_processing_complete(root: Path, run_id: str, video_id: str, *,
                         if datetime.now(timezone.utc) < datetime.fromisoformat(schedule.replace('Z','+00:00')):
                             raise Blocked('PUBLICATION_MISMATCH','视频在预约时间前已公开，停止清理')
                         result['publication_state']='public_confirmed'
-                    elif actual == 'private' and normalize_publish_at(result.get('actual_publish_at'),require_future=False) == schedule:
+                    elif actual == 'private' and result.get('actual_publish_at') and normalize_publish_at(result['actual_publish_at'],require_future=False) == schedule:
                         result['publication_state']='scheduled_confirmed'
                     else:raise Blocked('PUBLICATION_MISMATCH','YouTube 未确认原定预约公开时间')
                 elif actual != 'unlisted':raise Blocked('PUBLICATION_MISMATCH','YouTube 可见性与 Unlisted 不符')
