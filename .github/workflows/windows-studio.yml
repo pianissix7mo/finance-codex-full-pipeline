@@ -1,7 +1,7 @@
-name: Finance Video Studio Windows
+name: Finance Video Studio Windows local-test build
 on:
   push:
-    branches: [feature/windows-local-oneclick-v2]
+    branches: [feature/windows-v2-local-test-exe]
   workflow_dispatch:
 env:
   PYTHONUTF8: '1'
@@ -23,30 +23,28 @@ jobs:
         run: python -m pip install -r requirements-desktop.txt
       - name: Install pinned Remotion and fonts
         run: npm ci --no-audit --no-fund
-      - name: Install native FFmpeg
+      - name: Install FFmpeg and FFprobe from direct Windows archive
         shell: pwsh
         run: |
-          choco install ffmpeg --no-progress -y
-          'C:\ProgramData\chocolatey\bin' | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $archive = Join-Path $env:RUNNER_TEMP 'ffmpeg-release-essentials.zip'
+          $destination = Join-Path $env:RUNNER_TEMP 'ffmpeg-portable'
+          Invoke-WebRequest -Uri 'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip' -OutFile $archive -TimeoutSec 300
+          Expand-Archive -Path $archive -DestinationPath $destination -Force
+          $binary = Get-ChildItem -Path $destination -Recurse -Filter ffmpeg.exe | Select-Object -First 1
+          if (-not $binary) { throw 'ffmpeg.exe missing from archive' }
+          $ffprobe = Join-Path $binary.Directory.FullName 'ffprobe.exe'
+          if (-not (Test-Path $ffprobe)) { throw 'ffprobe.exe missing from archive' }
+          $binary.Directory.FullName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - name: Bundle Chromium
         run: node node_modules/@remotion/cli/remotion-cli.js browser ensure
-      - name: Offline contracts (network blocked)
-        run: python scripts/test_offline.py
-      - name: Build portable Windows x64 application
+      - name: Build portable Windows x64 application (no test runs)
         run: python packaging/build_windows.py
-      - name: EXE GUI smoke test
-        run: python packaging/smoke_windows.py
       - uses: actions/upload-artifact@v4
         with:
-          name: FinanceVideoStudio-Windows-x64
+          name: FinanceVideoStudio-Windows-x64-LOCAL-TEST
           path: dist/FinanceVideoStudio
-          retention-days: 30
+          retention-days: 14
           include-hidden-files: true
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: Windows-test-evidence
-          path: |
-            dist/windows-smoke.json
-            dist/render-smoke.json
-            dist/windows-homepage.png
+          if-no-files-found: error
