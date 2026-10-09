@@ -15,13 +15,15 @@ ChatGPT completes everything needing model judgment:
                  |
                  v
 Windows desktop app: choose Fish account + voice + YouTube channel
-       -> choose GPU mode -> select ZIP -> Validate -> Start
+       -> choose GPU mode + Unlisted or scheduled PUBLIC time
+       -> select ZIP -> Validate -> Start
                  |
                  v
 existing Finance controller: manifest validation -> Fish Audio (TTS)
  -> voice cleanup and timing -> deterministic 4-card binding
  -> Remotion local MP4 render -> media QA
- -> direct YouTube OAuth upload (unlisted) -> YouTube Processing verification
+ -> direct YouTube OAuth upload (unlisted OR private + publishAt)
+ -> YouTube Processing verification
                  |
                  v
          local MP4 copy + YouTube link
@@ -36,7 +38,7 @@ existing Finance controller: manifest validation -> Fish Audio (TTS)
 - [ ] Implement precomputed Stage 2 ZIP importer with existing request-hash and manifest protections.
 - [ ] Port Linux-specific locks/process tools and browser/Remotion invocation to native Windows.
 - [ ] Detect NVIDIA RTX GPU; implement Remotion hardware H.264 encoding, optional ANGLE graphics, CPU fallback and real benchmarks with unchanged quality.
-- [ ] Add a **default launch home screen** with Fish account, voice, destination YouTube channel dropdowns, GPU mode and ZIP/Start; remember selections, verify exact target channel, manage saved profiles in separate Settings. Implement per-channel OAuth authorization/credential mapping without wrong-channel uploads. Windows-protected secrets, first-run setup and separate retained MP4.
+- [ ] Add a **default launch home screen** with Fish account, voice, destination YouTube channel dropdowns, GPU mode, **Unlisted/Schedule Public publication-date/time/timezone selection** and ZIP/Start; remember selections, verify exact target channel, manage saved profiles in separate Settings. Implement per-channel OAuth authorization/credential mapping without wrong-channel uploads. Windows-protected secrets, first-run setup and separate retained MP4.
 - [ ] Build and verify Windows EXE, complete offline regression tests and one explicitly authorized real end-to-end test.
 
 **Not ready for production use on Windows.** Migrated `scripts/run_pipeline.py` still expects a Work Stage 2 handoff and POSIX runtime; no claim of an operational desktop app is made.
@@ -55,3 +57,7 @@ All desktop development stays inside this **experimental repository**. Never cop
 ## Local GPU acceleration requirement
 
 The Windows application must support hardware H.264 encoding using Remotion's `--hardware-acceleration` option (v4.0.534) and benchmark Chromium `--gl=angle` on NVIDIA RTX hardware. Default mode should auto-detect supported GPUs, verify actual usage, and fall back safely to CPU when necessary. GPU acceleration is **not yet implemented or performance-tested**. See the GPU P1.5 section in `docs/WINDOWS_LOCAL_ONE_CLICK.md`.
+
+## Public release scheduling requirement
+
+The home page must let the user select **Unlisted** (default) or **Schedule Public** with an absolute local date/time and `America/Toronto` timezone. In either case rendering and uploading run immediately. Schedule Public uses the current controller `--publish-at` to upload **private** and let YouTube automatically make it **public** at the specified time. The schedule freezes per run and must not silently advance or accidentally publish if it expires before upload. Do not confuse upload time with public release time. This feature is **specified but not yet implemented in the Windows GUI**; see `docs/WINDOWS_LOCAL_ONE_CLICK.md`.

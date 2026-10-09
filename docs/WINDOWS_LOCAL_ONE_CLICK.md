@@ -4,7 +4,7 @@ Status: **not implemented** (2026-10-09). Develop only in this repository's feat
 
 ## User-facing outcome
 
-A non-programmer opens an EXE, drags in a **fully prepared Finance Long ZIP**, clicks Start and can close/reopen the program to resume the same job. Automatically: ZIP validation -> precomputed Stage 2 import -> manifest validation -> Fish Audio -> processed voice/time -> four-card Remotion video -> media QA -> direct Finance YouTube OAuth upload (**unlisted**) -> YouTube Processing/duration verification -> saved local MP4 and link.
+A non-programmer opens an EXE, drags in a **fully prepared Finance Long ZIP**, clicks Start and can close/reopen the program to resume the same job. Automatically: ZIP validation -> precomputed Stage 2 import -> manifest validation -> Fish Audio -> processed voice/time -> four-card Remotion video -> media QA -> direct selected-channel YouTube OAuth upload (**default unlisted, or private with scheduled public time chosen on homepage**) -> YouTube Processing/duration verification -> saved local MP4, selected publication status and link.
 
 No on-device or server-side LLM API. ChatGPT upstream has already completed narration, card meanings, number review, scene segmentation, thumbnail, Clean images and metadata. Don't change those assets locally. Fish and YouTube API calls remain.
 
@@ -85,6 +85,45 @@ ZIP                 [ Drop or Choose .zip      ]
 Status / Resume / Local MP4 / YouTube Link
 ```
 
+### Main window — publish visibility and **scheduled public time** (required)
+
+This selector appears on the **default homepage**, beside the Fish account, Fish voice, destination YouTube channel and GPU mode; it must be visible **before** ZIP selection and Start. The user means **when the uploaded YouTube video becomes public**, NOT a local timer telling the program to wait before uploading. Video production and upload should begin immediately after Start in both modes.
+
+Provide a clearly labeled **Publish / Visibility** control with exactly these v1 options:
+- **Unlisted (default):** complete the production/upload normally; no public-release schedule. Do **not** pass `--publish-at`; video remains `unlisted`.
+- **Schedule Public:** enable separate **Date** and **Time (HH:mm)** pickers and an explicit display of the selected timezone (default `America/Toronto`, not an assumed fixed UTC offset). The program creates the video on YouTube as **private** with `status.publishAt` equal to the chosen future instant; YouTube then makes it **public automatically** at that time. Do not set `unlisted` on a scheduled upload. Do not implement a local wait/sleep queue for the upload.
+
+The existing controller already supports absolute timezone-aware `--publish-at`. Convert the date/time/timezone selection to **one RFC3339/ISO-8601 offset-aware value**, pass `--publish-at` on **new jobs only**, and let its `publish_schedule.py`, frozen checkpoint and direct YouTube uploader own the scheduling logic. **Never recompute or resupply the schedule on resume.** This should not be implemented as an unrelated second uploader or `videos.update` loop. The selected YouTube channel's verified OAuth profile must be used in the same upload as the schedule, not a hardcoded Finance account.
+
+Validation and UX safety:
+- Default mode **Unlisted**, not Public; do not prefill a scheduled time and accidentally enable scheduled publication.
+- For Schedule Public, both date and time must be populated; display a clear human-readable summary such as `上传完成后保持私人，2026-10-15 09:00 多伦多时间自动公开` and require confirmation of the destination channel and intended public visibility when Start is pressed.
+- Validate the selected instant is strictly in the future **at job creation** and **before initiating a new upload session**. Show a warning when near-term schedule may be reached before rendering, upload or YouTube processing finishes. If the target passes before upload begins, **block and ask for an explicit new decision; never silently publish immediately, bump the date, or turn the video public**.
+- Resolve daylight saving time by the named IANA timezone: handle Toronto EDT/EST correctly; reject nonexistent DST times and require explicit disambiguation of repeated local clock times during fall-back. Persist timezone label, offset-aware instant and UTC target for display/audit without storing secrets.
+- Freeze the user's public schedule and visibility alongside the selected Fish account, voice, YouTube channel and upload identity for the run. Keep already-created YouTube upload session/ID reconciliation safe on failures and resume.
+- Statuses must distinguish `rendered`, `uploaded`, `processing pending`, `processing succeeded + scheduled for future public release`, and `actually public` (the latter only if confirmed by a later read-only YouTube status check). Never report a future scheduled video as *already public*.
+- After the schedule is successfully accepted by YouTube and media processing is confirmed, the user can **close the application**; the publication is managed by YouTube, not by a background EXE. Display the saved UTC and local time, channel, video URL and exact scheduling state.
+- Scheduled-publication edit/cancel **after YouTube upload** is a separate, explicitly authorized workflow and is not required in v1; never present a nonfunctional `reschedule` button.
+
+Relevant official APIs: `videos.insert` with `status.privacyStatus=private` and `status.publishAt`. See https://developers.google.com/youtube/v3/docs/videos and https://support.google.com/youtube/answer/1270709.
+
+Updated expected homepage:
+
+```text
+Finance Video Studio
+Fish Audio Account  [ Fish A                     v ]
+Voice               [ Chinese Finance Voice      v ]
+YouTube Channel     [ Finance (Authorized)       v ] [+]
+GPU                 [ Auto / NVIDIA RTX 3070     v ]
+Publish mode        [ Unlisted / Schedule Public v ]
+If scheduled:
+Public date         [ yyyy-mm-dd ]
+Public time         [ HH:mm       ]  Timezone [ America/Toronto v ]
+                    [ Private until 09:00 EDT; then PUBLIC ]
+ZIP                 [ Drop or Choose .zip ]
+                         [ Start Production ]
+```
+
 ### Settings → API & Accounts (required, editable after installation)
 
 Provide a **single dedicated GUI settings page**, accessible at any time (not only first launch), to enter/edit/test/save/revoke external service credentials **without modifying code, environment files or rebuilding the EXE**.
@@ -114,7 +153,7 @@ First run may install/locate dependencies and provide the same Settings page. Ne
 - Same-run resumability after UI termination; do not rerun costly Fish/render/upload steps when verified cached evidence exists.
 - Preserve a separate, verified local MP4 before controller cleanup. Original user ZIP remains untouched.
 - Ambiguous external POST or expired upload session requires reconciliation, not a new upload.
-- YouTube `video_id` is not success: confirm processing completed, positive content duration matching validated media, file size if available, and correct channel.
+- YouTube `video_id` is not success: confirm processing completed, positive content duration matching validated media, file size if available, correct channel, and (if applicable) recorded scheduled-publication intent. Do not claim scheduled means already public.
 - Pending YouTube processing resumes **read-only verification/cleanup**; no second `videos.insert`.
 - Exact four-card geometry, card-to-Fish-beat mapping, captions, number and year pronunciation, 1.080–1.110× voice rules, supplied background and thumbnail must remain intact.
 - Optional Hook cannot be dropped; use existing controller Hook support.
@@ -125,6 +164,6 @@ First run may install/locate dependencies and provide the same Settings page. Ne
 2. Complete valid ZIP runs through Stage 2 manifest validation without a model call/handoff pause.
 3. Existing source offline tests run and Windows-specific process-lock/launcher tests pass without network.
 4. Windows x64 EXE/installer builds and launches on a clean test PC; installation and locale/Chinese filename checks pass.
-5. With explicit authorization only, one actual Fish/Remotion/YouTube `unlisted` E2E with local MP4 saved and remote Processing confirmed; test interruption/resume without duplicate upload.
+5. With explicit authorization only, one actual Fish/Remotion/YouTube `unlisted` E2E with local MP4 saved and remote Processing confirmed; separately test simulated and (when authorized) real scheduled-publication submission with `private + publishAt`, correct timezone/DST conversion, expired-deadline refusal, and interruption/resume without duplicate upload.
 
 Do not claim a finished Windows release based on Linux tests or a simulated upload.
