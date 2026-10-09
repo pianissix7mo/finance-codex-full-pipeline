@@ -244,4 +244,18 @@ def main():
     root=TkinterDnD.Tk()
     try:App(root)
     except Exception as exc:messagebox.showerror('启动失败','启动失败：'+type(exc).__name__+'。请重新解压完整程序文件夹。');root.destroy();raise
-    else:root.mainloop()
+    else:
+        # Tk's themed widgets do not expose label text through Windows UIA.
+        # CI inspects the real initialized Tk tree, while independently checking
+        # the EXE's visible native window and recording a screenshot.
+        smoke_path=__import__('os').environ.get('FINANCE_GUI_SMOKE_REPORT')
+        if smoke_path:
+            def snapshot():
+                controls=[]
+                def visit(widget):
+                    if 'text' in widget.keys():controls.append(str(widget.cget('text')))
+                    for child in widget.winfo_children():visit(child)
+                visit(root)
+                Path(smoke_path).write_text(json.dumps({'controls':controls,'visible':bool(root.winfo_viewable())},ensure_ascii=False),encoding='utf-8')
+            root.after(500,snapshot)
+        root.mainloop()

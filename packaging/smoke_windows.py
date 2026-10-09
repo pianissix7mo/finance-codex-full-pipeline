@@ -7,14 +7,23 @@ from pywinauto import Desktop
 
 root=Path(__file__).resolve().parents[1]
 exe=root/'dist/FinanceVideoStudio/FinanceVideoStudio.exe'
-process=subprocess.Popen([str(exe)])
+report=root/'dist/tk-controls.json'
+env=__import__('os').environ.copy()
+env['FINANCE_GUI_SMOKE_REPORT']=str(report)
+process=subprocess.Popen([str(exe)],env=env)
 try:
     window=Desktop(backend='uia').window(title_re='Finance Video Studio.*')
     window.wait('visible',timeout=60)
-    names=[x.window_text() for x in window.descendants()]
+    deadline=time.monotonic()+30
+    while not report.exists() and time.monotonic()<deadline:time.sleep(.2)
+    tree=json.loads(report.read_text(encoding='utf-8'))
+    assert tree['visible']
+    names=tree['controls']
     for required in ('Fish Audio Account','Fish Voice','YouTube Channel','Publish Mode','GPU Acceleration','ZIP File','开始制作','恢复上次任务'):
         assert any(required in name for name in names), (required,names)
     (root/'dist/windows-smoke.json').write_text(json.dumps({'exe':str(exe),'visible_homepage':True,'controls':names,'no_service_calls':True},ensure_ascii=False,indent=2),encoding='utf-8')
+    from PIL import ImageGrab
+    ImageGrab.grab().save(root/'dist/windows-homepage.png')
 finally:
     process.terminate();process.wait(timeout=15)
 

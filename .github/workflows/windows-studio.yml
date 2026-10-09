@@ -49,3 +49,4 @@ jobs:
           path: |
             dist/windows-smoke.json
             dist/render-smoke.json
+            dist/windows-homepage.png
