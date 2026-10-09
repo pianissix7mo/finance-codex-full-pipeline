@@ -8,6 +8,7 @@ import {
   Audio,
   Easing,
   Img,
+  OffthreadVideo,
   Sequence,
   interpolate,
   staticFile,
@@ -433,10 +434,13 @@ const CaptionLayer: React.FC<{captions: VideoJob['captions']}> = ({captions}) =>
   );
 };
 
-export const FinanceVideo: React.FC<VideoJob> = ({audio, scenes, captions}) => {
+export const FinanceVideo: React.FC<VideoJob> = ({audio, scenes, captions, hook}) => {
   return (
     <AbsoluteFill style={{backgroundColor: '#000'}}>
       <Audio src={staticFile(audio)} />
+      {hook && <Sequence from={0} durationInFrames={hook.durationInFrames}>
+        <AbsoluteFill><OffthreadVideo src={staticFile(hook.file)} muted style={{width:'100%',height:'100%',objectFit:'cover'}} /></AbsoluteFill>
+      </Sequence>}
       {scenes.map((scene, index) => (
         <Sequence
           key={`${scene.background}-${index}`}
@@ -445,6 +449,7 @@ export const FinanceVideo: React.FC<VideoJob> = ({audio, scenes, captions}) => {
         >
           <AbsoluteFill style={{backgroundColor: '#000'}}>
             <Img
+              className="finance-clean-background"
               src={staticFile(scene.background)}
               style={{width: '100%', height: '100%', objectFit: 'contain'}}
             />

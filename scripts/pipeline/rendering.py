@@ -1,342 +1,233 @@
-"""Deterministic Long-only Remotion props generation and Codex runtime recovery."""
-from __future__ import annotations
-
-import argparse
-import json
+"""Deterministic Remotion preparation and local rendering/runtime recovery."""
 import math
 import os
-import re
-import shutil
-import subprocess
 from pathlib import Path
+import shutil
+from .io import Blocked, digest, read_json, run, write_json
+from .display import _normalize_display_text
+from .concurrency import RENDER_CONCURRENCY
 
-from .io import Blocked, digest, read_json, write_json
-from .visual_cards import bind_cards, load_visual_cards
-
-FPS = 30
-TAG_RE = re.compile(r"\[[A-Za-z_-]+\]")
-HEADING_RE = re.compile(
-    r"^[\s【\[]*(?:Slide|Scene)\s*\d+\s*[｜|]\s*.+?[】\]]?\s*$",
-    re.IGNORECASE | re.MULTILINE,
-)
 FIRST_INFO_MAX_FRAME = 6
 CARD_SHELL_LEAD_FRAMES = 10
 CARD_TEXT_REVEAL_TARGET_FRAMES = 45
-_CJK_FONT_FILES = (
-    "node_modules/@fontsource/noto-sans-sc/400.css",
-    "node_modules/@fontsource/noto-sans-sc/600.css",
-    "node_modules/@fontsource/noto-sans-sc/700.css",
-    "node_modules/@fontsource/noto-sans-sc/800.css",
-)
-_LOCAL_BROWSER_NAMES = ("google-chrome-stable", "google-chrome", "chromium", "chromium-browser")
 
-
-def _copy(src: Path, dst: Path):
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    if src.resolve() != dst.resolve():
-        shutil.copy2(src, dst)
-
-
-def _public_ref(public_job_dir: Path, target: Path) -> str:
-    """Return a staticFile-compatible path relative to public/, preserving run isolation."""
-    public_job_dir = public_job_dir.resolve()
-    target = target.resolve()
-    if public_job_dir.parent.name != "jobs":
-        raise Blocked("PUBLIC_JOB_PATH", "public job directory must live under public/jobs/<run_id>")
-    public_root = public_job_dir.parent.parent
-    try:
-        return target.relative_to(public_root).as_posix()
-    except ValueError as exc:
-        raise Blocked("PUBLIC_JOB_PATH", f"asset escaped public root: {target}") from exc
-
-
-def _backgrounds(prezip: Path, public_job: Path, scene_ids: list[str]):
-    result = []
-    for index, scene_id in enumerate(scene_ids, 1):
-        found = [prezip / f"clean_scene_{index:03d}.{ext}" for ext in ("png", "jpg", "jpeg", "webp")]
-        found = [p for p in found if p.is_file()]
-        if len(found) != 1:
-            raise Blocked("BACKGROUND_INPUT", f"{scene_id}: expected exactly one clean background")
-        target = public_job / found[0].name
-        _copy(found[0], target)
-        result.append({"id": scene_id, "background": _public_ref(public_job, target)})
-    return result
-
-
-def prepare_remotion_job(
-    manifest_path: Path,
-    timing_path: Path,
-    cards_path: Path,
-    prezip_dir: Path,
-    final_voice_path: Path,
-    public_job_dir: Path,
-    output_path: Path,
-):
-    manifest = read_json(manifest_path)
-    timing = read_json(timing_path)
-    scene_ids: list[str] = []
-    for seg in manifest.get("segments", []):
-        sid = seg.get("scene_id")
-        if sid not in scene_ids:
-            scene_ids.append(sid)
-    cards = load_visual_cards(cards_path, scene_ids)
-    layouts = bind_cards(cards, manifest, timing)
-    bound_path = output_path.with_name("bound-cards.json")
-    write_json(
-        bound_path,
-        {
-            "visual_cards_sha256": digest(cards_path),
-            "manifest_sha256": digest(manifest_path),
-            "timing_sha256": digest(timing_path),
-            "layouts": layouts,
-        },
-        compact=True,
+def _local_browser():
+    return next(
+        (shutil.which(name) for name in ('google-chrome-stable', 'google-chrome', 'chromium', 'chromium-browser')
+         if shutil.which(name)),
+        None,
     )
-    plates = _backgrounds(prezip_dir, public_job_dir, scene_ids)
-    public_voice = public_job_dir / "final-voice.m4a"
-    _copy(final_voice_path, public_voice)
-    segments = timing.get("segments", [])
-    by_scene: dict[str, list[dict]] = {}
-    for seg in segments:
-        by_scene.setdefault(seg["scene_id"], []).append(seg)
-    duration = math.ceil(float(timing["final_duration"]) * FPS)
-    captions = []
-    previous_caption_end = 0
-    for seg in segments:
-        start = max(previous_caption_end, round(float(seg["final_start"]) * FPS))
-        end = min(duration, max(start + 1, round(float(seg["final_end"]) * FPS)))
-        if end <= start:
-            raise Blocked("CAPTION_TIMING", f"caption {seg.get('id')} has no positive frame window")
-        caption_text = TAG_RE.sub("", str(seg["display_text"])).strip()
-        if HEADING_RE.search(caption_text):
-            raise Blocked("CAPTION_SOURCE_HEADING", f"caption {seg.get('id')} contains a structural Slide/Scene heading")
-        captions.append({"text": caption_text, "startFrame": start, "endFrame": end})
-        previous_caption_end = end
 
-    scenes = []
+def prepare_remotion(ctx):
+    timing = read_json(ctx['job'] / 'final-timing.json')
+    plates = read_json(ctx['job'] / 'backgrounds.json')
+    plan = read_json(ctx['job'] / 'bound-cards.json')
+    layouts = plan['layouts']
+    cards = ctx['input']['visual_cards']
+    if plan.get('visual_cards_sha256') != digest(cards['path']):
+        raise Blocked('VISUAL_CARDS_STALE', 'Card input changed after deterministic binding')
+    manifest_path = ctx['job'] / 'manifest.json'
+    if not manifest_path.is_file() or plan.get('manifest_sha256') != digest(manifest_path):
+        raise Blocked('VISUAL_MANIFEST_STALE', 'deterministic card binding must be bound to the exact validated Stage 2A manifest bytes')
+    saved_timing_sha = plan.get('timing_sha256')
+    if saved_timing_sha != digest(ctx['job'] / 'final-timing.json'):
+        raise Blocked('VISUAL_TIMING_STALE', 'deterministic card binding must be bound to the exact finalized Fish timing bytes')
+    if [x.get('id') for x in layouts] != [x['id'] for x in plates]:
+        raise Blocked('LAYOUT_SCENES', 'Saved card binding must cover input scenes in order')
+    segments = timing['segments']
+    segments_by_scene = {}
+    for seg in segments:
+        segments_by_scene.setdefault(seg.get('scene_id'), []).append(seg)
+    missing_scene_ids = [
+        plate['id'] for plate in plates if not segments_by_scene.get(plate['id'])
+    ]
+    if missing_scene_ids:
+        raise Blocked(
+            'TIMING_SCENE',
+            'No processed audio for one or more scenes',
+            scene_ids=missing_scene_ids,
+        )
+    duration = math.ceil(timing['final_duration'] * 30)
+    hook = ctx['input'].get('hook')
+    hook_prop = None
+    if hook:
+        hooked = segments_by_scene.get('hook', [])
+        if len(hooked) != 1 or segments[0].get('scene_id') != 'hook':
+            raise Blocked('HOOK_TIMING','Hook must own exactly one leading Fish timing segment')
+        frames = round(hooked[0]['final_end'] * 30)
+        if frames <= 0 or frames / 30 > hook['duration'] + 0.000001:
+            raise Blocked('HOOK_TOO_SHORT','Source Hook video must cover final Fish timing',
+                          required_seconds=frames / 30,available_seconds=hook['duration'])
+        source_hook = ctx['public'] / 'hook.mp4'
+        if (not source_hook.is_file() or digest(source_hook) != hook['sha256']
+                or digest(hook['path']) != hook['sha256']):
+            raise Blocked('HOOK_STALE','Hook input or job-local render copy changed')
+        hook_prop = {'file':source_hook.relative_to(ctx['root']/'public').as_posix(),
+                     'durationInFrames':frames}
+    elif segments_by_scene.get('hook'):
+        raise Blocked('HOOK_UNPAIRED','Hook audio cannot exist without the supplied video')
+    scenes, captions = [], []
+    for seg in segments:
+        captions.append({'text':_normalize_display_text(str(seg['display_text'])),
+                         'startFrame':round(seg['final_start']*30),
+                         'endFrame':round(seg['final_end']*30)})
     for index, (plate, layout) in enumerate(zip(plates, layouts)):
-        local = by_scene.get(plate["id"], [])
-        if len(local) != 4:
-            raise Blocked("FISH_BEAT_COUNT", f"{plate['id']}: exactly four timed beats required")
-        start = 0 if index == 0 else round(float(local[0]["final_start"]) * FPS)
-        if index + 1 < len(plates):
-            end = round(float(by_scene[plates[index + 1]["id"]][0]["final_start"]) * FPS)
-        else:
-            end = duration
-        if end <= start:
-            raise Blocked("SCENE_TIMING", f"{plate['id']}: Scene frame window is not positive")
+        local = segments_by_scene[plate['id']]
+        # Keep the first Clean background visible during the fixed opening
+        # buffer; narration/captions/blocks still begin at their audio timing.
+        start = 0 if index == 0 and not hook else round(local[0]['final_start'] * 30)
+        next_ids = [p['id'] for p in plates[index+1:index+2]]
+        end = round(segments_by_scene[next_ids[0]][0]['final_start'] * 30) if next_ids else duration
+        layout_blocks = layout.get('blocks', [])
         scene_frames = end - start
+
         blocks = []
         last_text_end = -1
-        for block_index, block in enumerate(layout["blocks"]):
+        for block_index, block in enumerate(layout_blocks):
+            # The only binding is ordered 1:1, generated by the controller.
             segment = local[block_index]
-            desired = max(0, round(float(segment["final_start"]) * FPS) - start)
-            spoken_end = min(scene_frames - 1, round(float(segment["final_end"]) * FPS) - start - 1)
-            if spoken_end <= desired:
-                raise Blocked("BLOCK_TIMING", "Fish segment must have positive Scene-local duration")
-            enter = max(0, desired - CARD_SHELL_LEAD_FRAMES)
+            desired_start = max(0, round(segment['final_start'] * 30) - start)
+            # final_end is an exclusive audio boundary. Fish owns the cue
+            # point, while the renderer owns a short smooth reveal duration.
+            spoken_end = min(scene_frames - 1, round(segment['final_end'] * 30) - start - 1)
+            if spoken_end <= desired_start:
+                raise Blocked('BLOCK_TIMING', 'Referenced Fish segment must have a positive Scene-local duration')
+
+            # Start every card shell shortly before its spoken beat so the
+            # left-fly can settle by the time text starts. The first card may
+            # enter even earlier to avoid a long empty-background opening.
+            enter_frame = max(0, desired_start - CARD_SHELL_LEAD_FRAMES)
             if block_index == 0:
-                enter = min(enter, FIRST_INFO_MAX_FRAME)
-            text_start = desired
+                enter_frame = min(enter_frame, FIRST_INFO_MAX_FRAME)
+
+            # Text is locked to Fish only at its start. Do not stretch a
+            # reveal across the full spoken beat: target 1.5s (45 frames),
+            # clipping only when the spoken window itself is shorter.
+            text_start = desired_start
             text_end = min(spoken_end, text_start + CARD_TEXT_REVEAL_TARGET_FRAMES)
             if text_end <= text_start:
-                raise Blocked("BLOCK_TIMING", "Card reveal window must be positive")
+                raise Blocked('BLOCK_TIMING', 'Card reveal window must remain positive')
             if block_index > 0 and text_start < last_text_end:
-                raise Blocked("CARD_TEXT_OVERLAP", "Card reveals may not overlap")
+                raise Blocked('CARD_TEXT_OVERLAP', 'One card must finish revealing before the next card begins')
             last_text_end = text_end
-            out = {k: block[k] for k in ("x", "y", "width", "height", "fontSize")}
+
+            # ZIP copy, explicit line breaks and emphasis are authoritative.
+            visual_text = block['text']
+            normalized_terms = block['emphasis_terms']
+            out = {k:block[k] for k in ['x','y','width','height','fontSize']}
             out.update(
-                text=block["text"],
-                enterFrame=enter,
+                text=visual_text,
+                enterFrame=enter_frame,
                 textStartFrame=text_start,
                 textEndFrame=text_end,
-                segmentId=segment["id"],
-                emphasisTerms=block["emphasis_terms"],
-                countUp=bool(block["count_up"]),
+                segmentId=segment['id'],
+                emphasisTerms=normalized_terms,
+                countUp=bool(block.get('count_up', False)),
             )
             blocks.append(out)
-        scenes.append(
-            {
-                "id": plate["id"],
-                "background": plate["background"],
-                "startFrame": start,
-                "durationInFrames": end - start,
-                "blocks": blocks,
-                "layoutFamily": "card_stack",
-                "layoutVariant": "long_stack",
-                "motionFamily": "fish_reveal",
-            }
-        )
-    job = {"audio": _public_ref(public_job_dir, public_voice), "durationInFrames": duration, "scenes": scenes, "captions": captions}
-    write_json(output_path, job, compact=True)
-    return job
+        scene_props = {
+            'id':plate['id'],
+            'background':plate['background'],
+            'startFrame':start,
+            'durationInFrames':end-start,
+            'blocks':blocks,
+            'layoutFamily':'card_stack',
+            'layoutVariant':'long_stack',
+            'motionFamily':'fish_reveal',
+        }
+        scenes.append(scene_props)
+    target = ctx['job'] / 'remotion-job.json'
+    props = {'audio':(ctx['public']/'final-voice.m4a').relative_to(ctx['root']/'public').as_posix(),
+             'durationInFrames':duration,'scenes':scenes,'captions':captions}
+    if hook_prop:
+        if not scenes or scenes[0]['startFrame'] != hook_prop['durationInFrames']:
+            raise Blocked('HOOK_SLIDE_SYNC','Slide 1 must start at the Hook end frame')
+        props['hook'] = hook_prop
+    write_json(target,props,compact=True)
+    return [target]
 
 
-def validate_pinned_package(root: Path) -> None:
-    package_path = root / "package.json"
-    data = json.loads(package_path.read_text(encoding="utf-8"))
-    required = {
-        "@fontsource/noto-sans-sc": "5.3.0",
-        "@remotion/cli": "4.0.534",
-        "react": "19.3.0",
-        "react-dom": "19.3.0",
-        "remotion": "4.0.534",
-    }
-    deps = data.get("dependencies", {})
-    for name, version in required.items():
-        if deps.get(name) != version:
-            raise Blocked("NPM_DEPENDENCY_PIN", f"{name} must be pinned to {version}")
+_CJK_FONT_FILES = (
+    'node_modules/@fontsource/noto-sans-sc/400.css',
+    'node_modules/@fontsource/noto-sans-sc/600.css',
+    'node_modules/@fontsource/noto-sans-sc/700.css',
+    'node_modules/@fontsource/noto-sans-sc/800.css',
+)
 
 
-def _run(command: list[str], root: Path, *, timeout: int, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
-    try:
-        return subprocess.run(command, cwd=root, env=env, timeout=timeout, check=True, text=True, capture_output=True)
-    except subprocess.CalledProcessError as exc:
-        detail = "\n".join(x for x in ((exc.stdout or "").strip(), (exc.stderr or "").strip()) if x)
-        error = Blocked("COMMAND_FAILED", f"command failed: {Path(command[0]).name}; {detail[-4000:]}")
-        error.detail = detail
-        raise error from exc
-
-
-def _known_network_sandbox_failure(exc: Exception) -> bool:
-    text = " ".join((str(exc), str(getattr(exc, "detail", "")))).casefold()
-    return "uv_interface_addresses" in text or (
-        "networkinterfaces" in text and ("operation not permitted" in text or "unknown system error" in text)
-    )
-
-
-def _compat_env(root: Path) -> dict[str, str]:
-    compat = root / "scripts/remotion_network_compat.cjs"
-    if not compat.is_file():
-        raise Blocked("REMOTION_NETWORK_COMPAT_MISSING", str(compat))
-    env = dict(os.environ)
-    preload = f"--require={compat}"
-    current = env.get("NODE_OPTIONS", "").strip()
-    if preload not in current.split():
-        env["NODE_OPTIONS"] = " ".join(x for x in (current, preload) if x)
-    return env
-
-
-def _run_remotion(command: list[str], root: Path, *, timeout: int) -> subprocess.CompletedProcess[str]:
-    try:
-        return _run(command, root, timeout=timeout)
-    except Blocked as exc:
-        if not _known_network_sandbox_failure(exc):
-            raise
-        return _run(command, root, timeout=timeout, env=_compat_env(root))
-
-
-def _local_browser() -> str | None:
-    return next((path for name in _LOCAL_BROWSER_NAMES if (path := shutil.which(name))), None)
-
-
-def _ensure_node_dependencies(root: Path) -> Path:
-    validate_pinned_package(root)
-    cli = root / "node_modules/.bin/remotion"
-    pinned = json.loads((root / "package.json").read_text(encoding="utf-8"))["dependencies"]
-
-    def ready() -> bool:
-        if not cli.is_file():
-            return False
-        for name in ("remotion", "@remotion/cli"):
-            manifest = root / "node_modules" / name / "package.json"
-            if not manifest.is_file():
-                return False
-            if json.loads(manifest.read_text(encoding="utf-8")).get("version") != pinned[name]:
-                return False
-        return True
-
-    if ready():
-        return cli
-    npm = shutil.which("npm")
-    if not npm:
-        raise Blocked("NPM_MISSING", "npm is required to recover pinned Remotion dependencies")
-    _run(
-        [npm, "install", "--prefer-offline", "--no-audit", "--no-fund", "--package-lock=false"],
-        root,
-        timeout=900,
-    )
-    if not ready():
-        raise Blocked("REMOTION_VERSION_MISMATCH", "installed Remotion packages do not match the exact pins")
-    return cli
-
-
-def _ensure_cjk_font(root: Path) -> None:
+def _prepare_render_font(root):
+    """Recover only the pinned render-local CJK font when its imported files are missing."""
     missing = [rel for rel in _CJK_FONT_FILES if not (root / rel).is_file()]
     if not missing:
         return
-    npm = shutil.which("npm")
+    npm = shutil.which('npm')
     if not npm:
-        raise Blocked("CJK_FONT_MISSING", "Noto Sans SC is missing and npm is unavailable")
-    _run(
-        [
-            npm,
-            "install",
-            "--no-save",
-            "--package-lock=false",
-            "--ignore-scripts",
-            "--no-audit",
-            "--no-fund",
-            "@fontsource/noto-sans-sc@5.3.0",
-        ],
-        root,
-        timeout=300,
-    )
+        raise Blocked('CJK_FONT_MISSING', 'Bundled Noto Sans SC is missing and npm is unavailable for targeted recovery',
+                      stage=8, missing=missing, recoverable=True, user_input_required=False)
+    run([
+        npm, 'install', '--no-save', '--package-lock=false', '--ignore-scripts',
+        '--no-audit', '--no-fund', '@fontsource/noto-sans-sc@5.3.0',
+    ], root, timeout=300)
     missing = [rel for rel in _CJK_FONT_FILES if not (root / rel).is_file()]
     if missing:
-        raise Blocked("CJK_FONT_MISSING", "targeted Noto Sans SC recovery did not restore imported font files")
+        raise Blocked('CJK_FONT_MISSING', 'Targeted Noto Sans SC recovery completed but required files are still missing',
+                      stage=8, missing=missing, recoverable=True, user_input_required=False)
 
 
-def ensure_remotion_runtime(root: Path, *, ensure_browser: bool = True) -> dict:
-    root = Path(root)
-    cli = _ensure_node_dependencies(root)
-    _ensure_cjk_font(root)
-    browser_args: list[str] = []
-    browser = _local_browser()
-    if ensure_browser:
-        if browser:
-            browser_args = ["--browser-executable", browser]
-        else:
-            _run_remotion([str(cli), "browser", "ensure"], root, timeout=600)
-    return {"cli": str(cli), "browser": browser, "browser_args": browser_args}
-
-
-def render_long(root: Path, props_path: Path, output_path: Path) -> Path:
-    runtime = ensure_remotion_runtime(root, ensure_browser=True)
-    command = [
-        runtime["cli"],
-        "render",
-        "src/index.ts",
-        "FinanceVideo",
-        str(output_path),
-        "--props",
-        str(props_path),
-        "--codec=h264",
-        "--pixel-format=yuv420p",
-        *runtime["browser_args"],
-    ]
-    _run_remotion(command, Path(root), timeout=7200)
-    if not Path(output_path).is_file():
-        raise Blocked("RENDER_OUTPUT_MISSING", str(output_path))
-    return Path(output_path)
-
-
-def main():
-    p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--manifest", required=True)
-    p.add_argument("--timing", required=True)
-    p.add_argument("--cards", required=True)
-    p.add_argument("--prezip", required=True)
-    p.add_argument("--voice", required=True)
-    p.add_argument("--public-job", required=True)
-    p.add_argument("--out", required=True)
-    a = p.parse_args()
-    prepare_remotion_job(
-        Path(a.manifest), Path(a.timing), Path(a.cards), Path(a.prezip), Path(a.voice), Path(a.public_job), Path(a.out)
+def _known_network_sandbox_failure(exc):
+    if not isinstance(exc, Blocked):
+        return False
+    evidence = ' '.join(
+        str(exc.data.get(key, '')) for key in ('message', 'detail', 'stdout', 'stderr')
+    ).casefold()
+    return (
+        'uv_interface_addresses' in evidence or
+        ('networkinterfaces' in evidence and
+         ('operation not permitted' in evidence or 'unknown system error' in evidence))
     )
-    print(a.out)
-    return 0
 
 
-if __name__ == "__main__":
-    raise SystemExit(main())
+def _run_remotion(cmd, root, timeout):
+    try:
+        return run(cmd, root, timeout=timeout)
+    except Blocked as exc:
+        if not _known_network_sandbox_failure(exc):
+            raise
+        compat = Path(root) / 'scripts/remotion_network_compat.cjs'
+        if not compat.is_file():
+            raise Blocked(
+                'REMOTION_NETWORK_COMPAT_MISSING',
+                'Known sandbox network-interface failure occurred but the minimal compatibility preload is missing',
+                stage=8, recoverable=False, user_input_required=False,
+            ) from exc
+        preload = f'--require={compat}'
+        current = os.environ.get('NODE_OPTIONS', '').strip()
+        node_options = current if preload in current.split() else ' '.join(
+            part for part in (current, preload) if part
+        )
+        return run(cmd, root, timeout=timeout, env={'NODE_OPTIONS': node_options})
+
+
+def _prepare_remotion_browser(ctx, cli):
+    """Resolve the browser only when render actually needs it."""
+    root = ctx['root']
+    browser = _local_browser()
+    if browser:
+        return ['--browser-executable', browser]
+    _run_remotion([cli, 'browser', 'ensure'], root, timeout=300)
+    return []
+
+
+def render(ctx):
+    props = ctx['job'] / 'remotion-job.json'
+    cli = ctx['root'] / 'node_modules/.bin/remotion'
+    _prepare_render_font(ctx['root'])
+    browser_args = _prepare_remotion_browser(ctx, cli)
+    output = ctx['job'] / 'final.mp4'
+    command = [cli, 'render', 'src/index.ts', 'FinanceVideo', output,
+               '--props', props, '--codec=h264', '--pixel-format=yuv420p']
+    render_concurrency = ctx.get('render_concurrency', RENDER_CONCURRENCY)
+    command.append(f'--concurrency={int(render_concurrency)}')
+    command.extend(browser_args)
+    _run_remotion(command, ctx['root'], timeout=7200)
+    return [output]

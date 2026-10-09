@@ -1,9 +1,34 @@
+# Secrets and private user data
 .env
-node_modules/
-final.mp4
-public/jobs/*
-!public/jobs/current/
-!public/jobs/current/.gitkeep
+.env.*
+!.env.example
+private_credentials/
+**/*oauth*token*.json
+**/token*.json
+*.pem
+*.key
+*.p12
+*.pfx
+# local media, inputs, receipts and artifacts
 work/
+public/jobs/
 dist/
+output/
+outputs/
+*.mp4
+*.m4a
+*.wav
 *.zip
+*.log
+# runtime / caches / Windows packages
+node_modules/
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+*.egg-info/
+build/
+*.exe
+*.msi

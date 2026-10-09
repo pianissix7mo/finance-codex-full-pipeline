@@ -15,6 +15,7 @@ INTRO_SILENCE_SECONDS = 1.0
 SPEED_MIN = 1.08
 SPEED_MAX = 1.11
 SPEED_STATE_FILENAME = "voice-speed.json"
+SPEED_MODE = "per-video-fixed"
 
 
 def run(cmd: list[str]) -> None:
@@ -93,6 +94,7 @@ def _write_speed_state(path: Path, speed: float) -> None:
         "version": 1,
         "speed": speed,
         "speed_range": [SPEED_MIN, SPEED_MAX],
+        "mode": SPEED_MODE,
     }
     tmp_path = None
     try:
@@ -119,19 +121,13 @@ def resolve_voice_speed(out_timing: Path) -> tuple[float, Path, str]:
         state = json.loads(state_path.read_text(encoding="utf-8"))
         if not isinstance(state, dict) or "speed" not in state:
             raise ValueError(f"Invalid voice speed state: {state_path}")
-        return _validated_speed(state["speed"], state_path), state_path, "persisted"
+        speed = _validated_speed(state["speed"], state_path)
+        if state.get("mode") != SPEED_MODE or state.get("speed_range") != [SPEED_MIN, SPEED_MAX]:
+            _write_speed_state(state_path, speed)
+        return speed, state_path, "persisted"
 
-    # Backfill pre-state jobs from their completed timing so a resume does not
-    # silently pick a different speed after this change is deployed.
     if out_timing.is_file():
-        try:
-            timing = json.loads(out_timing.read_text(encoding="utf-8"))
-            if isinstance(timing, dict) and "speed" in timing:
-                speed = _validated_speed(timing["speed"], out_timing)
-                _write_speed_state(state_path, speed)
-                return speed, state_path, "timing-migration"
-        except (OSError, json.JSONDecodeError, ValueError):
-            pass
+        raise ValueError("Completed timing exists without voice-speed.json; reconcile saved speed before reprocessing")
 
     speed = round(random.SystemRandom().uniform(SPEED_MIN, SPEED_MAX), 3)
     _write_speed_state(state_path, speed)
@@ -166,8 +162,21 @@ def asymmetric_expand(audio: np.ndarray) -> tuple[np.ndarray, float]:
     if usable < len(audio):
         gain = np.concatenate([gain, np.ones(len(audio) - usable, dtype=np.float32)])
     kernel_len = max(3, int(RATE * 0.12))
-    kernel = np.ones(kernel_len, dtype=np.float32) / kernel_len
-    gain = np.convolve(gain, kernel, mode="same")
+    # Same zero-padded boxcar as np.convolve(..., mode='same'), but O(N)
+    # instead of O(N * kernel_len); bound temporary memory on long videos.
+    left, right = kernel_len // 2, (kernel_len - 1) // 2
+    smoothed = np.empty_like(gain)
+    for start in range(0, len(gain), 1_000_000):
+        stop = min(len(gain), start + 1_000_000)
+        low, high = max(0, start - left), min(len(gain), stop + right)
+        sums = np.empty(high - low + 1, dtype=np.float64)
+        sums[0] = 0.0
+        np.cumsum(gain[low:high], dtype=np.float64, out=sums[1:])
+        indices = np.arange(start, stop, dtype=np.int64)
+        from_idx = np.maximum(indices - left, 0) - low
+        to_idx = np.minimum(indices + right + 1, len(gain)) - low
+        smoothed[start:stop] = (sums[to_idx] - sums[from_idx]) / kernel_len
+    gain = smoothed
     output = audio * gain
     peak = float(np.max(np.abs(output))) if len(output) else 0.0
     ceiling = 10 ** (-1.0 / 20.0)
@@ -244,6 +253,7 @@ def main() -> int:
         "intro_silence_seconds": INTRO_SILENCE_SECONDS,
         "speed": speed,
         "speed_range": [SPEED_MIN, SPEED_MAX],
+        "speed_mode": SPEED_MODE,
         "reference_db": reference_db,
         "final_duration": INTRO_SILENCE_SECONDS + cursor / speed,
     }

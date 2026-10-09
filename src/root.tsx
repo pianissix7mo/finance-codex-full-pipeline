@@ -20,7 +20,7 @@ const BackgroundMotionFinanceVideo: React.FC<VideoJob> = (props) => {
       )
     : 0;
 
-  // Finance background motion: each scene slowly pushes from 1.00x to 1.06x.
+  // Long-only background motion: each scene slowly pushes from 1.00x to 1.06x.
   const backgroundScale = 1 + sceneProgress * 0.06;
 
   return (
@@ -29,7 +29,7 @@ const BackgroundMotionFinanceVideo: React.FC<VideoJob> = (props) => {
       style={{position: 'absolute', inset: 0, overflow: 'hidden', background: '#000'}}
     >
       <style>{`
-        .finance-background-motion img {
+        .finance-background-motion img.finance-clean-background {
           transform: scale(${backgroundScale});
           transform-origin: 50% 50%;
           will-change: transform;

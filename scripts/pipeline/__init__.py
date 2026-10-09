@@ -1,1 +1,1 @@
-"""Long-only P0 pipeline helpers."""
+"""Fixed finance pipeline; no import-time side effects."""

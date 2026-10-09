@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+"""Safely materialize one user ZIP into a task-local input directory.
+
+This is intentionally tiny: the existing discovery code remains the source of truth
+for narration/background/thumbnail role detection after extraction.
+"""
+import argparse
+import hashlib
+from pathlib import Path
+import shutil
+import stat
+import zipfile
+
+from pipeline.concurrency import exclusive_file_lock
+
+MAX_FILES = 500
+MAX_UNCOMPRESSED_BYTES = 2 * 1024 * 1024 * 1024
+
+
+def sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open('rb') as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def safe_member(info: zipfile.ZipInfo) -> bool:
+    path = Path(info.filename)
+    if path.is_absolute() or '..' in path.parts:
+        return False
+    mode = (info.external_attr >> 16) & 0o170000
+    return mode not in {stat.S_IFLNK, stat.S_IFCHR, stat.S_IFBLK, stat.S_IFIFO, stat.S_IFSOCK}
+
+
+def extract(source: Path, root: Path) -> Path:
+    if source.suffix.lower() != '.zip' or not source.is_file():
+        raise ValueError('input must be an existing .zip file')
+    source_sha256 = sha256(source)
+    identity = source_sha256[:20]
+    target = root / 'work' / 'incoming' / identity
+    with exclusive_file_lock(target.parent / f'{identity}.lock', wait=True):
+        marker = target / '.extracted-ok'
+        if marker.is_file() and marker.read_text(encoding='utf-8').strip() == source_sha256:
+            return target
+
+        if target.exists():
+            shutil.rmtree(target)
+        target.mkdir(parents=True, exist_ok=True)
+
+        with zipfile.ZipFile(source) as archive:
+            members = [item for item in archive.infolist() if not item.is_dir()]
+            if not members or len(members) > MAX_FILES:
+                raise ValueError(f'ZIP must contain 1-{MAX_FILES} files')
+            total = sum(max(0, item.file_size) for item in members)
+            if total > MAX_UNCOMPRESSED_BYTES:
+                raise ValueError('ZIP uncompressed size exceeds 2 GiB safety limit')
+            for item in members:
+                if not safe_member(item):
+                    raise ValueError(f'unsafe ZIP member: {item.filename}')
+            archive.extractall(target)
+
+        marker.write_text(source_sha256, encoding='utf-8')
+        return target
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('zip_path')
+    parser.add_argument('--root', default=str(Path(__file__).resolve().parents[1]))
+    args = parser.parse_args()
+    target = extract(Path(args.zip_path).expanduser().resolve(), Path(args.root).resolve())
+    print(target)
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

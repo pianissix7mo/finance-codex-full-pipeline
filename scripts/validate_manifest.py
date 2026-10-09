@@ -1,14 +1,6 @@
 #!/usr/bin/env python3
-"""Validate the P0 Fish plan against the frozen Long narration.
-
-Ported from production Stage 2A validation rules. The validator is fail-closed:
-Fish TTS must never run unless this validation passes.
-"""
-from __future__ import annotations
-
 import argparse
 from decimal import Decimal, InvalidOperation
-import hashlib
 import json
 import re
 import sys
@@ -16,73 +8,229 @@ import unicodedata
 from pathlib import Path
 
 TAG_RE = re.compile(r"\[[A-Za-z_-]+\]")
-HEADING_RE = re.compile(
-    r"^[\s【\[]*(?:Slide|Scene)\s*(\d+)\s*[｜|]\s*(.+?)[】\]]?\s*$",
-    re.IGNORECASE | re.MULTILINE,
-)
-BOUNDARY_RE = re.compile(r"[。！？!?；;，,：:]\s*$")
-ASCII_2_LINK_TOKEN_RE = re.compile(
-    r"(?<![A-Za-z0-9])([A-Za-z0-9]*[A-Za-z]2[A-Za-z][A-Za-z0-9]*)(?![A-Za-z0-9])"
-)
-ASCII_2_LINK_INNER_RE = re.compile(r"(?<=[A-Za-z])2(?=[A-Za-z])")
-ARABIC_NUMBER_RE = re.compile(r"[+-]?(?:\d[\d,]*)(?:\.\d+)?")
-CHINESE_NUMBER_RE = re.compile(
-    r"(?:[正负+-]?百分之[正负+-]?[零〇一二两三四五六七八九十百千万亿兆点]+|"
-    r"[正负+-]?[零〇一二两三四五六七八九十百千万亿兆点]+)"
-)
-CHINESE_DIGITS = {"零":0,"〇":0,"一":1,"二":2,"两":2,"三":3,"四":4,"五":5,"六":6,"七":7,"八":8,"九":9}
-SMALL_UNITS = {"十":10,"百":100,"千":1000}
-LARGE_UNITS = {"万":10_000,"亿":100_000_000,"兆":1_000_000_000_000}
-ARABIC_SCALE = {"K":Decimal("1000"),"M":Decimal("1000000"),"B":Decimal("1000000000"),"T":Decimal("1000000000000")}
-RANGE_GAP_RE = re.compile(r"\s*(?:-|–|—|~|～|至|到)\s*")
 
 
-def sha256_bytes(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
+def _nearest_nonspace(text: str, index: int, step: int) -> str:
+    cursor = index + step
+    while 0 <= cursor < len(text):
+        if not text[cursor].isspace():
+            return text[cursor]
+        cursor += step
+    return ""
 
 
-def remove_fish_tags(text: str) -> str:
-    return TAG_RE.sub("", text)
+def _semantic_numeric_symbol(text: str, index: int) -> str | None:
+    ch = text[index]
+    prev_ch = _nearest_nonspace(text, index, -1)
+    next_ch = _nearest_nonspace(text, index, 1)
+    prev_digit = prev_ch.isdigit()
+    next_digit = next_ch.isdigit()
+    # Preserve both ordinary decimals and omitted-leading-zero decimals such as .5.
+    if ch in {".", "．"} and next_digit:
+        return "."
+    if ch in {"%", "％"} and prev_digit:
+        return "%"
+    if ch in {"$", "＄", "¥", "￥", "€", "£"} and (prev_digit or next_digit):
+        return {"＄": "$", "￥": "¥"}.get(ch, ch)
+    if ch in {"+", "＋", "-", "−"} and (prev_digit or next_digit):
+        return "+" if ch in {"+", "＋"} else "-"
+    if ch in {"/", "／", ":", "："} and prev_digit and next_digit:
+        return "/" if ch in {"/", "／"} else ":"
+    return None
 
 
 def normalize_for_integrity(text: str) -> str:
-    out: list[str] = []
-    for i, ch in enumerate(text):
+    """Ignore cosmetic punctuation, but preserve symbols that can change numeric meaning."""
+    out = []
+    for index, ch in enumerate(text):
         if ch.isspace():
             continue
-        prev = next((text[j] for j in range(i - 1, -1, -1) if not text[j].isspace()), "")
-        nxt = next((text[j] for j in range(i + 1, len(text)) if not text[j].isspace()), "")
-        if ch in ".．" and nxt.isdigit():
-            out.append("."); continue
-        if ch in "%％" and prev.isdigit():
-            out.append("%"); continue
-        if ch in "$＄¥￥€£" and (prev.isdigit() or nxt.isdigit()):
-            out.append({"＄":"$","￥":"¥"}.get(ch, ch)); continue
-        if ch in "+＋-−" and (prev.isdigit() or nxt.isdigit()):
-            out.append("+" if ch in "+＋" else "-"); continue
-        if ch in "/／:：" and prev.isdigit() and nxt.isdigit():
-            out.append("/" if ch in "/／" else ":"); continue
-        if unicodedata.category(ch).startswith("P"):
+        semantic = _semantic_numeric_symbol(text, index)
+        if semantic is not None:
+            out.append(semantic)
+            continue
+        category = unicodedata.category(ch)
+        if category.startswith("P"):
             continue
         out.append(ch)
     return "".join(out)
 
 
+def _normalized_units(text: str, *, strip_tags: bool) -> list[tuple[str, int]]:
+    tag_ranges = {match.start(): match.end() for match in TAG_RE.finditer(text)} if strip_tags else {}
+    units: list[tuple[str, int]] = []
+    index = 0
+    while index < len(text):
+        tag_end = tag_ranges.get(index)
+        if tag_end is not None:
+            index = tag_end
+            continue
+        ch = text[index]
+        if ch.isspace():
+            index += 1
+            continue
+        semantic = _semantic_numeric_symbol(text, index)
+        if semantic is not None:
+            units.append((semantic, index))
+        elif not unicodedata.category(ch).startswith("P"):
+            units.append((ch, index))
+        index += 1
+    return units
+
+
+def _source_segments_with_tags(source_body: str, segments: list[dict]) -> list[str]:
+    units = _normalized_units(source_body, strip_tags=True)
+    unit_cursor = 0
+    source_cursor = 0
+    spans: list[str] = []
+    for index, seg in enumerate(segments):
+        expected = normalize_for_integrity(str(seg.get("display_text", "")))
+        if not expected:
+            raise ValueError(f"segment {index} has no integrity-significant display text")
+        selected = units[unit_cursor:unit_cursor + len(expected)]
+        actual = "".join(value for value, _ in selected)
+        if len(selected) != len(expected) or actual != expected:
+            raise ValueError(
+                f"segment {seg.get('id', index)} display_text does not align to its original source span"
+            )
+        end = selected[-1][1] + 1
+        spans.append(source_body[source_cursor:end])
+        source_cursor = end
+        unit_cursor += len(expected)
+    if unit_cursor != len(units):
+        raise ValueError("display_text segments do not consume the full supplied narration body")
+    if spans:
+        spans[-1] += source_body[source_cursor:]
+    return spans
+
+
+def _normalize_tagged_for_integrity(text: str) -> str:
+    parts: list[str] = []
+    cursor = 0
+    for match in TAG_RE.finditer(text):
+        parts.append(normalize_for_integrity(text[cursor:match.start()]))
+        parts.append(f"<FISH:{match.group(0)}>")
+        cursor = match.end()
+    parts.append(normalize_for_integrity(text[cursor:]))
+    return "".join(parts)
+
+
+def _replace_normalized_once(text: str, original: str, spoken: str, seg_id: str) -> str:
+    target = normalize_for_integrity(original)
+    if not target:
+        raise ValueError(f"segment {seg_id} replacement original has no integrity-significant text")
+    units = _normalized_units(text, strip_tags=True)
+    values = "".join(value for value, _ in units)
+    start_unit = values.find(target)
+    if start_unit < 0:
+        raise ValueError(
+            f"segment {seg_id} Fish tag placement splits or obscures declared replacement {original!r}"
+        )
+    selected = units[start_unit:start_unit + len(target)]
+    if len(selected) != len(target):
+        raise ValueError(f"segment {seg_id} replacement span is incomplete")
+    raw_start = selected[0][1]
+    raw_end = selected[-1][1] + 1
+    if any(match.start() < raw_end and match.end() > raw_start for match in TAG_RE.finditer(text)):
+        raise ValueError(
+            f"segment {seg_id} Fish tag placement splits or obscures declared replacement {original!r}"
+        )
+    return text[:raw_start] + spoken + text[raw_end:]
+
+
+def validate_fish_tag_positions(source_body: str, segments: list[dict]) -> None:
+    """Preserve every source Fish tag at its exact normalized text anchor."""
+    source_spans = _source_segments_with_tags(source_body, segments)
+    for index, (seg, source_span) in enumerate(zip(segments, source_spans)):
+        expected_tts = source_span
+        seg_id = str(seg.get("id", index))
+        for replacement in seg.get("tts_replacements", []) or []:
+            original = str(replacement.get("original", ""))
+            spoken = str(replacement.get("spoken", ""))
+            expected_tts = _replace_normalized_once(expected_tts, original, spoken, seg_id)
+        actual_tts = str(seg.get("tts_text", ""))
+        if _normalize_tagged_for_integrity(actual_tts) != _normalize_tagged_for_integrity(expected_tts):
+            raise ValueError(
+                f"segment {seg.get('id', index)} Fish tags must remain at their original source positions"
+            )
+
+def remove_fish_tags(text: str) -> str:
+    return TAG_RE.sub("", text)
+
+
+def extract_fish_tags(text: str) -> list[str]:
+    return TAG_RE.findall(text)
+
+
+
+_ARABIC_NUMBER_RE = re.compile(r"[+-]?(?:\d[\d,]*)(?:\.\d+)?")
+_CHINESE_NUMBER_RE = re.compile(
+    r"(?:[正负+-]?百分之[正负+-]?[零〇一二两三四五六七八九十百千万亿兆点]+|"
+    r"[正负+-]?[零〇一二两三四五六七八九十百千万亿兆点]+)"
+)
+_CHINESE_DIGITS = {
+    "零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4,
+    "五": 5, "六": 6, "七": 7, "八": 8, "九": 9,
+}
+_SMALL_CHINESE_UNITS = {"十": 10, "百": 100, "千": 1000}
+_LARGE_CHINESE_UNITS = {"万": 10_000, "亿": 100_000_000, "兆": 1_000_000_000_000}
+_ARABIC_SCALE_SUFFIXES = {
+    "K": Decimal("1000"),
+    "M": Decimal("1000000"),
+    "B": Decimal("1000000000"),
+    "T": Decimal("1000000000000"),
+}
+_CHINESE_SCALE_CHARS = set("十百千万亿兆")
+_RANGE_GAP_RE = re.compile(r"\s*(?:-|–|—|~|～|至|到)\s*")
+
+
+def _previous_nonspace(text: str, index: int) -> str:
+    cursor = index - 1
+    while cursor >= 0:
+        if not text[cursor].isspace():
+            return text[cursor]
+        cursor -= 1
+    return ""
+
+
+def _explicit_sign(text: str, start: int, token: str) -> tuple[str, str]:
+    if not token or token[0] not in "+-":
+        return "", token
+    previous = _previous_nonspace(text, start)
+    # A hyphen/plus between numeric expressions is an operator/range separator,
+    # not the sign of the following value (for example 10%-20% or 2026-09-25).
+    if previous and (
+        previous.isdigit()
+        or previous in "%％"
+        or previous in _CHINESE_DIGITS
+        or (previous.isascii() and previous.isalpha())
+    ):
+        return "", token[1:]
+    return token[0], token[1:]
+
+
 def _parse_chinese_integer(text: str) -> int:
     if not text:
         return 0
-    if all(ch in CHINESE_DIGITS for ch in text):
-        return int("".join(str(CHINESE_DIGITS[ch]) for ch in text))
-    for unit, multiplier in (("兆",10**12),("亿",10**8),("万",10**4)):
+    if all(ch in _CHINESE_DIGITS for ch in text):
+        return int("".join(str(_CHINESE_DIGITS[ch]) for ch in text))
+
+    # Split on the largest unit first so compound scales such as 万亿 and
+    # 十万亿 keep their multiplicative meaning.
+    for unit, multiplier in (("兆", 1_000_000_000_000), ("亿", 100_000_000), ("万", 10_000)):
         if unit in text:
             left, right = text.split(unit, 1)
-            return (_parse_chinese_integer(left) if left else 1) * multiplier + (_parse_chinese_integer(right) if right else 0)
-    total = number = 0
+            left_value = _parse_chinese_integer(left) if left else 1
+            right_value = _parse_chinese_integer(right) if right else 0
+            return left_value * multiplier + right_value
+
+    total = 0
+    number = 0
     for ch in text:
-        if ch in CHINESE_DIGITS:
-            number = CHINESE_DIGITS[ch]
-        elif ch in SMALL_UNITS:
-            total += (number or 1) * SMALL_UNITS[ch]
+        if ch in _CHINESE_DIGITS:
+            number = _CHINESE_DIGITS[ch]
+        elif ch in _SMALL_CHINESE_UNITS:
+            total += (number or 1) * _SMALL_CHINESE_UNITS[ch]
             number = 0
         else:
             raise ValueError(f"unsupported Chinese numeric token: {text!r}")
@@ -91,250 +239,473 @@ def _parse_chinese_integer(text: str) -> int:
 
 def _parse_chinese_number(token: str) -> tuple[Decimal, str, bool]:
     token = token.strip()
-    sign = ""
+    outer_sign = ""
     if token[:1] in {"正", "+", "负", "-"}:
-        sign = "+" if token[0] in {"正", "+"} else "-"
+        outer_sign = "+" if token[0] in {"正", "+"} else "-"
         token = token[1:]
-    percent = token.startswith("百分之")
-    if percent:
+
+    is_percent = token.startswith("百分之")
+    if is_percent:
         token = token[3:]
+
+    inner_sign = ""
     if token[:1] in {"正", "+", "负", "-"}:
-        sign = "+" if token[0] in {"正", "+"} else "-"
+        inner_sign = "+" if token[0] in {"正", "+"} else "-"
         token = token[1:]
+    sign = inner_sign or outer_sign
+
     if "点" in token:
-        left, right = token.split("点", 1)
-        k = 0
-        while k < len(right) and right[k] in CHINESE_DIGITS:
-            k += 1
-        frac, scale = right[:k], right[k:]
-        if not frac or (scale and any(ch not in "十百千万亿兆" for ch in scale)):
+        if token.count("点") != 1:
             raise ValueError(f"ambiguous Chinese decimal token: {token!r}")
-        value = Decimal(_parse_chinese_integer(left)) + Decimal("0." + "".join(str(CHINESE_DIGITS[ch]) for ch in frac))
-        if scale:
-            value *= Decimal(_parse_chinese_integer(scale))
+        integer_text, remainder = token.split("点", 1)
+        split_at = 0
+        while split_at < len(remainder) and remainder[split_at] in _CHINESE_DIGITS:
+            split_at += 1
+        fraction_text = remainder[:split_at]
+        scale_text = remainder[split_at:]
+        if (
+            not fraction_text
+            or (scale_text and not all(ch in _CHINESE_SCALE_CHARS for ch in scale_text))
+        ):
+            raise ValueError(f"ambiguous Chinese decimal token: {token!r}")
+        integer = Decimal(_parse_chinese_integer(integer_text))
+        fraction = Decimal("0." + "".join(str(_CHINESE_DIGITS[ch]) for ch in fraction_text))
+        scale = Decimal(_parse_chinese_integer(scale_text)) if scale_text else Decimal(1)
+        value = (integer + fraction) * scale
     else:
         value = Decimal(_parse_chinese_integer(token))
+
     if sign == "-":
         value = -value
-    return value, sign, percent
+    return value, sign, is_percent
 
 
 def _numeric_tokens(text: str) -> list[tuple[Decimal, str, bool]]:
-    text = unicodedata.normalize("NFKC", text)
-    found: list[tuple[int,int,Decimal,str,bool]] = []
-    occupied: list[tuple[int,int]] = []
-    for m in ARABIC_NUMBER_RE.finditer(text):
-        raw = m.group(0)
+    normalized = unicodedata.normalize("NFKC", text)
+    found: list[tuple[int, int, Decimal, str, bool]] = []
+    occupied: list[tuple[int, int]] = []
+    unit_word_spans = [
+        (match.start(), match.end())
+        for marker in ("百分点", "百分比", "百分之", "基点")
+        for match in re.finditer(marker, normalized)
+    ]
+
+    for match in _ARABIC_NUMBER_RE.finditer(normalized):
+        sign, numeric_text = _explicit_sign(normalized, match.start(), match.group(0))
+        if not numeric_text:
+            continue
         try:
-            value = Decimal(raw.replace(",", ""))
+            value = Decimal(numeric_text.replace(",", ""))
         except InvalidOperation as exc:
-            raise ValueError(f"invalid numeric token {raw!r}") from exc
-        sign = raw[0] if raw[:1] in "+-" else ""
-        end = m.end()
-        if end < len(text) and text[end].upper() in ARABIC_SCALE:
-            value *= ARABIC_SCALE[text[end].upper()]
+            raise ValueError(f"invalid numeric token: {match.group(0)!r}") from exc
+        start = match.start()
+        if match.group(0)[:1] in {"+", "-"} and not sign:
+            start += 1
+        end = match.end()
+        if end < len(normalized) and normalized[end] in _ARABIC_SCALE_SUFFIXES:
+            value *= _ARABIC_SCALE_SUFFIXES[normalized[end]]
             end += 1
-        else:
+        elif not normalized[end:].startswith(("百分点", "百分比")):
             scale_end = end
-            while scale_end < len(text) and text[scale_end] in "十百千万亿兆":
+            while scale_end < len(normalized) and normalized[scale_end] in _CHINESE_SCALE_CHARS:
                 scale_end += 1
             if scale_end > end:
-                value *= Decimal(_parse_chinese_integer(text[end:scale_end]))
+                value *= Decimal(_parse_chinese_integer(normalized[end:scale_end]))
                 end = scale_end
-        percent = text[end:].lstrip().startswith("%") or text[:m.start()].rstrip().endswith("百分之")
-        found.append((m.start(), end, value, sign, percent))
-        occupied.append((m.start(), end))
-    for m in CHINESE_NUMBER_RE.finditer(text):
-        if any(m.start() < b and m.end() > a for a,b in occupied):
+        if sign == "-":
+            value = -abs(value)
+        percent = normalized[end:].lstrip().startswith("%") or normalized[:start].rstrip().endswith("百分之")
+        found.append((start, end, value, sign, percent))
+        occupied.append((start, end))
+
+    for match in _CHINESE_NUMBER_RE.finditer(normalized):
+        if any(match.start() < end and match.end() > start for start, end in occupied):
             continue
-        token = m.group(0)
-        if token in LARGE_UNITS or token.strip("正负+-") == "点":
+        if any(
+            match.start() >= start and match.end() <= end
+            for start, end in unit_word_spans
+        ):
+            continue
+        token = match.group(0)
+        # Do not treat a scale character already consumed by an Arabic token,
+        # or the standalone 点 in a unit word, as a numeric expression.
+        if token in _LARGE_CHINESE_UNITS or token.strip("正负+-") == "点":
             continue
         value, sign, percent = _parse_chinese_number(token)
-        found.append((m.start(),m.end(),value,sign,percent))
-    found.sort(key=lambda x:x[0])
-    if len(found) > 1 and found[-1][4] and not all(x[4] for x in found):
-        gaps = [text[found[i][1]:found[i+1][0]] for i in range(len(found)-1)]
-        if gaps and all(RANGE_GAP_RE.fullmatch(g) for g in gaps):
-            found = [(a,b,v,s,True) for a,b,v,s,_ in found]
-    return [(v,s,p) for _,_,v,s,p in found]
+        found.append((match.start(), match.end(), value, sign, percent))
+
+    found.sort(key=lambda item: item[0])
+    # A trailing percent sign applies to the whole shorthand range in forms
+    # such as 3-5% / 3到5%, matching the spoken 百分之三到百分之五.
+    if len(found) > 1 and found[-1][4] and not all(item[4] for item in found):
+        gaps = [
+            normalized[found[index][1]:found[index + 1][0]]
+            for index in range(len(found) - 1)
+        ]
+        if gaps and all(_RANGE_GAP_RE.fullmatch(gap) for gap in gaps):
+            found = [
+                (start, end, value, sign, True)
+                for start, end, value, sign, _ in found
+            ]
+    return [(value, sign, percent) for _, _, value, sign, percent in found]
+
+
+def _financial_units(text: str) -> tuple[tuple[str, ...], int, int]:
+    normalized = unicodedata.normalize("NFKC", text)
+    units: list[str] = []
+    patterns = [
+        ("USD", r"\$|美元|美金|\bUSD\b"),
+        ("CAD", r"加币|加元|\bCAD\b"),
+        ("HKD", r"港币|港元|\bHKD\b"),
+        ("AUD", r"澳币|澳元|\bAUD\b"),
+        ("EUR", r"€|欧元|\bEUR\b"),
+        ("GBP", r"£|英镑|\bGBP\b"),
+        ("JPY", r"日元|\bJPY\b"),
+        ("KRW", r"韩元|\bKRW\b"),
+        ("TWD", r"新台币|台币|\bTWD\b"),
+        ("CHF", r"瑞郎|\bCHF\b"),
+        ("SGD", r"新币|新加坡元|\bSGD\b"),
+        ("CNY", r"人民币|\bCNY\b|\bRMB\b"),
+    ]
+    for label, pattern in patterns:
+        units.extend([label] * len(re.findall(pattern, normalized, flags=re.IGNORECASE)))
+    basis_points = len(re.findall(r"(?<![A-Za-z])bps?\b|基点", normalized, flags=re.IGNORECASE))
+    percentage_points = len(re.findall(r"百分点", normalized))
+    return tuple(sorted(units)), basis_points, percentage_points
+
+
+_CURRENCY_WORDS = (
+    "美元", "美金", "加币", "加元", "港币", "港元", "澳币", "澳元",
+    "欧元", "英镑", "日元", "韩元", "新台币", "台币", "瑞郎",
+    "新币", "新加坡元", "人民币",
+)
+
+
+def _currency_word_tokens(text: str) -> tuple[str, ...]:
+    normalized = unicodedata.normalize("NFKC", text)
+    return tuple(sorted(
+        token
+        for token in _CURRENCY_WORDS
+        for _ in re.finditer(re.escape(token), normalized)
+    ))
+
+
+# Brand/product/technical tokens such as TakeMe2Space, B2B or P2P should
+# pronounce the embedded linker "2" as English "to" for Fish only. Keep the
+# source/display/subtitle spelling unchanged.
+_ASCII_2_LINK_TOKEN_RE = re.compile(
+    r"(?<![A-Za-z0-9])([A-Za-z0-9]*[A-Za-z]2[A-Za-z][A-Za-z0-9]*)(?![A-Za-z0-9])"
+)
+_ASCII_2_LINK_INNER_RE = re.compile(r"(?<=[A-Za-z])2(?=[A-Za-z])")
 
 
 def _spoken_link_2_to(token: str) -> str:
-    return ASCII_2_LINK_INNER_RE.sub("to", token)
+    return _ASCII_2_LINK_INNER_RE.sub("to", token)
 
 
-def _required_2_to_links(text: str) -> list[tuple[str,str]]:
-    return [(m.group(1), _spoken_link_2_to(m.group(1))) for m in ASCII_2_LINK_TOKEN_RE.finditer(text)]
+def _is_exact_2_to_spoken_link(original: str, spoken: str) -> bool:
+    return (
+        _ASCII_2_LINK_TOKEN_RE.fullmatch(original) is not None
+        and _spoken_link_2_to(original) == spoken
+        and spoken != original
+    )
 
 
-def _validate_replacements(display: str, tts: str, replacements: list[dict], seg_id: str) -> None:
-    expected = display
-    for i, item in enumerate(replacements):
-        if not isinstance(item, dict):
-            raise ValueError(f"segment {seg_id} replacement {i} must be object")
-        original = str(item.get("original", ""))
-        spoken = str(item.get("spoken", ""))
-        kind = str(item.get("kind", "pronunciation"))
-        if not original or not spoken or kind not in {"pronunciation", "spoken_link"}:
-            raise ValueError(f"segment {seg_id} replacement {i} is invalid")
-        if original not in expected:
-            raise ValueError(f"segment {seg_id} replacement original not found: {original!r}")
+def _required_2_to_links(text: str) -> list[tuple[str, str]]:
+    return [
+        (match.group(1), _spoken_link_2_to(match.group(1)))
+        for match in _ASCII_2_LINK_TOKEN_RE.finditer(text)
+    ]
+
+
+# ASCII English/alphanumeric tokens whose numeric suffix is joined by a hyphen
+# stay English inside Fish TTS. Examples: GLP-1 -> GLP-one, GPT-4 -> GPT-four,
+# COVID-19 -> COVID-nineteen. This rule is TTS-only and takes precedence over
+# the generic Chinese numeric-pronunciation conversion for the matched token.
+_ASCII_ENGLISH_HYPHEN_NUMBER_RE = re.compile(
+    r"(?<![A-Za-z0-9])([A-Za-z][A-Za-z0-9]*(?:-[A-Za-z][A-Za-z0-9]*)*-(\d+(?:\.\d+)?))(?![A-Za-z0-9])"
+)
+_ENGLISH_ONES = (
+    "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
+    "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen",
+    "eighteen", "nineteen",
+)
+_ENGLISH_TENS = {
+    20: "twenty", 30: "thirty", 40: "forty", 50: "fifty",
+    60: "sixty", 70: "seventy", 80: "eighty", 90: "ninety",
+}
+_ENGLISH_SCALES = (
+    (1_000_000_000_000, "trillion"),
+    (1_000_000_000, "billion"),
+    (1_000_000, "million"),
+    (1_000, "thousand"),
+)
+_ENGLISH_DIGIT_WORDS = tuple(_ENGLISH_ONES[:10])
+
+
+def _english_integer_words(value: int) -> str:
+    if value < 0:
+        return "minus " + _english_integer_words(-value)
+    if value < 20:
+        return _ENGLISH_ONES[value]
+    if value < 100:
+        tens = (value // 10) * 10
+        remainder = value % 10
+        return _ENGLISH_TENS[tens] + (f"-{_ENGLISH_ONES[remainder]}" if remainder else "")
+    if value < 1000:
+        hundreds = value // 100
+        remainder = value % 100
+        return f"{_ENGLISH_ONES[hundreds]} hundred" + (
+            f" {_english_integer_words(remainder)}" if remainder else ""
+        )
+    for scale, name in _ENGLISH_SCALES:
+        if value >= scale:
+            leading, remainder = divmod(value, scale)
+            return f"{_english_integer_words(leading)} {name}" + (
+                f" {_english_integer_words(remainder)}" if remainder else ""
+            )
+    raise ValueError(f"English TTS integer suffix is too large: {value}")
+
+
+def _english_number_words(number_text: str) -> str:
+    if "." in number_text:
+        integer_text, fractional_text = number_text.split(".", 1)
+        integer_words = _english_integer_words(int(integer_text or "0"))
+        fractional_words = " ".join(_ENGLISH_DIGIT_WORDS[int(ch)] for ch in fractional_text)
+        return f"{integer_words} point {fractional_words}"
+    if len(number_text) > 1 and number_text.startswith("0"):
+        return " ".join(_ENGLISH_DIGIT_WORDS[int(ch)] for ch in number_text)
+    return _english_integer_words(int(number_text))
+
+
+def _spoken_english_hyphen_number(token: str) -> str:
+    match = _ASCII_ENGLISH_HYPHEN_NUMBER_RE.fullmatch(token)
+    if match is None:
+        return token
+    number_text = match.group(2)
+    prefix = token[:-len(number_text)]
+    return prefix + _english_number_words(number_text)
+
+
+def _is_exact_english_hyphen_number(original: str, spoken: str) -> bool:
+    return (
+        _ASCII_ENGLISH_HYPHEN_NUMBER_RE.fullmatch(original) is not None
+        and _spoken_english_hyphen_number(original) == spoken
+        and spoken != original
+    )
+
+
+def _required_english_hyphen_numbers(text: str) -> list[tuple[str, str]]:
+    return [
+        (match.group(1), _spoken_english_hyphen_number(match.group(1)))
+        for match in _ASCII_ENGLISH_HYPHEN_NUMBER_RE.finditer(text)
+    ]
+
+
+def _validate_pronunciation_numeric_equivalence(
+    original: str, spoken: str, seg_id: str, replacement_index: int
+) -> None:
+    # Stage 2 uses pronunciation replacements for both Arabic and Chinese numeric
+    # forms. Only skip replacements whose original contains no numeric meaning.
+    original_tokens = _numeric_tokens(original)
+    if not original_tokens:
+        return
+    spoken_tokens = _numeric_tokens(spoken)
+    if not spoken_tokens or original_tokens != spoken_tokens:
+        raise ValueError(
+            f"segment {seg_id} replacement {replacement_index} changes numeric meaning: "
+            f"{original!r} -> {spoken!r}"
+        )
+
+    if _financial_units(original) != _financial_units(spoken):
+        raise ValueError(
+            f"segment {seg_id} replacement {replacement_index} changes numeric unit meaning: "
+            f"{original!r} -> {spoken!r}"
+        )
+
+    # TTS-only numeric pronunciation may render a symbol/code as a spoken
+    # currency name, but an existing currency name in the source is wording,
+    # not a numeric pronunciation target. Preserve that exact wording.
+    original_currency_words = _currency_word_tokens(original)
+    if original_currency_words and original_currency_words != _currency_word_tokens(spoken):
+        raise ValueError(
+            f"segment {seg_id} replacement {replacement_index} changes currency wording: "
+            f"{original!r} -> {spoken!r}"
+        )
+
+
+def apply_declared_replacements(display_text: str, replacements: list[dict], seg_id: str) -> str:
+    expected = display_text
+    for index, replacement in enumerate(replacements):
+        if not isinstance(replacement, dict):
+            raise ValueError(f"segment {seg_id} replacement {index} must be an object")
+        original = str(replacement.get("original", ""))
+        spoken = str(replacement.get("spoken", ""))
+        kind = str(replacement.get("kind", "pronunciation"))
+        if kind not in {"pronunciation", "spoken_link", "english_number"}:
+            raise ValueError(
+                f"segment {seg_id} replacement {index} kind must be pronunciation, spoken_link or english_number"
+            )
+        if not original or not spoken:
+            raise ValueError(f"segment {seg_id} replacement {index} needs original and spoken")
+        # Numeric meaning is immutable regardless of replacement label, except
+        # for the two narrowly defined Fish-only English rules: embedded 2 -> to
+        # and an English/alphanumeric hyphen-number suffix -> English number words.
         if kind == "spoken_link":
-            if (original, spoken) not in _required_2_to_links(original):
-                raise ValueError(f"segment {seg_id} spoken_link must be exact embedded 2 -> to")
+            if not _is_exact_2_to_spoken_link(original, spoken):
+                _validate_pronunciation_numeric_equivalence(original, spoken, seg_id, index)
+        elif kind == "english_number":
+            if not _is_exact_english_hyphen_number(original, spoken):
+                raise ValueError(
+                    f"segment {seg_id} replacement {index} must preserve an English hyphen-number token "
+                    f"with its numeric suffix spoken in English: {original!r} -> {spoken!r}"
+                )
         else:
-            original_nums = _numeric_tokens(original)
-            spoken_nums = _numeric_tokens(spoken)
-            if original_nums != spoken_nums:
-                raise ValueError(f"segment {seg_id} replacement {i} changes numeric truth: {original!r} -> {spoken!r}")
+            _validate_pronunciation_numeric_equivalence(original, spoken, seg_id, index)
+        if original not in expected:
+            raise ValueError(
+                f"segment {seg_id} replacement {index} original text not found: {original!r}"
+            )
         expected = expected.replace(original, spoken, 1)
-    required = _required_2_to_links(display)
-    declared = [(str(x.get("original","")), str(x.get("spoken",""))) for x in replacements if isinstance(x,dict) and x.get("kind") == "spoken_link"]
-    for pair in required:
-        if pair not in declared:
-            raise ValueError(f"segment {seg_id} embedded 2-link {pair[0]!r} must be declared as {pair[1]!r}")
-    if normalize_for_integrity(remove_fish_tags(tts)) != normalize_for_integrity(expected):
-        raise ValueError(f"segment {seg_id} tts_text differs beyond declared TTS replacements")
-
-
-def _scene_bodies(narration: str) -> list[tuple[str,str]]:
-    """Split on structural headings and return only the spoken body for each Scene."""
-    matches = list(HEADING_RE.finditer(narration))
-    if not matches:
-        raise ValueError("narration has no Slide/Scene headings")
-    out: list[tuple[str,str]] = []
-    for idx, match in enumerate(matches, 1):
-        if int(match.group(1)) != idx:
-            raise ValueError("Slide/Scene headings must be contiguous from 1")
-        start = match.end()
-        end = matches[idx].start() if idx < len(matches) else len(narration)
-        body = narration[start:end]
-        out.append((f"scene-{idx:03d}", body))
-    return out
-
-
-def _tagged_normalized(text: str) -> str:
-    parts=[]; cursor=0
-    for m in TAG_RE.finditer(text):
-        parts.append(normalize_for_integrity(text[cursor:m.start()]))
-        parts.append(f"<FISH:{m.group(0)}>")
-        cursor=m.end()
-    parts.append(normalize_for_integrity(text[cursor:]))
-    return "".join(parts)
-
-
-def validate_manifest_data(data: dict, narration_text: str, narration_sha256: str | None = None) -> dict:
-    if not isinstance(data, dict) or data.get("schema_version") != 1:
-        raise ValueError("fish_manifest schema_version must be 1")
-    if data.get("closing_appended") not in {False, None}:
-        raise ValueError("automatic closing is forbidden")
-    if narration_sha256 and data.get("source_narration_sha256") != narration_sha256:
-        raise ValueError("fish_manifest is not bound to the frozen original_narration.txt")
-    if not isinstance(data.get("source_body_text"), str) or not data.get("source_body_text").strip():
-        raise ValueError("fish_manifest must include source_body_text from the same semantic pass")
-    segments = data.get("segments")
-    if not isinstance(segments, list) or not segments:
-        raise ValueError("fish_manifest must contain ordered segments")
-
-    scenes = _scene_bodies(narration_text)
-    ids: set[str] = set()
-    by_scene: dict[str,list[dict]] = {scene_id: [] for scene_id,_ in scenes}
-    for i, seg in enumerate(segments):
-        if not isinstance(seg, dict):
-            raise ValueError(f"segment {i} must be object")
-        seg_id = str(seg.get("id", "")).strip()
-        scene_id = str(seg.get("scene_id", "")).strip()
-        if not seg_id or seg_id in ids:
-            raise ValueError(f"segment id missing/duplicate: {seg_id!r}")
-        ids.add(seg_id)
-        if scene_id not in by_scene:
-            raise ValueError(f"segment {seg_id} has unknown scene_id {scene_id!r}")
-        display = str(seg.get("display_text", "")).strip()
-        tts = str(seg.get("tts_text", "")).strip()
-        if not display or not tts:
-            raise ValueError(f"segment {seg_id} text must be nonempty")
-        if HEADING_RE.search(display) or HEADING_RE.search(tts):
-            raise ValueError(f"segment {seg_id} contains a structural Slide/Scene heading; headings are not spoken or captioned")
-        if TAG_RE.search(display):
-            raise ValueError(f"segment {seg_id} display_text must not contain Fish tags")
-        beat_index = seg.get("beat_index")
-        card_index = seg.get("card_index")
-        if beat_index not in {1,2,3,4} or card_index != beat_index:
-            raise ValueError(f"segment {seg_id} requires beat_index == card_index in 1..4")
-        replacements = seg.get("tts_replacements", [])
-        if not isinstance(replacements, list):
-            raise ValueError(f"segment {seg_id} tts_replacements must be list")
-        _validate_replacements(display, tts, replacements, seg_id)
-        by_scene[scene_id].append(seg)
-
-    expected_scene_order = [scene_id for scene_id, _ in scenes for _ in range(4)]
-    actual_scene_order = [str(seg.get("scene_id", "")) for seg in segments]
-    if actual_scene_order != expected_scene_order:
-        raise ValueError("Fish segments must be grouped in exact Scene order, four beats per Scene")
-
-    for scene_id, raw_body in scenes:
-        local = by_scene[scene_id]
-        if len(local) != 4:
-            raise ValueError(f"{scene_id} must contain exactly 4 Fish beats")
-        if [s["beat_index"] for s in local] != [1,2,3,4]:
-            raise ValueError(f"{scene_id} Fish beats must be ordered 1..4")
-        expected_plain = normalize_for_integrity(remove_fish_tags(raw_body))
-        actual_plain = normalize_for_integrity("".join(str(s["display_text"]) for s in local))
-        if actual_plain != expected_plain:
-            raise ValueError(f"{scene_id} display_text does not reconstruct the original narration body in order")
-        expected_tags = TAG_RE.findall(raw_body)
-        actual_tags = [tag for s in local for tag in TAG_RE.findall(str(s["tts_text"]))]
-        if actual_tags != expected_tags:
-            raise ValueError(f"{scene_id} Fish tags must be preserved in exact order")
-        reconstructed_tts = "".join(str(s["tts_text"]) for s in local)
-        for s in local:
-            for repl in s.get("tts_replacements", []):
-                reconstructed_tts = reconstructed_tts.replace(str(repl["spoken"]), str(repl["original"]), 1)
-        if _tagged_normalized(reconstructed_tts) != _tagged_normalized(raw_body):
-            raise ValueError(f"{scene_id} Fish tag anchors changed")
-        body_no_tags = remove_fish_tags(raw_body)
-        cursor = 0
-        for beat_pos, s in enumerate(local):
-            display = str(s["display_text"])
-            at = body_no_tags.find(display, cursor)
-            if at < 0 or body_no_tags[cursor:at].strip():
-                raise ValueError(f"{scene_id} beat {s['beat_index']} is not an exact ordered source slice")
-            cursor = at + len(display)
-            if beat_pos < 3 and not BOUNDARY_RE.search(display.rstrip()):
-                raise ValueError(f"{scene_id} beat {s['beat_index']} does not end at a natural clause/sentence boundary")
-        if body_no_tags[cursor:].strip():
-            raise ValueError(f"{scene_id} Fish beats do not consume the full source body")
-
-    expected = "".join(body for _, body in scenes)
-    if normalize_for_integrity(str(data["source_body_text"])) != normalize_for_integrity(expected):
-        raise ValueError("source_body_text does not match narration bodies")
-
-    return {"ok": True, "scenes": len(scenes), "segments": len(segments), "beats_per_scene": 4,
-            "closing_appended": False, "body_integrity": True, "unique_segment_ids": True,
-            "fish_tags_preserved": True, "tts_equivalence_valid": True, "structural_headings_excluded": True}
-
-
-def validate_manifest_file(manifest_path: Path, narration_path: Path | None = None) -> dict:
-    manifest_path = Path(manifest_path)
-    data = json.loads(manifest_path.read_text(encoding="utf-8"))
-    if narration_path is None:
-        narration_value = data.get("source_narration_path")
-        if not narration_value:
-            raise ValueError("narration path is required for manifest validation")
-        narration_path = (manifest_path.parent / str(narration_value)).resolve()
-    narration_path = Path(narration_path)
-    raw = narration_path.read_bytes()
-    narration = raw.decode("utf-8")
-    return validate_manifest_data(data, narration, sha256_bytes(raw))
+    return expected
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        description="Validate narration manifest against the original supplied body text"
+    )
     parser.add_argument("manifest")
-    parser.add_argument("--narration")
     args = parser.parse_args()
-    result = validate_manifest_file(Path(args.manifest), Path(args.narration) if args.narration else None)
+
+    path = Path(args.manifest)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    source_body = str(data.get("source_body_text", "")).strip()
+    from pipeline.io import is_narration_heading
+    if any(is_narration_heading(line) for line in source_body.splitlines()):
+        raise ValueError("Slide/Scene headings must be excluded from narration before Fish")
+    if not source_body:
+        raise ValueError("manifest must include non-empty source_body_text copied from the user's narration")
+
+    if data.get("closing_appended"):
+        raise ValueError("pipeline-owned closing text is forbidden; narration must come only from the supplied source")
+
+    segments = data.get("segments")
+    if not isinstance(segments, list) or not segments:
+        raise ValueError("manifest must contain ordered segments")
+
+    ids: set[str] = set()
+    body_display_parts: list[str] = []
+    declared_replacement_count = 0
+    tts_tags: list[str] = []
+
+    for index, seg in enumerate(segments):
+        if not isinstance(seg, dict):
+            raise ValueError(f"segment {index} must be an object")
+
+        seg_id = str(seg.get("id", "")).strip()
+        if not seg_id:
+            raise ValueError(f"segment {index} is missing id")
+        if seg_id in ids:
+            raise ValueError(f"duplicate segment id: {seg_id}")
+        ids.add(seg_id)
+
+        display_text = str(seg.get("display_text", "")).strip()
+        tts_text = str(seg.get("tts_text", "")).strip()
+        if not display_text:
+            raise ValueError(f"segment {seg_id} has empty display_text")
+        if not tts_text:
+            raise ValueError(f"segment {seg_id} has empty tts_text")
+
+        tts_tags.extend(extract_fish_tags(tts_text))
+
+        replacements = seg.get("tts_replacements", [])
+        if replacements is None:
+            replacements = []
+        if not isinstance(replacements, list):
+            raise ValueError(f"segment {seg_id} tts_replacements must be a list")
+        declared_replacement_count += len(replacements)
+
+        required_links = ([] if seg.get('scene_id') == 'hook' else _required_2_to_links(display_text))
+        declared_links = [
+            (str(item.get("original", "")), str(item.get("spoken", "")))
+            for item in replacements
+            if isinstance(item, dict) and str(item.get("kind", "pronunciation")) == "spoken_link"
+            and _is_exact_2_to_spoken_link(
+                str(item.get("original", "")), str(item.get("spoken", ""))
+            )
+        ]
+        remaining_links = list(declared_links)
+        for required in required_links:
+            if required not in remaining_links:
+                raise ValueError(
+                    f"segment {seg_id} embedded English 2-link {required[0]!r} must be "
+                    f"sent to Fish as {required[1]!r} using a spoken_link replacement"
+                )
+            remaining_links.remove(required)
+
+        required_english_numbers = ([] if seg.get('scene_id') == 'hook' else _required_english_hyphen_numbers(display_text))
+        declared_english_numbers = [
+            (str(item.get("original", "")), str(item.get("spoken", "")))
+            for item in replacements
+            if isinstance(item, dict) and str(item.get("kind", "pronunciation")) == "english_number"
+            and _is_exact_english_hyphen_number(
+                str(item.get("original", "")), str(item.get("spoken", ""))
+            )
+        ]
+        remaining_english_numbers = list(declared_english_numbers)
+        for required in required_english_numbers:
+            if required not in remaining_english_numbers:
+                raise ValueError(
+                    f"segment {seg_id} English hyphen-number token {required[0]!r} must be "
+                    f"sent to Fish as {required[1]!r} using an english_number replacement"
+                )
+            remaining_english_numbers.remove(required)
+
+        expected_spoken = apply_declared_replacements(display_text, replacements, seg_id)
+        actual_spoken = remove_fish_tags(tts_text)
+        if normalize_for_integrity(actual_spoken) != normalize_for_integrity(expected_spoken):
+            raise ValueError(
+                f"segment {seg_id} tts_text differs from display_text beyond declared "
+                "pronunciation/spoken-link replacements"
+            )
+
+        body_display_parts.append(display_text)
+
+    source_tags = extract_fish_tags(source_body)
+    if tts_tags != source_tags:
+        raise ValueError(
+            "Fish tags in tts_text must exactly preserve the supplied narration tags in order"
+        )
+    validate_fish_tag_positions(source_body, segments)
+
+    actual_body = normalize_for_integrity("".join(body_display_parts))
+    expected_body = normalize_for_integrity(remove_fish_tags(source_body))
+    if actual_body != expected_body:
+        mismatch_at = 0
+        for mismatch_at, (a, b) in enumerate(zip(actual_body, expected_body)):
+            if a != b:
+                break
+        else:
+            mismatch_at = min(len(actual_body), len(expected_body))
+        context_start = max(0, mismatch_at - 30)
+        context_end = mismatch_at + 30
+        raise ValueError(
+            "body display_text does not reconstruct source_body_text in the same order "
+            f"(first mismatch near normalized char {mismatch_at}; "
+            f"actual={actual_body[context_start:context_end]!r}, "
+            f"expected={expected_body[context_start:context_end]!r})"
+        )
+
+    result = {
+        "ok": True,
+        "segments": len(segments),
+        "closing_appended": False,
+        "body_integrity": True,
+        "unique_segment_ids": True,
+        "fish_tags_preserved": True,
+        "tts_equivalence_valid": True,
+        "declared_tts_replacements": declared_replacement_count,
+    }
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0
 

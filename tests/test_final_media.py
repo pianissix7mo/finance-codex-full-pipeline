@@ -1,0 +1,65 @@
+"""Final media decoding and exact media/timing publication gates."""
+import copy
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/'scripts'))
+import validate_final
+import publish_finance
+
+
+class FinalMediaTests(unittest.TestCase):
+    def probe(self):
+        return {'streams':[{'codec_type':'video','width':1920,'height':1080},
+                           {'codec_type':'audio'}],'format':{'duration':'6.0'}}
+
+    def test_correct_streams_require_full_video_decode(self):
+        with patch.object(validate_final,'run',side_effect=[subprocess.CompletedProcess([],0,json.dumps(self.probe())),
+                                                          subprocess.CompletedProcess([],0,'')]) as runner:
+            result=validate_final.validate_video_stream(Path('video.mp4'))
+        self.assertTrue(result['video_decoded'])
+        self.assertEqual(runner.call_count,2)
+        self.assertIn('-xerror',runner.call_args.args[0])
+        self.assertIn('0:v:0',runner.call_args.args[0])
+
+    def test_wrong_resolution_missing_audio_and_bad_duration_are_rejected(self):
+        cases=[]
+        for width,height in ((1280,720),(1080,1920)):
+            data=self.probe();data['streams'][0].update(width=width,height=height);cases.append(data)
+        data=self.probe();data['streams'].pop();cases.append(data)
+        data=self.probe();data['streams']=data['streams'][1:];cases.append(data)
+        for duration in ('0','nan','inf','-1'):
+            data=self.probe();data['format']['duration']=duration;cases.append(data)
+        for data in cases:
+            with self.subTest(probe=data),patch.object(validate_final,'run',return_value=subprocess.CompletedProcess([],0,json.dumps(data))),self.assertRaises(RuntimeError):
+                validate_final.validate_video_stream(Path('video.mp4'))
+
+    def test_decode_failure_is_not_certified_by_successful_ffprobe(self):
+        with patch.object(validate_final,'run',side_effect=[subprocess.CompletedProcess([],0,json.dumps(self.probe())),
+                subprocess.CalledProcessError(1,['ffmpeg'])]),self.assertRaises(subprocess.CalledProcessError):
+            validate_final.validate_video_stream(Path('video.mp4'))
+
+    def test_uploader_reuses_only_valid_same_media_and_timing_receipt(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base=Path(tmp);video=base/'final.mp4';video.write_bytes(b'validated')
+            timing=base/'timing.json';timing.write_text('{}');receipt=base/'receipt.json'
+            data={'ok':True,'errors':[],'sha256':publish_finance.sha256(video),
+                  'timing_sha256':publish_finance.sha256(timing),
+                  'media':{'video_decoded':True,'audio_present':True,'width':1920,'height':1080}}
+            receipt.write_text(json.dumps(data))
+            with patch.object(publish_finance.subprocess,'run',side_effect=AssertionError('unnecessary redecode')):
+                publish_finance.validate_before_upload(video,timing,receipt)
+            for field,value in [('ok',False),('media',{}),('sha256','wrong'),('timing_sha256','wrong'),('errors',['decode failure'])]:
+                bad=copy.deepcopy(data);bad[field]=value;receipt.write_text(json.dumps(bad))
+                with self.subTest(field=field),self.assertRaises(RuntimeError):publish_finance.validate_before_upload(video,timing,receipt)
+            receipt.write_text(json.dumps(data));timing.write_text('{"changed":1}')
+            with self.assertRaisesRegex(RuntimeError,'timing bytes'):publish_finance.validate_before_upload(video,timing,receipt)
+
+
+if __name__=='__main__':unittest.main()

@@ -1,173 +1,179 @@
-"""Read-only authenticated Publisher processing gate for one already uploaded video.
+"""Fail-closed processing gate before deleting a confirmed Finance upload job.
 
-Only GET requests. A pending result may be retried on the same run_id; never
-replay upload / Fish / render to recover post-upload Processing.
+Never initiates an upload; a confirmed video_id and original media stay intact
+until YouTube explicitly reports successful processing.
 """
-from __future__ import annotations
-
 import json
+import time
 import math
 from pathlib import Path
-import re
-import time
 
-import requests
+from pipeline.io import Blocked
+from pipeline.youtube_processing import FAILED, FINISHED, PENDING, UNKNOWN, check_processing_once
 
-from scripts.publish_finance import publisher_config, write_json_atomic
-
-VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}\Z")
-DURATION = re.compile(r"P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?)?\Z")
-POLL_INTERVAL = 15.0
 DEFAULT_WAIT_SECONDS = 120
-ZERO_DURATION_STALL_SECONDS = 3600
-UNKNOWN_DURATION_STALL_SECONDS = 7200
+POLL_SECONDS = 15
+_RETRY_AFTER_SECONDS = 60
+_ZERO_DURATION_STALL_SECONDS = 3600
+_UNKNOWN_STALL_SECONDS = 7200
 
 
-class ProcessingError(RuntimeError):
-    def __init__(self, code: str, message: str):
-        super().__init__(f"{code}: {message}")
-        self.code = code
-        self.message = message
-
-
-class ProcessingPending(ProcessingError):
-    pass
-
-
-def seconds_of_duration(value) -> float | None:
-    if not isinstance(value, str):
-        return None
-    m = DURATION.fullmatch(value)
-    if m is None or not any(group is not None for group in m.groups()):
-        return None
-    duration = (int(m.group(1) or 0) * 86400 + int(m.group(2) or 0) * 3600
-                + int(m.group(3) or 0) * 60 + float(m.group(4) or 0))
-    return duration if math.isfinite(duration) and duration > 0 else None
-
-
-def local_expectations(video: Path, receipt: Path) -> tuple[float, int]:
-    if not video.is_file() or not receipt.is_file():
-        raise ProcessingError("MEDIA_MISSING", "Keep original validated MP4 and local final validation receipt")
-    try:
-        data = json.loads(receipt.read_text(encoding="utf-8"))
-        duration = (data.get("media") or {}).get("duration")
-        from scripts.publish_finance import sha256
-        if data.get("ok") is not True or data.get("final_mp4_sha256") != sha256(video):
-            raise ValueError("local receipt identity invalid")
-        if not isinstance(duration, (int, float)) or not math.isfinite(duration) or duration <= 0:
-            raise ValueError("local duration must be positive")
-    except (OSError, ValueError, TypeError, AttributeError) as exc:
-        raise ProcessingError("MEDIA_VALIDATION_REQUIRED",
-                              "Local MP4/receipt must remain intact and be validated") from exc
+def _source_expectations(root: Path, run_id: str) -> tuple[float | None, int | None]:
+    """Read the existing, validated local MP4 identity; do not invoke render."""
+    job = Path(root) / "work" / "jobs" / run_id
+    receipt = job / "audio-validation.json"
+    video = job / "final.mp4"
+    if not receipt.is_file() or not video.is_file():
+        return None, None  # Legacy receipts still need positive YouTube duration.
+    qa = json.loads(receipt.read_text(encoding="utf-8"))
+    duration = (qa.get("media") or {}).get("duration")
+    if (qa.get("ok") is not True or not isinstance(duration, (int, float))
+            or not math.isfinite(duration) or duration <= 0):
+        raise Blocked("MEDIA_VALIDATION_REQUIRED",
+                      "Local QA receipt is invalid; retain video and do not clean up")
     return float(duration), video.stat().st_size
 
 
-def fetch_processing(video_id: str, *, session=None) -> dict:
-    if VIDEO_ID.fullmatch(video_id) is None:
-        raise ProcessingError("VIDEO_ID_INVALID", "Upload receipt has invalid video ID")
-    base_url, api_key = publisher_config()
-    client = session if session is not None else requests
-    try:
-        response = client.get(
-            f"{base_url}/processing/{video_id}",
-            headers={"x-publisher-key": api_key},
-            params={"channel": "finance"},
-            timeout=(10, 30),
-        )
-    except requests.RequestException as exc:
-        raise ProcessingPending("PROCESSING_READ_RETRY", f"Publisher read unavailable: {type(exc).__name__}") from exc
-    if response.status_code == 404:
-        raise ProcessingError("PROCESSING_ENDPOINT_UNAVAILABLE",
-                              "Publisher GET /processing endpoint is not deployed or video is not accessible; check deployment and YouTube ownership")
-    if response.status_code == 403:
-        raise ProcessingError("YOUTUBE_READ_SCOPE_REQUIRED",
-                              "Finance OAuth token needs youtube.readonly scope, or Processing access was denied; reauthorize publisher, keep the existing video ID")
-    if response.status_code in {429, 500, 502, 503, 504}:
-        raise ProcessingPending("PROCESSING_READ_RETRY",
-                                f"Temporary Publisher Processing read HTTP {response.status_code}")
-    if not response.ok:
-        raise ProcessingError("PROCESSING_READ_FAILED",
-                              f"Publisher Processing read HTTP {response.status_code}; no upload will be retried")
-    try:
-        data = response.json()
-    except ValueError as exc:
-        raise ProcessingError("PROCESSING_RESPONSE_INVALID", "Publisher returned invalid Processing JSON") from exc
-    if (not isinstance(data, dict) or data.get("ok") is not True or
-            data.get("video_id") != video_id or data.get("channel") != "finance" or
-            data.get("processing_status") not in {
-                "PROCESSING_COMPLETED", "PROCESSING_PENDING", "PROCESSING_FAILED", "PROCESSING_UNKNOWN"
-            }):
-        raise ProcessingError("PROCESSING_RESPONSE_INVALID",
-                              "Publisher processing response lacks confirmed video/channel/status identity")
-    return data
+def _snapshot_verified(prior: dict, expected_duration: float | None,
+                       expected_size: int | None) -> bool:
+    duration = prior.get("video_duration_seconds")
+    if not isinstance(duration, (int, float)) or not math.isfinite(duration) or duration <= 0:
+        return False
+    if expected_duration is not None and abs(duration - expected_duration) > max(2.0, .05 * expected_duration):
+        return False
+    remote_size = prior.get("youtube_file_size")
+    if remote_size is not None and expected_size is not None and remote_size != expected_size:
+        return False
+    return prior.get("processing_status") == FINISHED
 
 
-def verify_processing(video_id: str, video: Path, validation_receipt: Path,
-                      evidence_path: Path, *, wait_seconds: float = DEFAULT_WAIT_SECONDS,
-                      session=None) -> dict:
-    expected_duration, expected_size = local_expectations(Path(video), Path(validation_receipt))
-    evidence_path = Path(evidence_path)
-    previous = json.loads(evidence_path.read_text(encoding="utf-8")) if evidence_path.is_file() else {}
-    if previous and previous.get("video_id") != video_id:
-        raise ProcessingError("PROCESSING_IDENTITY_MISMATCH",
-                              "Saved processing evidence belongs to another video ID")
-    first_seen = float(previous.get("first_pending_at") or time.time())
-    deadline = time.monotonic() + max(0.0, min(float(wait_seconds), 120.0))
-    last = None
-    while True:
+def _pending_error(video_id: str, status: str, reason: str | None) -> Blocked:
+    code = "PROCESSING_PENDING" if status == PENDING else "PROCESSING_STATUS_UNAVAILABLE"
+    return Blocked(
+        code,
+        "YouTube upload is confirmed, but processing is not yet confirmed. "
+        "Keep final.mp4 and resume this same job for cleanup; never reupload.",
+        video_id=video_id, processing_status=status,
+        processing_reason=reason, recoverable=True,
+        retry_after_seconds=_RETRY_AFTER_SECONDS,
+        retry_scope="cleanup_only",
+    )
+
+
+def require_processing_complete(root: Path, run_id: str, video_id: str, *,
+                                wait_seconds: float = DEFAULT_WAIT_SECONDS,
+                                poll_seconds: float = POLL_SECONDS) -> dict:
+    """Block cleanup unless YouTube has positively confirmed transcode success.
+
+    A prior successful processing snapshot is durable and can be reused after a
+    crash; incomplete snapshots require another authenticated read-only probe.
+    """
+    from publish_finance import (
+        _access_token, _http_session, _verify_finance_channel, write_json_atomic,
+    )
+
+    path = Path(root) / "work" / "upload_events" / run_id / "processing.json"
+    expected_duration, expected_size = _source_expectations(root, run_id)
+    prior = {}
+    if path.is_file():
+        prior = json.loads(path.read_text(encoding="utf-8"))
+        if prior.get("video_id") != video_id or prior.get("run_id") != run_id:
+            raise Blocked("PROCESSING_IDENTITY_MISMATCH",
+                          "Processing checkpoint is for a different confirmed upload")
+        if _snapshot_verified(prior, expected_duration, expected_size):
+            return prior
+    first_pending = prior.get("first_pending_at", prior.get("checked_at", time.time()))
+    if not isinstance(first_pending, (int, float)) or first_pending <= 0:
+        first_pending = time.time()
+
+    # No media upload or insert is performed here. This function is reached
+    # after the controller has validated the durable Stage 11 receipt identity.
+    session = _http_session()
+    try:
         try:
-            data = fetch_processing(video_id, session=session)
-        except ProcessingPending as exc:
-            data = {
-                "ok": False, "video_id": video_id, "channel": "finance",
-                "processing_status": "PROCESSING_UNKNOWN", "error_code": exc.code,
-            }
-        checked_at = time.time()
-        duration = seconds_of_duration(data.get("video_duration_iso8601"))
-        evidence = {
-            "video_id": video_id, "channel": "finance",
-            "processing_status": data["processing_status"],
-            "video_duration_seconds": duration,
-            "youtube_file_size": data.get("youtube_file_size"),
-            "upload_status": data.get("upload_status"),
-            "first_pending_at": first_seen, "checked_at": checked_at,
-            "local_duration_seconds": expected_duration,
-            "local_file_size": expected_size,
-            "processing_verified": False,
-        }
-        if data.get("error_code"):
-            evidence["read_error_code"] = data["error_code"]
-        if data["processing_status"] == "PROCESSING_FAILED":
-            write_json_atomic(evidence_path, evidence)
-            raise ProcessingError("PROCESSING_FAILED", "YouTube reported terminal video processing failure")
-        if data["processing_status"] == "PROCESSING_COMPLETED" and duration is not None:
-            allowed_delta = max(2.0, 0.05 * expected_duration)
-            if abs(expected_duration - duration) > allowed_delta:
-                write_json_atomic(evidence_path, evidence)
-                raise ProcessingError("PROCESSING_DURATION_MISMATCH",
-                                      "YouTube video duration differs from locally validated MP4")
-            remote_size = data.get("youtube_file_size")
-            if remote_size is not None:
-                try:
-                    correct_size = int(remote_size) == expected_size
-                except (ValueError, TypeError):
-                    correct_size = False
-                if not correct_size:
-                    write_json_atomic(evidence_path, evidence)
-                    raise ProcessingError("PROCESSING_SIZE_MISMATCH",
-                                          "YouTube original file size differs from locally validated MP4")
-            evidence["processing_verified"] = True
-            write_json_atomic(evidence_path, evidence)
-            return evidence
-        write_json_atomic(evidence_path, evidence)
-        elapsed = checked_at - first_seen
-        if duration is None and elapsed >= UNKNOWN_DURATION_STALL_SECONDS:
-            raise ProcessingError("PROCESSING_STALLED", "YouTube Processing has no positive duration after two hours")
-        if data.get("video_duration_iso8601") and duration is None and elapsed >= ZERO_DURATION_STALL_SECONDS:
-            raise ProcessingError("PROCESSING_STALLED", "YouTube video remains zero seconds after one hour")
-        last = evidence
-        if time.monotonic() + POLL_INTERVAL > deadline:
-            break
-        time.sleep(POLL_INTERVAL)
-    raise ProcessingPending("PROCESSING_PENDING",
-                            f"Video {video_id} is not verified playable; keep MP4 and resume Stage 18 with the same run ID")
+            token = _access_token(session)
+            channel = _verify_finance_channel(session, token)
+        except Exception as exc:
+            raise Blocked(
+                "PROCESSING_AUTH_UNAVAILABLE",
+                "Read-only YouTube processing verification unavailable; retain "
+                "the confirmed upload and media for a later cleanup-only resume.",
+                error_type=type(exc).__name__,
+                recoverable=True,
+                retry_scope="cleanup_only",
+            ) from None
+
+        deadline = time.monotonic() + max(0, wait_seconds)
+        while True:
+            expectations = {}
+            if expected_duration is not None:
+                expectations["expected_duration"] = expected_duration
+            if expected_size is not None:
+                expectations["expected_size"] = expected_size
+            result = check_processing_once(
+                session, getattr(session, "_finance_access_token", token),
+                video_id, channel, **expectations,
+            )
+            result["first_pending_at"] = first_pending
+            write_json_atomic(path, {"run_id": run_id, **result})
+            status = result["processing_status"]
+            print("[PIPELINE] YOUTUBE_PROCESSING_CHECK " + json.dumps({
+                "run_id": run_id, "video_id": video_id,
+                "processing_status": status,
+                "processing_reason": result.get("processing_reason"),
+            }, ensure_ascii=False), flush=True)
+            if status == FINISHED:
+                return result
+            if status == FAILED:
+                raise Blocked(
+                    "PROCESSING_FAILED",
+                    "YouTube reported processing failure; keep original media and "
+                    "confirmed video_id for inspection, never reupload automatically.",
+                    video_id=video_id, processing_reason=result.get("processing_reason"),
+                    recoverable=False, retry_scope="cleanup_only",
+                )
+            reason = result.get("processing_reason")
+            elapsed = max(0.0, time.time() - first_pending)
+            duration = result.get("video_duration_seconds")
+            if (status == PENDING and duration == 0 and elapsed >= _ZERO_DURATION_STALL_SECONDS):
+                raise Blocked(
+                    "PROCESSING_STALLED",
+                    "YouTube still shows a zero-second placeholder after one hour. "
+                    "Keep the original MP4 and video ID; do not create a duplicate upload.",
+                    video_id=video_id, elapsed_seconds=int(elapsed),
+                    processing_reason="ZERO_DURATION_STALLED", recoverable=False,
+                    retry_scope="cleanup_only",
+                )
+            if status == PENDING and duration is None and elapsed >= _UNKNOWN_STALL_SECONDS:
+                raise Blocked(
+                    "PROCESSING_STALLED",
+                    "YouTube still reports pending processing without any duration after two hours. "
+                    "Keep the original upload and media for diagnosis; do not reupload blindly.",
+                    video_id=video_id, elapsed_seconds=int(elapsed),
+                    processing_reason="DURATION_UNAVAILABLE_STALLED", recoverable=False,
+                    retry_scope="cleanup_only",
+                )
+            if status == UNKNOWN and elapsed >= _UNKNOWN_STALL_SECONDS and reason not in {
+                    "HTTP_400", "HTTP_401", "HTTP_403"}:
+                raise Blocked(
+                    "PROCESSING_STALLED",
+                    "YouTube processing remains unverified after two hours; "
+                    "keep original media and receipts for diagnosis.",
+                    video_id=video_id, elapsed_seconds=int(elapsed),
+                    processing_reason=reason, recoverable=False,
+                    retry_scope="cleanup_only",
+                )
+            if status == UNKNOWN and reason in {"HTTP_400", "HTTP_401", "HTTP_403"}:
+                raise Blocked(
+                    "PROCESSING_READ_ACCESS_REQUIRED",
+                    "Processing read access was rejected. Keep original media; "
+                    "resolve YouTube OAuth/scope before cleanup-only resume.",
+                    video_id=video_id, processing_reason=reason, recoverable=False,
+                    retry_scope="cleanup_only",
+                )
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise _pending_error(video_id, status, reason)
+            time.sleep(min(max(poll_seconds, 0.01), remaining))
+    finally:
+        session.close()
