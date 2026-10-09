@@ -3,6 +3,8 @@ on:
   push:
     branches: [feature/windows-local-oneclick-no-llm]
   workflow_dispatch:
+env:
+  PYTHONUTF8: '1'
 permissions:
   contents: read
 jobs:

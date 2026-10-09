@@ -41,6 +41,9 @@ def write_json_atomic(path: Path, data: dict) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
+    if os.getenv('FINANCE_DESKTOP') == '1' and data.get('upload_url'):
+        from studio.protected import protect
+        data = {**data, 'upload_url':protect(data['upload_url'])}
     tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
     os.replace(tmp, path)
 
@@ -638,6 +641,9 @@ def _upload_direct_to_youtube(session, video, data, thumbnail, *, attempt_state,
             raise RuntimeError("upload attempt metadata conflicts with its identity")
         if saved.get("status") != "confirmed" and not saved.get("upload_url") and saved.get("status") not in {"transport_not_sent", "request_rejected"}:
             raise RuntimeError("Previous upload outcome is uncertain; reconcile before retry")
+    if saved.get('upload_url') and os.getenv('FINANCE_DESKTOP') == '1':
+        from studio.protected import reveal
+        saved['upload_url'] = reveal(saved['upload_url'])
     if saved.get("upload_url"):
         from urllib.parse import urlsplit
         parsed = urlsplit(saved["upload_url"])
@@ -861,6 +867,8 @@ def main() -> int:
         "category_id": args.category_id,
         "channel": "finance",
     }
+    if os.getenv('FINANCE_DESKTOP') == '1':
+        data['target_channel_id'] = EXPECTED_FINANCE_CHANNEL_ID
     if publish_at:
         data["publish_at"] = publish_at
     if (args.run_id is None) != (args.stage is None):

@@ -82,6 +82,9 @@ def check_processing_once(session, access_token: str, video_id: str, expected_ch
     if not isinstance(snippet, dict) or (snippet.get("channelId") and snippet["channelId"] != expected_channel):
         result["processing_reason"] = "CHANNEL_MISMATCH"
         return result
+    if __import__('os').environ.get('FINANCE_DESKTOP') == '1' and snippet.get('channelId') != expected_channel:
+        result['processing_reason'] = 'CHANNEL_UNVERIFIED'
+        return result
     status = item.get("status") or {}
     details = item.get("processingDetails") or {}
     content = item.get("contentDetails") or {}
@@ -89,6 +92,9 @@ def check_processing_once(session, access_token: str, video_id: str, expected_ch
     if any(not isinstance(v, dict) for v in (status, details, content, file_details)):
         result["processing_reason"] = "INVALID_STATUS"
         return result
+    if status.get('privacyStatus') in {'public','private','unlisted'}:
+        result['actual_privacy'] = status['privacyStatus']
+    if isinstance(status.get('publishAt'),str):result['actual_publish_at']=status['publishAt']
     duration = _duration_seconds(content.get("duration"))
     if duration is not None:
         result["video_duration_seconds"] = duration
@@ -127,3 +133,4 @@ def check_processing_once(session, access_token: str, video_id: str, expected_ch
     else:
         result["processing_reason"] = "STATUS_UNAVAILABLE"
     return result
+

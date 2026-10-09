@@ -412,6 +412,10 @@ def upload_receipt(raw, privacy, expected_identity=None):
             raise Blocked('UPLOAD_IDENTITY_MISMATCH', 'Saved upload receipt publishAt does not match the current schedule',
                           field='publish_at')
 
+    if __import__('os').environ.get('FINANCE_DESKTOP') == '1':
+        expected_channel = __import__('os').environ['EXPECTED_FINANCE_CHANNEL_ID']
+        if data.get('channel_id') != expected_channel:
+            raise Blocked('UPLOAD_CHANNEL_MISMATCH', '上传回执频道与冻结目标不符')
     result = {'ok':True,'video_uploaded':True,'video_id':data['video_id'],
               'url':'https://www.youtube.com/watch?v=' + data['video_id'],
               'channel':'finance','privacy':privacy}
@@ -439,6 +443,8 @@ def _upload_identity(ctx, stage, video, metadata):
         'category_id': '22',
         'channel': 'finance',
     }
+    if __import__('os').environ.get('FINANCE_DESKTOP') == '1':
+        payload['target_channel_id'] = __import__('os').environ['EXPECTED_FINANCE_CHANNEL_ID']
     if ctx.get('publish_at'):
         payload['publish_at'] = ctx['publish_at']
     return {

@@ -88,10 +88,15 @@ class Engine:
                      'FISH_AUDIO_REFERENCE_ID':config['voice']['reference'],
                      'YOUTUBE_FINANCE_TOKEN_JSON':json.dumps(token)}
         command=[python_executable(),'-B',str(root/'scripts/run_pipeline.py'),'--execute','--runtime-credentials-stdin']
-        if resume and config.get('state'):
+        saved_state = Path(config['state']) if config.get('state') else None
+        terminal = root/'work/receipts'/((config.get('run_id') or '')+'.json')
+        if resume and saved_state and (saved_state.is_file() or terminal.is_file()):
             command += ['--resume','--state',config['state']]
         else:
-            command += ['--input-dir',input_dir]
+            if input_dir is None: input_dir = self.validate(root,config,env)
+            config.setdefault('run_id', 'desktop-'+path.stem)
+            config['state'] = str(root/'work/jobs'/config['run_id']/'pipeline_state.json')
+            command += ['--input-dir',input_dir,'--desktop-run-id',config['run_id']]
             if config.get('publish_at'): command += ['--publish-at',config['publish_at']]
         self.save(path,config)
         self.process=subprocess.Popen(command,cwd=root,env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,encoding='utf-8',errors='replace',bufsize=1,
@@ -111,10 +116,15 @@ class Engine:
             if 'PIPELINE_FINAL_STATUS ' in line:
                 detail=json.loads(line.split('PIPELINE_FINAL_STATUS ',1)[1]);config['result']=detail;self.save(path,config)
         code=self.process.wait();self.process=None
+        retained=root/'work/retained'/((config.get('run_id') or '')+'.json')
+        if retained.is_file(): config['mp4']=json.loads(retained.read_text(encoding='utf-8'))['path'];self.save(path,config)
         if config.get('mp4'): self.emit('mp4',config['mp4'])
         result=config.get('result',{})
         if code == 0 and result.get('status') == 'completed':
             self.emit('url',result.get('video_url',''))
-            self.emit('status','上传完成；Processing 完成；'+('已预约公开 '+str(config['publish_at']) if config.get('publish_at') else 'Unlisted'))
+            snapshot=root/'work/upload_events'/config['run_id']/'processing.json'
+            publication=json.loads(snapshot.read_text(encoding='utf-8')).get('publication_state') if snapshot.exists() else None
+            label='已确认公开' if publication == 'public_confirmed' else ('已预约公开 '+str(config['publish_at']) if publication == 'scheduled_confirmed' else 'Unlisted 已确认' if publication == 'unlisted_confirmed' else '公开状态尚未确认')
+            self.emit('status','上传完成；Processing 完成；'+label)
         else:
             raise ValueError('任务暂停，可恢复同一任务。'+str(result.get('reason','请查看下方日志。')))

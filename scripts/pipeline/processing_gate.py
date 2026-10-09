@@ -75,12 +75,17 @@ def require_processing_complete(root: Path, run_id: str, video_id: str, *,
     path = Path(root) / "work" / "upload_events" / run_id / "processing.json"
     expected_duration, expected_size = _source_expectations(root, run_id)
     prior = {}
+    desktop = __import__('os').environ.get('FINANCE_DESKTOP') == '1'
+    schedule = None
+    if desktop:
+        saved_state = Path(root)/'work/jobs'/run_id/'pipeline_state.json'
+        schedule = json.loads(saved_state.read_text(encoding='utf-8')).get('publish_at') if saved_state.exists() else None
     if path.is_file():
         prior = json.loads(path.read_text(encoding="utf-8"))
         if prior.get("video_id") != video_id or prior.get("run_id") != run_id:
             raise Blocked("PROCESSING_IDENTITY_MISMATCH",
                           "Processing checkpoint is for a different confirmed upload")
-        if _snapshot_verified(prior, expected_duration, expected_size):
+        if _snapshot_verified(prior, expected_duration, expected_size) and (not desktop or prior.get("publication_verified") is True):
             return prior
     first_pending = prior.get("first_pending_at", prior.get("checked_at", time.time()))
     if not isinstance(first_pending, (int, float)) or first_pending <= 0:
@@ -114,6 +119,21 @@ def require_processing_complete(root: Path, run_id: str, video_id: str, *,
                 session, getattr(session, "_finance_access_token", token),
                 video_id, channel, **expectations,
             )
+            if desktop and result.get('processing_status') == FINISHED:
+                from .publish_schedule import normalize_publish_at
+                actual = result.get('actual_privacy')
+                if schedule:
+                    if actual == 'public':
+                        from datetime import datetime, timezone
+                        if datetime.now(timezone.utc) < datetime.fromisoformat(schedule.replace('Z','+00:00')):
+                            raise Blocked('PUBLICATION_MISMATCH','视频在预约时间前已公开，停止清理')
+                        result['publication_state']='public_confirmed'
+                    elif actual == 'private' and normalize_publish_at(result.get('actual_publish_at'),require_future=False) == schedule:
+                        result['publication_state']='scheduled_confirmed'
+                    else:raise Blocked('PUBLICATION_MISMATCH','YouTube 未确认原定预约公开时间')
+                elif actual != 'unlisted':raise Blocked('PUBLICATION_MISMATCH','YouTube 可见性与 Unlisted 不符')
+                else:result['publication_state']='unlisted_confirmed'
+                result['publication_verified']=True
             result["first_pending_at"] = first_pending
             write_json_atomic(path, {"run_id": run_id, **result})
             status = result["processing_status"]
@@ -177,3 +197,4 @@ def require_processing_complete(root: Path, run_id: str, video_id: str, *,
             time.sleep(min(max(poll_seconds, 0.01), remaining))
     finally:
         session.close()
+

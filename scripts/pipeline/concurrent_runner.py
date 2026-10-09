@@ -81,7 +81,7 @@ def _resume_command(root: Path, state_path: Path) -> str:
         shown = state_path.resolve().relative_to(Path(root).resolve())
     except ValueError:
         shown = state_path.resolve()
-    return 'python scripts/run_pipeline.py --execute --resume --state ' + shlex.quote(str(shown))
+    return 'python scripts/run_pipeline.py --execute --resume --state ' + shlex.quote(shown.as_posix())
 
 
 @contextmanager
@@ -163,6 +163,14 @@ def execute(runner, args, report):
         if args.state:
             raise Blocked('STATE_PATH_RESERVED', 'New jobs create their own job-local checkpoint; omit --state')
         run_id = time.strftime('%Y%m%dT%H%M%SZ', time.gmtime()) + '-' + uuid.uuid4().hex[:8]
+        chosen = getattr(args, 'desktop_run_id', None)
+        if chosen:
+            import os, re
+            if os.getenv('FINANCE_DESKTOP') != '1' or not re.fullmatch(r'[A-Za-z0-9_-]{1,80}',chosen):
+                raise Blocked('RUN_ID_INVALID','Invalid desktop run identity')
+            run_id = chosen
+            if (root/'work/jobs'/run_id/'pipeline_state.json').exists():
+                raise Blocked('DESKTOP_RESUME_REQUIRED','任务已存在，必须恢复原任务')
 
     job = root / 'work' / 'jobs' / str(run_id)
     public = root / 'public' / 'jobs' / str(run_id)
@@ -478,3 +486,4 @@ def install(runner):
     rendering._prepare_remotion_browser = locked_browser_recovery
     runner.execute = lambda args, report: execute(runner, args, report)
     return runner
+

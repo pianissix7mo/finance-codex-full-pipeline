@@ -30,7 +30,7 @@ def sha256(path: Path) -> str:
 def safe_member(info: zipfile.ZipInfo) -> bool:
     name = info.filename
     windows = PureWindowsPath(name)
-    if '\\' in name or windows.drive or ':' in name or any(part.rstrip(' .').upper().split('.')[0] in {'CON','PRN','AUX','NUL',*[f'COM{i}' for i in range(1,10)],*[f'LPT{i}' for i in range(1,10)]} for part in name.split('/')):
+    if name.startswith('/') or '\\' in name or windows.drive or ':' in name or any(part.rstrip(' .').upper().split('.')[0] in {'CON','PRN','AUX','NUL',*[f'COM{i}' for i in range(1,10)],*[f'LPT{i}' for i in range(1,10)]} for part in name.split('/')):
         return False
     path = Path(name)
     if path.is_absolute() or '..' in path.parts:

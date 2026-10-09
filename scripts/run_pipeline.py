@@ -270,7 +270,7 @@ def _require_runtime_credential(name, stage):
 def _ensure_remotion_dependencies(ctx, stage):
     """Install pinned Remotion versions if missing or stale."""
     root = ctx['root']
-    cli = root / ('node_modules/@remotion/cli/remotion-cli.js' if os.name == 'nt' else 'node_modules/.bin/remotion')
+    cli = root / ('node_modules/@remotion/cli/remotion-cli.js' if os.name == 'nt' and os.getenv('FINANCE_DESKTOP') == '1' else 'node_modules/.bin/remotion')
     pinned = json.loads((root / 'package.json').read_text(encoding='utf-8'))['dependencies']
 
     def ready():
@@ -429,6 +429,7 @@ def main(argv=None):
                                   help='Delay from --publish-requested-at if supplied, otherwise job creation')
     p.add_argument('--publish-requested-at',
                    help='Original user request timestamp with timezone (RFC3339); use with --publish-after')
+    p.add_argument('--desktop-run-id')
     p.add_argument('--resume',action='store_true'); p.add_argument('--verbose',action='store_true')
     p.add_argument('--invalidate-from',type=int,choices=range(len(STAGES)))
     p.add_argument('--reconcile-stage',type=int,choices=[11]); p.add_argument('--receipt')

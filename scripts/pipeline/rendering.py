@@ -188,7 +188,7 @@ def _known_network_sandbox_failure(exc):
 
 
 def _run_remotion(cmd, root, timeout):
-    if os.name == 'nt':
+    if os.name == 'nt' and os.getenv('FINANCE_DESKTOP') == '1':
         cmd = [__import__('shutil').which('node'), Path(root)/'node_modules/@remotion/cli/remotion-cli.js', *cmd[1:]]
     try:
         return run(cmd, root, timeout=timeout)
