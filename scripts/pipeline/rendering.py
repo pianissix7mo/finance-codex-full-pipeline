@@ -1,5 +1,6 @@
 """Deterministic Remotion preparation and local rendering/runtime recovery."""
 import math
+import time
 import os
 from pathlib import Path
 import shutil
@@ -246,6 +247,7 @@ def _desktop_render(command, ctx, output):
     cpu_flags = ['--hardware-acceleration=disable','--gl=swangle','--log=verbose']
     flags = gpu_flags if use_gpu else cpu_flags
     if use_gpu and os.getenv('FINANCE_GPU_GL') == 'angle': flags = [*flags, '--gl=angle']
+    started=time.monotonic()
     with Monitor() as monitor:
         fallback = None
         try:
@@ -259,7 +261,7 @@ def _desktop_render(command, ctx, output):
             logs = _run_remotion([*command,*cpu_flags], ctx['root'], timeout=7200)
             use_gpu = False
     report = monitor.report()
-    report.update(mode=mode, hardware_requested=mode != 'CPU Only', fallback=fallback,
+    report.update(render_concurrency=ctx.get('render_concurrency',8), elapsed_seconds=round(time.monotonic()-started,3), chromium_gl=os.getenv('FINANCE_GPU_GL','default') if use_gpu else 'swangle', mode=mode, hardware_requested=mode != 'CPU Only', fallback=fallback,
                   encoder_confirmed=use_gpu and ('h264_nvenc' in logs.lower()),
                   output_bytes=output.stat().st_size)
     report['status'] = ('NVIDIA H.264 编码已确认' if report['encoder_confirmed'] else

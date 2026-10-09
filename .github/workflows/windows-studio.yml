@@ -1,7 +1,7 @@
 name: Finance Video Studio Windows
 on:
   push:
-    branches: [feature/windows-local-oneclick-no-llm]
+    branches: [feature/windows-local-oneclick-v2]
   workflow_dispatch:
 env:
   PYTHONUTF8: '1'
@@ -10,7 +10,7 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

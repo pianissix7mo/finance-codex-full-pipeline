@@ -1,9 +1,4 @@
-"""Process-level concurrency controls for Finance production.
-
-Different run_ids may execute concurrently. Only explicitly scarce resources are
-coordinated: Fish across jobs, four shared Remotion CPU credits, and dependency
-repair. Each render permanently owns two credits, so at most two renders run at once.
-"""
+"""Local task, Fish and upload locks; no CPU credits."""
 from contextlib import contextmanager
 try:
     import fcntl
@@ -15,9 +10,7 @@ import tempfile
 from pathlib import Path
 import time
 
-RENDER_CPU_CREDITS = 4
-RENDER_CREDITS_PER_JOB = 2
-RENDER_CONCURRENCY = 2
+RENDER_CONCURRENCY = 8
 _LOCK_POLL_SECONDS = 0.25
 
 
@@ -105,64 +98,6 @@ def fish_slot(root: Path, *, on_wait=None):
         yield lease
 
 
-
-def _try_acquire_render_credits(lock_dir: Path, count: int):
-    acquired = []
-    for index in range(RENDER_CPU_CREDITS):
-        path = lock_dir / f'render-{index}.lock'
-        handle = path.open('a+')
-        try:
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            handle.close()
-            continue
-        acquired.append((index, path, handle))
-        if len(acquired) == count:
-            return acquired
-    for _, _, handle in acquired:
-        try:
-            fcntl.flock(handle, fcntl.LOCK_UN)
-        finally:
-            handle.close()
-    return None
-
-
-@contextmanager
-def render_slot(root: Path, *, on_wait=None, poll_seconds: float = _LOCK_POLL_SECONDS):
-    """Acquire exactly two of four shared Remotion CPU credits atomically.
-
-    Two renders may run concurrently at --concurrency=2. A third or later render
-    waits until any running render releases its two credits.
-    """
-    lock_dir = _lock_dir(root)
-    notified = False
-    waited = False
-    while True:
-        with exclusive_file_lock(lock_dir / 'render-scheduler.lock', wait=True):
-            acquired = _try_acquire_render_credits(lock_dir, RENDER_CREDITS_PER_JOB)
-        if acquired is not None:
-            indices = [index for index, _, _ in acquired]
-            try:
-                yield {
-                    'path': acquired[0][1],
-                    'slot': indices[0],
-                    'slots': indices,
-                    'credits': RENDER_CREDITS_PER_JOB,
-                    'concurrency': RENDER_CONCURRENCY,
-                    'waited': waited,
-                }
-            finally:
-                for _, _, handle in acquired:
-                    try:
-                        fcntl.flock(handle, fcntl.LOCK_UN)
-                    finally:
-                        handle.close()
-            return
-        waited = True
-        if not notified and on_wait is not None:
-            notified = True
-            on_wait()
-        time.sleep(poll_seconds)
 
 @contextmanager
 def dependency_install_lock(root: Path, *, on_wait=None):

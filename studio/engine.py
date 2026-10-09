@@ -1,4 +1,4 @@
-"""Background desktop coordinator around the unchanged production controller."""
+"""Background V2 coordinator; uses frozen profiles and sequential local production."""
 import json
 import os
 from pathlib import Path
@@ -26,7 +26,7 @@ def prepare_runtime(directory):
         temp = root.with_name(root.name+'.install')
         if temp.exists(): shutil.rmtree(temp)
         temp.mkdir(parents=True)
-        for name in ('scripts','studio','src','skills','node_modules','package.json','package-lock.json','requirements.txt','tsconfig.json','studio-build.json'):
+        for name in ('scripts','studio','src','node_modules','package.json','package-lock.json','requirements.txt','tsconfig.json','studio-build.json'):
             path=source/name
             if path.is_dir(): shutil.copytree(path,temp/name)
             elif path.is_file(): shutil.copy2(path,temp/name)
@@ -43,7 +43,8 @@ def environment(root, directory, config):
     payload=app_payload()
     bins=[payload/'python',payload/'node',payload/'ffmpeg']
     env.update(FINANCE_DESKTOP='1',FINANCE_GPU_MODE=config['gpu'],
-               FINANCE_OUTPUT_DIR=str(Path.home()/'Videos'/'Finance Video Studio'),
+               FINANCE_OUTPUT_DIR=r'E:\FinanceVideo',
+               FINANCE_RENDER_CONCURRENCY=str(config.get('concurrency',8)),
                FINANCE_RESOURCE_LOCK_DIR=str(Path(directory)/'locks'),
                EXPECTED_FINANCE_CHANNEL_ID=config['channel']['channel_id'],
                PYTHONPATH=str(root),PYTHONUTF8='1',PYTHONUNBUFFERED='1',
@@ -68,18 +69,26 @@ class Engine:
         result=subprocess.run([python_executable(),'-B',str(root/'studio/validate_zip.py'),config['zip'],'--root',str(root)],cwd=root,env=env,capture_output=True,text=True,encoding='utf-8',errors='replace',
             creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
         if result.returncode: raise ValueError(result.stdout.strip() or 'ZIP 验证失败')
-        return json.loads(result.stdout.splitlines()[-1])['input_dir']
+        data=json.loads(result.stdout.splitlines()[-1]);self.emit('title',data['title']);return data['input_dir']
     def run(self,config=None,resume=None):
         path=Path(resume) if resume else self.jobs/(uuid.uuid4().hex+'.json')
         if resume: config=json.loads(path.read_text(encoding='utf-8'))
+        config.pop('result',None)
         self.emit('status','检查环境和冻结任务配置…')
-        root=Path(config['runtime']) if resume else prepare_runtime(self.directory)
+        root=Path(config['runtime']) if config.get('runtime') else prepare_runtime(self.directory)
         inspect_bundle(root)
+        if config.get('state') and Path(config['state']).is_file():
+            completed=json.loads(Path(config['state']).read_text(encoding='utf-8'))
+            if completed.get('completed'):
+                config['result']=completed['result'];self.save(path,config);self.emit('url',completed['result']['video_url']);return
         config['runtime']=str(root)
+        self.save(path,config)
         env=environment(root,self.directory,config)
         input_dir = None
         if not (resume and config.get('state')):
             input_dir = self.validate(root,config,env)
+        from .output import check_output_root
+        check_output_root()
         # Validate channel before any paid Fish request, using exactly frozen credentials.
         token=json.loads(self.profiles.vault.get(config['channel']['secret']))
         from .accounts import verify_channel

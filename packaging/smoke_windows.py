@@ -18,10 +18,12 @@ try:
     while not report.exists() and time.monotonic()<deadline:time.sleep(.2)
     tree=json.loads(report.read_text(encoding='utf-8'))
     assert tree['visible']
+    assert tree['batch_rows']=={'1':1,'5':5,'30':30}
+    assert tree['reject_31']
     names=tree['controls']
-    for required in ('Fish Audio Account','Fish Voice','YouTube Channel','Publish Mode','GPU Acceleration','ZIP File','开始制作','恢复上次任务'):
+    for required in ('Fish Audio Account','Fish Voice','YouTube Channel','Publish Mode','GPU Acceleration','ZIP File','开始全部制作','恢复所选任务','Render Concurrency'):
         assert any(required in name for name in names), (required,names)
-    (root/'dist/windows-smoke.json').write_text(json.dumps({'exe':str(exe),'visible_homepage':True,'controls':names,'no_service_calls':True},ensure_ascii=False,indent=2),encoding='utf-8')
+    (root/'dist/windows-smoke.json').write_text(json.dumps({'exe':str(exe),'visible_homepage':True,'controls':names,'batch_rows':tree['batch_rows'],'reject_31':tree['reject_31'],'no_service_calls':True},ensure_ascii=False,indent=2),encoding='utf-8')
     from PIL import ImageGrab
     ImageGrab.grab().save(root/'dist/windows-homepage.png')
 finally:

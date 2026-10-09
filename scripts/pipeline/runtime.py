@@ -77,31 +77,3 @@ def hydrate_credentials(stream):
     return hydrated
 
 
-def recovery_guidance(error, stage=None):
-    """Keep normal operational recovery out of the user-consent flow."""
-    result = dict(error)
-    challenge = result.get('challenge_id') or result.get('platform_challenge')
-    if result.get('authorization_required') is True and challenge:
-        # Evidence is supplied by the controller from the observed platform UI.
-        result.update(action='PLATFORM_ACTION_REQUIRED', user_interaction_required=True,
-                      consent_checkpoint=True, request_user_authorization=True)
-        return result
-    result.update(authorization_required=False, request_user_authorization=False,
-                  user_interaction_required=False, consent_checkpoint=False)
-    code = result.get('code', '')
-    if code in {'PROCESSING_PENDING', 'PROCESSING_STATUS_UNAVAILABLE', 'PROCESSING_AUTH_UNAVAILABLE'}:
-        result['action'] = 'AUTO_CONTINUE'
-        result.setdefault('retry_scope', 'cleanup_only')
-        result.setdefault('retry_after_seconds', 60)
-    elif result.get('code') == 'RUNTIME_AUTO_HYDRATION_PENDING':
-        result['action'] = 'AUTO_HYDRATE'
-    elif code in {'MODEL_HANDOFF_REQUIRED', 'MODEL_HANDOFF_STALE'}:
-        result['action'] = 'EXECUTE_HANDOFF'
-    elif stage == 11:
-        result['action'] = 'REPORT_OPERATIONAL_ERROR'
-        result.setdefault('retry_scope', 'upload_only')
-    else:
-        result['action'] = 'REPORT_OPERATIONAL_ERROR'
-    return result
-
-

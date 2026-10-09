@@ -1,5 +1,8 @@
 """Responsive Tkinter homepage; all service/pipeline work is off the UI thread."""
 import copy
+import sys
+from pathlib import Path
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 from datetime import datetime, timedelta
 import json
 import os
@@ -17,10 +20,16 @@ from .engine import Engine, data_directory
 
 class App:
     def __init__(self, root, directory=None, vault=None):
-        self.root=root;root.title('Finance Video Studio — 测试版');root.geometry('990x820');root.minsize(800,650)
+        self.root=root;root.title('Finance Video Studio V2');root.geometry('1120x950');root.minsize(950,800)
         self.events=queue.Queue();self.busy=False;self.started=None;self.url='';self.mp4=''
         self.directory=directory or data_directory();self.profiles=Profiles(self.directory,vault or Vault())
         self.engine=Engine(self.directory,self.profiles,self.emit)
+        from .task_queue import TaskQueue
+        from pipeline.concurrency import exclusive_file_lock
+        self.instance_lock=exclusive_file_lock(Path(self.directory)/'locks/v2-gui.lock',wait=False)
+        try:self.instance_lock.__enter__()
+        except BlockingIOError:raise ValueError('V2 软件已经打开，请使用原窗口。')
+        self.task_queue=TaskQueue(self.directory);self.stop_event=threading.Event()
         frame=ttk.Frame(root,padding=20);frame.pack(fill='both',expand=True);frame.columnconfigure(1,weight=1)
         ttk.Label(frame,text='Finance Video Studio',font=('Segoe UI',22,'bold')).grid(row=0,column=0,columnspan=3,sticky='w',pady=(0,15))
         self.account=self.selector(frame,1,'Fish Audio Account',self.manage_fish)
@@ -39,26 +48,32 @@ class App:
         self.fold_box=ttk.Combobox(panel,textvariable=self.fold,values=['自动检查','重复时间：第一次','重复时间：第二次'],state='readonly',width=18);self.fold_box.pack(side='left');self.schedule_widgets.append(self.fold_box)
         self.gpu_mode=self.selector(frame,6,'GPU Acceleration');self.gpu_mode['values']=['Auto','GPU Preferred','CPU Only'];self.gpu_mode.set('Auto')
         self.gpu_status=tk.StringVar(value='GPU 检测中…');ttk.Label(frame,textvariable=self.gpu_status).grid(row=7,column=0,columnspan=3,sticky='w')
-        ttk.Label(frame,text='ZIP File').grid(row=8,column=0,sticky='w',pady=10)
-        self.zip_var=tk.StringVar();self.zip_entry=ttk.Entry(frame,textvariable=self.zip_var);self.zip_entry.grid(row=8,column=1,sticky='ew')
-        ttk.Button(frame,text='选择 ZIP',command=self.choose_zip).grid(row=8,column=2,padx=8)
+        self.concurrency=self.selector(frame,8,'Render Concurrency');self.concurrency['values']=['Auto','4','6','8'];self.concurrency.set('Auto')
+        ttk.Label(frame,text='ZIP File — 顺序队列（1–30 条）').grid(row=9,column=0,columnspan=3,sticky='w')
+        self.zip_var=tk.StringVar()
+        self.task_view=ttk.Treeview(frame,columns=('order','title','status','stage','elapsed','url'),show='headings',height=7)
+        for name,label,width in [('order','序号',45),('title','视频标题',210),('status','状态',85),('stage','当前阶段 / 结果',270),('elapsed','耗时',65),('url','YouTube URL',230)]:
+            self.task_view.heading(name,text=label);self.task_view.column(name,width=width)
+        self.task_view.grid(row=10,column=0,columnspan=3,sticky='ew')
         try:
             from tkinterdnd2 import DND_FILES
-            self.zip_entry.drop_target_register(DND_FILES);self.zip_entry.dnd_bind('<<Drop>>',lambda e:self.zip_var.set(root.tk.splitlist(e.data)[0]))
-        except (ImportError,AttributeError,tk.TclError): pass
-        bar=ttk.Frame(frame);bar.grid(row=9,column=0,columnspan=3,sticky='w',pady=10)
-        ttk.Button(bar,text='开始制作',command=self.start).pack(side='left',padx=4)
-        ttk.Button(bar,text='仅验证 ZIP（免费）',command=self.validate_zip).pack(side='left',padx=4)
-        ttk.Button(bar,text='恢复上次任务',command=self.resume).pack(side='left',padx=4)
-        ttk.Button(bar,text='打开本地 MP4',command=self.open_mp4).pack(side='left',padx=4)
-        ttk.Button(bar,text='打开 YouTube',command=lambda:webbrowser.open(self.url) if self.url else None).pack(side='left',padx=4)
+            self.task_view.drop_target_register(DND_FILES);self.task_view.dnd_bind('<<Drop>>',lambda e:self.add_zips(root.tk.splitlist(e.data)))
+        except (ImportError,AttributeError,tk.TclError):pass
+        bar=ttk.Frame(frame);bar.grid(row=11,column=0,columnspan=3,sticky='w',pady=10)
+        for label,command in [('导入 ZIP',self.choose_zip),('删除未开始',lambda:self.queue_action('remove')),('上移',lambda:self.queue_action('move',-1)),('下移',lambda:self.queue_action('move',1)),('清除已结束',lambda:self.queue_action('clear_finished')),('开始全部制作',self.start),('恢复所选任务',self.resume),('验证全部 ZIP（免费）',self.validate_zip)]:
+            ttk.Button(bar,text=label,command=command).pack(side='left',padx=2)
+        links=ttk.Frame(frame);links.grid(row=12,column=0,columnspan=3,sticky='w')
+        ttk.Button(links,text='停止队列（当前视频完成后）',command=self.stop_event.set).pack(side='left',padx=4)
+        ttk.Button(links,text='设置所选任务公开时间',command=self.task_schedule).pack(side='left',padx=4)
+        ttk.Button(links,text='打开本地 MP4',command=self.open_mp4).pack(side='left',padx=4)
+        ttk.Button(links,text='打开所选 YouTube',command=self.open_url).pack(side='left',padx=4)
         self.status=tk.StringVar(value='请选择账号、声音、频道和 ZIP。开始制作将调用 Fish 配音并上传 YouTube。')
-        ttk.Label(frame,textvariable=self.status,wraplength=930).grid(row=10,column=0,columnspan=3,sticky='w',pady=8)
-        self.elapsed=tk.StringVar(value='运行时间：0 秒');ttk.Label(frame,textvariable=self.elapsed).grid(row=11,column=0,columnspan=3,sticky='w')
-        self.progress=ttk.Progressbar(frame,mode='indeterminate');self.progress.grid(row=12,column=0,columnspan=3,sticky='ew',pady=8)
-        self.path_label=tk.StringVar();ttk.Label(frame,textvariable=self.path_label,wraplength=930).grid(row=13,column=0,columnspan=3,sticky='w')
-        self.logs=tk.Text(frame,height=18,wrap='word',state='disabled');self.logs.grid(row=14,column=0,columnspan=3,sticky='nsew');frame.rowconfigure(14,weight=1)
-        self.refresh();self.schedule_state();self.tick();root.protocol('WM_DELETE_WINDOW',self.close)
+        ttk.Label(frame,textvariable=self.status,wraplength=930).grid(row=13,column=0,columnspan=3,sticky='w',pady=8)
+        self.elapsed=tk.StringVar(value='运行时间：0 秒');ttk.Label(frame,textvariable=self.elapsed).grid(row=14,column=0,columnspan=3,sticky='w')
+        self.progress=ttk.Progressbar(frame,mode='indeterminate');self.progress.grid(row=15,column=0,columnspan=3,sticky='ew',pady=8)
+        self.path_label=tk.StringVar();ttk.Label(frame,textvariable=self.path_label,wraplength=930).grid(row=16,column=0,columnspan=3,sticky='w')
+        self.logs=tk.Text(frame,height=10,wrap='word',state='disabled');self.logs.grid(row=17,column=0,columnspan=3,sticky='nsew');frame.rowconfigure(17,weight=1)
+        self.refresh();self.refresh_queue();self.schedule_state();self.tick();root.protocol('WM_DELETE_WINDOW',self.close)
         self.worker(self.detect_gpu,quiet=True)
     def selector(self,frame,row,label,manage=None):
         ttk.Label(frame,text=label).grid(row=row,column=0,sticky='w',pady=7)
@@ -82,6 +97,7 @@ class App:
             elif kind == 'done': self.busy=False;self.progress.stop();self.refresh()
             elif kind == 'error': self.status.set(value);messagebox.showerror('任务未完成',value,parent=self.root)
             elif kind == 'refresh': self.refresh()
+            elif kind == 'queue':self.refresh_queue()
         if self.busy and self.started: self.elapsed.set('运行时间：'+str(int(time.monotonic()-self.started))+' 秒')
         self.root.after(150,self.tick)
     def worker(self,fn,quiet=False):
@@ -118,47 +134,81 @@ class App:
     def schedule_state(self):
         state='normal' if self.mode.get()=='Schedule Public' else 'disabled'
         for widget in self.schedule_widgets: widget.configure(state='readonly' if widget==self.fold_box and state=='normal' else state)
+    def refresh_queue(self):
+        selected=self.task_view.selection()
+        for iid in self.task_view.get_children():self.task_view.delete(iid)
+        labels={'queued':'排队','running':'制作中','paused':'待恢复','blocked':'待对账','failed':'失败','completed':'成功'}
+        for i,t in enumerate(list(self.task_queue.tasks),1):
+            self.task_view.insert('', 'end', iid=t['id'], values=(i,t['title'],labels[t['status']],t['stage'],str(t['elapsed']+t.get('elapsed_live',0))+' 秒',t['url']))
+        for iid in selected:
+            if self.task_view.exists(iid):self.task_view.selection_add(iid)
+    def add_zips(self,paths):
+        try:self.task_queue.add(list(paths));self.refresh_queue()
+        except ValueError as exc:messagebox.showerror('导入失败',str(exc),parent=self.root)
     def choose_zip(self):
-        path=filedialog.askopenfilename(filetypes=[('Finance ZIP','*.zip')]);
-        if path: self.zip_var.set(path)
+        paths=filedialog.askopenfilenames(filetypes=[('Finance V2 ZIP','*.zip')])
+        if paths:self.add_zips(paths)
+    def queue_action(self,method,*args):
+        if self.busy:return
+        try:
+            if method=='clear_finished':self.task_queue.clear_finished()
+            else:
+                selected=self.task_view.selection()
+                if not selected:return
+                getattr(self.task_queue,method)(selected[0],*args)
+            self.refresh_queue()
+        except ValueError as exc:messagebox.showerror('队列',str(exc),parent=self.root)
+    def task_schedule(self):
+        selected=self.task_view.selection()
+        if not selected or self.busy:return
+        task=next(t for t in self.task_queue.tasks if t['id']==selected[0])
+        if task['status']!='queued':messagebox.showerror('公开时间','已开始任务的发布设置已冻结。');return
+        try:
+            fold={'自动检查':None,'重复时间：第一次':0,'重复时间：第二次':1}[self.fold.get()]
+            task['publish_at']=resolve_local(self.date.get(),self.clock.get(),'America/Toronto',fold=fold) if self.mode.get()=='Schedule Public' else None
+            task['stage']='公开时间：'+str(task['publish_at'] or 'Unlisted');self.task_queue.save();self.refresh_queue()
+        except ValueError as exc:messagebox.showerror('公开时间',str(exc))
     def config(self):
         fish=self.selection('fish',self.account);channel=self.selection('channels',self.channel)
-        if self.voice.current()<0: raise ValueError('请选择声音。')
+        if self.voice.current()<0:raise ValueError('请选择声音。')
         voice=self.voices[self.voice.current()]
-        path=Path(self.zip_var.get()).expanduser()
-        if not path.is_file() or path.suffix.lower()!='.zip': raise ValueError('请选择完整 Finance ZIP。')
         fold={'自动检查':None,'重复时间：第一次':0,'重复时间：第二次':1}[self.fold.get()]
-        target=resolve_local(self.date.get(),self.clock.get(),self.zone.get(),fold=fold) if self.mode.get()=='Schedule Public' else None
-        return copy.deepcopy({'fish':fish,'voice':voice,'channel':channel,'zip':str(path.resolve()),'gpu':self.gpu_mode.get(),'publish_at':target,'timezone':self.zone.get(),'local_time':self.date.get()+' '+self.clock.get()})
+        target=resolve_local(self.date.get(),self.clock.get(),'America/Toronto',fold=fold) if self.mode.get()=='Schedule Public' else None
+        # Auto is a bounded starting point, not a benchmark result for the user's machine.
+        count=min(8,max(1,(os.cpu_count() or 4)//2)) if self.concurrency.get()=='Auto' else int(self.concurrency.get())
+        return copy.deepcopy({'fish':fish,'voice':voice,'channel':channel,'gpu':self.gpu_mode.get(),'concurrency':count,'publish_at':target,'timezone':'America/Toronto','local_time':self.date.get()+' '+self.clock.get()})
     def start(self):
         if self.busy:return
-        try: config=self.config()
+        if not self.task_queue.tasks:messagebox.showerror('队列','请导入 1–30 个 ZIP。');return
+        try:config=self.config()
         except ValueError as exc:messagebox.showerror('配置未完成',str(exc));return
-        text='现在开始制作并上传到：'+config['channel']['name']+'\nChannel ID：'+config['channel']['channel_id']+'\n声音：'+config['voice']['name']
-        text += ('\n上传后保持 Private，将在 '+config['local_time']+'（'+config['timezone']+'）自动公开。' if config['publish_at'] else '\n上传后保持 Unlisted。')
-        text+='\n本次制作将使用所选 Fish API 账号产生配音费用。'
-        if not messagebox.askokcancel('确认本次制作',text):return
         self.profiles.data['last']={'fish':config['fish']['id'],'channels':config['channel']['id'],'voice':config['voice']['id'],'gpu':config['gpu']};self.profiles.save()
-        self.worker(lambda:self.engine.run(config))
+        self.stop_event.clear();self.worker(lambda:self.task_queue.run_all(self.engine,config,self.emit,self.stop_event))
     def validate_zip(self):
-        path=self.zip_var.get()
-        if not Path(path).is_file():messagebox.showerror('缺少 ZIP','请选择 ZIP。');return
+        paths=[t['zip'] for t in self.task_queue.tasks if t['status']=='queued']
         def run():
             from .engine import prepare_runtime,python_executable
             import subprocess
-            root=prepare_runtime(self.directory);env=os.environ.copy();env.update(FINANCE_DESKTOP='1',PYTHONPATH=str(root),PYTHONUTF8='1')
-            result=subprocess.run([python_executable(),'-B',str(root/'studio/validate_zip.py'),path,'--root',str(root)],env=env,capture_output=True,text=True,encoding='utf-8',errors='replace',creationflags=subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0)
-            if result.returncode:raise ValueError(result.stdout)
-            self.emit('status','ZIP、Stage 2、原稿及 Manifest 验证通过；未调用 Fish 或 YouTube。')
+            root=prepare_runtime(self.directory)
+            for path in paths:
+                result=subprocess.run([python_executable(),'-B',str(root/'studio/validate_zip.py'),path,'--root',str(root)],capture_output=True,text=True,encoding='utf-8',errors='replace',creationflags=subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0)
+                if result.returncode:raise ValueError(result.stdout)
+                data=json.loads(result.stdout.splitlines()[-1]);self.emit('log',data['title']+'：完整输入验证通过')
+            self.emit('status','全部 ZIP 已验证；未调用 Fish 或 YouTube。')
         self.worker(run)
     def resume(self):
         if self.busy:return
-        path=self.engine.newest()
-        if not path:messagebox.showinfo('恢复','没有已保存任务。');return
-        self.worker(lambda:self.engine.run(resume=path))
+        selected=self.task_view.selection()
+        if not selected:return
+        try:self.task_queue.retry(selected[0]);self.refresh_queue();self.start()
+        except ValueError as exc:messagebox.showerror('恢复',str(exc))
+    def open_url(self):
+        selected=self.task_view.selection()
+        url=next((t['url'] for t in self.task_queue.tasks if selected and t['id']==selected[0]),self.url)
+        if url:webbrowser.open(url)
     def open_mp4(self):
         if self.mp4 and Path(self.mp4).exists():os.startfile(self.mp4)
-        else:os.startfile(str(Path.home()/'Videos'))
+        elif Path(r'E:\FinanceVideo').is_dir():os.startfile(r'E:\FinanceVideo')
     def manager(self,title,kind):
         win=tk.Toplevel(self.root);win.title(title);win.geometry('760x450')
         box=tk.Listbox(win);box.pack(fill='both',expand=True,padx=12,pady=12)
@@ -237,12 +287,13 @@ class App:
         ttk.Label(win,text='Google 连接需要 Desktop OAuth Client JSON。导入凭据需 upload + readonly 权限。\n频道由 channels.list(mine=true) 验证；不会根据邮箱猜测。').pack(pady=10);refill()
     def close(self):
         if self.busy and not messagebox.askokcancel('退出','后台任务可能继续运行。重新打开后可恢复同一任务。是否退出界面？'):return
+        self.stop_event.set()
         self.root.destroy()
 
 def main():
     from tkinterdnd2 import TkinterDnD
     root=TkinterDnD.Tk()
-    try:App(root)
+    try:app=App(root)
     except Exception as exc:messagebox.showerror('启动失败','启动失败：'+type(exc).__name__+'。请重新解压完整程序文件夹。');root.destroy();raise
     else:
         # Tk's themed widgets do not expose label text through Windows UIA.
@@ -256,6 +307,19 @@ def main():
                     if 'text' in widget.keys():controls.append(str(widget.cget('text')))
                     for child in widget.winfo_children():visit(child)
                 visit(root)
-                Path(smoke_path).write_text(json.dumps({'controls':controls,'visible':bool(root.winfo_viewable())},ensure_ascii=False),encoding='utf-8')
+                # Drive the same multi-file entry point used by file picker and drop.
+                import tempfile
+                temp=Path(tempfile.mkdtemp(prefix='v2-gui-batch-'));paths=[]
+                for i in range(30):
+                    path=temp/f'中文素材{i}.zip';path.write_bytes(b'GUI-only fixture');paths.append(str(path))
+                batch={}
+                for n in (1,5,30):
+                    app.task_queue.data['tasks']=[];app.task_queue.add(paths[:n]);app.refresh_queue()
+                    batch[str(n)]=len(app.task_view.get_children())
+                rejected=False
+                try:app.task_queue.add([paths[0]])
+                except ValueError:rejected=True
+                app.task_queue.data['tasks']=[];app.task_queue.save();app.refresh_queue()
+                Path(smoke_path).write_text(json.dumps({'controls':controls,'visible':bool(root.winfo_viewable()),'batch_rows':batch,'reject_31':rejected},ensure_ascii=False),encoding='utf-8')
             root.after(500,snapshot)
         root.mainloop()

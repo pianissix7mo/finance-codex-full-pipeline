@@ -12,8 +12,8 @@ import numpy as np
 
 RATE = 48000
 INTRO_SILENCE_SECONDS = 1.0
-SPEED_MIN = 1.08
-SPEED_MAX = 1.11
+SPEED_MIN = 1.10
+SPEED_MAX = 1.12
 SPEED_STATE_FILENAME = "voice-speed.json"
 SPEED_MODE = "per-video-fixed"
 
@@ -72,15 +72,18 @@ def write_wav(path: Path, audio: np.ndarray) -> None:
         wf.writeframes(pcm.tobytes())
 
 
-def _validated_speed(value, source: Path) -> float:
+def _validated_speed(value, source: Path, speed_range=None) -> float:
     if isinstance(value, bool):
         raise ValueError(f"Invalid voice speed in {source}: {value!r}")
     try:
         speed = float(value)
     except (TypeError, ValueError) as exc:
         raise ValueError(f"Invalid voice speed in {source}: {value!r}") from exc
+    low, high = speed_range or [SPEED_MIN, SPEED_MAX]
+    if [low, high] not in ([1.08, 1.11], [1.10, 1.12]):
+        raise ValueError("Unrecognized frozen speed range")
     rounded = round(speed, 3)
-    if abs(speed - rounded) > 1e-9 or not SPEED_MIN <= rounded <= SPEED_MAX:
+    if abs(speed - rounded) > 1e-9 or not low <= rounded <= high:
         raise ValueError(
             f"Voice speed in {source} must be a 3-decimal value between "
             f"{SPEED_MIN:.2f} and {SPEED_MAX:.2f}: {value!r}"
@@ -121,9 +124,9 @@ def resolve_voice_speed(out_timing: Path) -> tuple[float, Path, str]:
         state = json.loads(state_path.read_text(encoding="utf-8"))
         if not isinstance(state, dict) or "speed" not in state:
             raise ValueError(f"Invalid voice speed state: {state_path}")
-        speed = _validated_speed(state["speed"], state_path)
-        if state.get("mode") != SPEED_MODE or state.get("speed_range") != [SPEED_MIN, SPEED_MAX]:
-            _write_speed_state(state_path, speed)
+        speed = _validated_speed(state["speed"], state_path, state.get("speed_range"))
+        if state.get("mode") != SPEED_MODE:
+            raise ValueError("Invalid frozen speed mode")
         return speed, state_path, "persisted"
 
     if out_timing.is_file():
@@ -252,7 +255,7 @@ def main() -> int:
         "segments": final_segments,
         "intro_silence_seconds": INTRO_SILENCE_SECONDS,
         "speed": speed,
-        "speed_range": [SPEED_MIN, SPEED_MAX],
+        "speed_range": json.loads(speed_state.read_text(encoding="utf-8"))["speed_range"],
         "speed_mode": SPEED_MODE,
         "reference_db": reference_db,
         "final_duration": INTRO_SILENCE_SECONDS + cursor / speed,

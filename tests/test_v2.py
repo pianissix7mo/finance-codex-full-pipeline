@@ -1,0 +1,111 @@
+import argparse,copy,json,os,sys,tempfile,threading,unittest
+from pathlib import Path
+from unittest.mock import patch,Mock
+ROOT=Path(__file__).resolve().parents[1]
+sys.path[:0]=[str(ROOT),str(ROOT/'scripts')]
+from PIL import Image
+from pipeline.io import digest,write_json,Blocked,read_json
+from pipeline.contract import load_input,verify_snapshot
+from studio.task_queue import TaskQueue
+from studio.schedule import resolve_local
+import process_voice
+import run_pipeline
+
+def fixture(folder):
+    folder.mkdir(exist_ok=True)
+    narration=folder/'original_narration.txt'
+    body='[emphasis]第一段上涨10%。\n第二段解释原因。\n第三段说明风险。\n第四段感谢观看。'
+    narration.write_text('中文测试标题\n\nSlide 1｜测试主题\n'+body,encoding='utf-8')
+    segs=[{'id':f's{i}','scene_id':'scene-001','tts_text':line,'display_text':line.replace('[emphasis]',''),'tts_replacements':[]} for i,line in enumerate(body.splitlines(),1)]
+    write_json(folder/'fish_manifest.json',{'schema_version':2,'source_sha256':digest(narration),'excluded_heading_lines':[1,3],'source_body_text':'\n'+body,'closing_appended':False,'segments':segs})
+    Image.new('RGB',(1920,1080),(30,50,70)).save(folder/'clean1.png');Image.new('RGB',(1920,1080)).save(folder/'thumbnail.png')
+    write_json(folder/'visual_cards.json',{'schema_version':1,'scenes':[{'id':'scene-001','cards':[{'text':text,'fontSize':38,'emphasis_terms':[],'count_up':False} for text in ('上涨10%','上涨原因','注意风险','感谢观看')]}]})
+    write_json(folder/'metadata.json',{'long':{'title':'中文测试标题','description':'离线测试说明'}})
+    write_json(folder/'finance_input.json',{'schema_version':2,'narration':'original_narration.txt','fish_manifest':'fish_manifest.json','visual_cards':'visual_cards.json','thumbnail':'thumbnail.png','metadata':'metadata.json','scenes':[{'id':'scene-001','clean_background':'clean1.png'}]})
+    return folder
+
+class ContractTests(unittest.TestCase):
+    def test_final_manifest_without_planning_and_snapshot(self):
+        with tempfile.TemporaryDirectory() as temp:
+            f=fixture(Path(temp)/'输入中文');out=Path(temp)/'job'
+            result=load_input(f,ROOT,out);verify_snapshot(result)
+            self.assertEqual((out/'manifest.json').read_bytes(),(f/'fish_manifest.json').read_bytes())
+            (f/'metadata.json').write_text('{}')
+            with self.assertRaises(Blocked):verify_snapshot(result)
+    def test_invalid_manifest_or_missing_assets_before_fish(self):
+        with tempfile.TemporaryDirectory() as temp:
+            f=fixture(Path(temp)/'input');path=f/'fish_manifest.json';original=read_json(path)
+            for mutation in ('tags','number','count','heading','hash'):
+                data=copy.deepcopy(original)
+                if mutation=='tags':data['segments'][0]['tts_text']=data['segments'][0]['display_text']
+                if mutation=='number':data['segments'][0]['tts_text']='[emphasis]第一段上涨11%。'
+                if mutation=='count':data['segments'].pop()
+                if mutation=='heading':data['segments'][0]['tts_text']='Slide 1｜测试主题'
+                if mutation=='hash':data['source_sha256']='0'*64
+                write_json(path,data)
+                with self.assertRaises(Blocked,msg=mutation):load_input(f,ROOT,Path(temp)/'job')
+            write_json(path,original);(f/'thumbnail.png').unlink()
+            with self.assertRaises(Blocked):load_input(f,ROOT,Path(temp)/'job')
+    def test_no_model_or_cpu_credit_mechanism(self):
+        text='\n'.join((ROOT/p).read_text() for p in ['scripts/run_pipeline.py','scripts/pipeline/stages.py','scripts/pipeline/contract.py','scripts/pipeline/concurrency.py'])
+        for forbidden in ('stage2_plan','def handoff','RENDER_CPU_CREDITS','card_numeric_reviews'):self.assertNotIn(forbidden,text)
+
+class QueueTests(unittest.TestCase):
+    def test_1_5_30_sequential_persistent_no_replay(self):
+        for count in (1,5,30):
+            with tempfile.TemporaryDirectory() as temp:
+                root=Path(temp);paths=[]
+                for i in range(count):p=root/f'{i}.zip';p.write_bytes(b'test');paths.append(p)
+                q=TaskQueue(root);q.add(paths);engine=Mock();engine.jobs=root/'tasks';engine.jobs.mkdir();engine.emit=lambda *a:None
+                def save(path,config):write_json(path,config)
+                engine.save.side_effect=save;seen=[]
+                engine.run.side_effect=lambda **kwargs:seen.append(kwargs['resume'].stem)
+                q.run_all(engine,{'gpu':'Auto'},lambda *a:None,threading.Event())
+                self.assertEqual(seen,[t['id'] for t in q.tasks]);self.assertTrue(all(t['status']=='completed' for t in TaskQueue(root).tasks))
+                q.run_all(engine,{},lambda *a:None,threading.Event());self.assertEqual(len(seen),count)
+    def test_limit_move_remove_restart(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp);p=root/'中文.zip';p.write_bytes(b'x');q=TaskQueue(root);q.add([p]*30)
+            with self.assertRaises(ValueError):q.add([p])
+            ident=q.tasks[1]['id'];q.move(ident,-1);self.assertEqual(q.tasks[0]['id'],ident);q.remove(ident)
+            q.tasks[0]['status']='running';q.save();self.assertEqual(TaskQueue(root).tasks[0]['status'],'paused')
+    def test_uncertain_fish_blocks_queue_but_ordinary_failure_continues(self):
+        for uncertain in (False,True):
+            with tempfile.TemporaryDirectory() as temp:
+                root=Path(temp);p=root/'input.zip';p.write_bytes(b'x');q=TaskQueue(root);q.add([p,p]);engine=Mock();engine.jobs=root/'tasks';engine.jobs.mkdir();engine.emit=lambda *a:None;engine.save.side_effect=lambda p,c:write_json(p,c)
+                calls=[]
+                def run(resume):
+                    calls.append(resume);config=read_json(resume);config['runtime']=str(root);write_json(resume,config)
+                    if len(calls)==1:
+                        if uncertain:
+                            job=root/'work/jobs'/config['run_id']/'tts';job.mkdir(parents=True);(job/'seg.pending').write_text('')
+                        raise ValueError('test failure')
+                engine.run.side_effect=run;q.run_all(engine,{},lambda *a:None,threading.Event())
+                self.assertEqual(len(calls),1 if uncertain else 2)
+    def test_frozen_defaults_on_resume(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp);p=root/'x.zip';p.write_bytes(b'x');q=TaskQueue(root);q.add([p]);q.tasks[0]['status']='paused'
+            engine=Mock();engine.jobs=root/'tasks';engine.jobs.mkdir();engine.emit=lambda *a:None
+            path=engine.jobs/(q.tasks[0]['id']+'.json');write_json(path,{'channel':'original','gpu':'CPU Only'})
+            engine.run.side_effect=lambda resume:self.assertEqual(read_json(resume)['channel'],'original')
+            q.run_all(engine,{'channel':'new'},lambda *a:None,threading.Event());engine.save.assert_not_called()
+
+class SpeedScheduleTests(unittest.TestCase):
+    def test_speed_current_and_frozen_legacy(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path=Path(temp)/'final-timing.json';speed,state,_=process_voice.resolve_voice_speed(path)
+            self.assertTrue(1.100<=speed<=1.120);self.assertEqual(speed,round(speed,3));self.assertEqual(process_voice.resolve_voice_speed(path)[0],speed)
+            write_json(state,{'version':1,'speed':1.085,'speed_range':[1.08,1.11],'mode':'per-video-fixed'});old=state.read_bytes()
+            self.assertEqual(process_voice.resolve_voice_speed(path)[0],1.085);self.assertEqual(old,state.read_bytes())
+    def test_toronto_dst(self):
+        self.assertEqual(resolve_local('2027-07-01','09:00','America/Toronto'),'2027-07-01T13:00:00Z')
+        self.assertEqual(resolve_local('2027-01-01','09:00','America/Toronto'),'2027-01-01T14:00:00Z')
+        with self.assertRaises(ValueError):resolve_local('2027-03-14','02:30','America/Toronto')
+    def test_completed_controller_no_external_replay(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp);path=root/'work/jobs/test/pipeline_state.json'
+            write_json(path,{'version':2,'run_id':'test','completed':True,'result':{'status':'completed','video_url':'test'}})
+            args=argparse.Namespace(resume=True,state=str(path))
+            with patch.object(run_pipeline,'ROOT',root),patch.object(run_pipeline,'execute_stage') as execute:
+                self.assertEqual(run_pipeline.execute(args),0);execute.assert_not_called()
+if __name__=='__main__':unittest.main()

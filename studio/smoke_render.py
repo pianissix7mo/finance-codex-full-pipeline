@@ -9,7 +9,6 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'))
 from pipeline.io import write_json,digest,read_json,script
 from pipeline.visual_cards import bind_cards
 from pipeline.rendering import prepare_remotion,render
-from pipeline.concurrency import render_slot
 from PIL import Image
 from studio.engine import environment,data_directory
 
@@ -34,7 +33,8 @@ def main():
     subprocess.run(['ffmpeg','-y','-f','lavfi','-i','sine=frequency=440:duration=1.9','-af','adelay=1500|1500,apad=whole_dur=5','-t','5','-c:a','aac',str(audio)],check=True,capture_output=True)
     ctx={'root':root,'job':job,'public':public,'input':{'visual_cards':{'path':str(job/'visual_cards.json'),'sha256':digest(job/'visual_cards.json')}}}
     prepare_remotion(ctx)
-    with render_slot(root): render(ctx)
+    ctx['render_concurrency']=8
+    render(ctx)
     qa=json.loads(script(root,'validate_final.py',job/'final.mp4','--timing',job/'final-timing.json',timeout=180))
     if qa.get('ok') is not True:raise ValueError(qa)
     report={'synthetic_fixture':True,'paid_fish_calls':0,'youtube_uploads':0,'native_remotion_cpu_render':True,'media_qa':qa,'render_diagnostics':read_json(job/'render-diagnostics.json')}
