@@ -20,6 +20,7 @@ try:
     assert tree['visible']
     assert tree['batch_rows']=={'1':1,'5':5,'30':30}
     assert tree['reject_31']
+    assert tree['picker_rows']==5 and tree['drop_rows']==5
     names=tree['controls']
     for required in ('Fish Audio Account','Fish Voice','YouTube Channel','Publish Mode','GPU Acceleration','ZIP File','开始全部制作','恢复所选任务','Render Concurrency'):
         assert any(required in name for name in names), (required,names)

@@ -48,6 +48,17 @@ def extract(source: Path, root: Path) -> Path:
     with exclusive_file_lock(target.parent / f'{identity}.lock', wait=True):
         marker = target / '.extracted-ok'
         if marker.is_file() and marker.read_text(encoding='utf-8').strip() == source_sha256:
+            with zipfile.ZipFile(source) as archive:
+                for item in archive.infolist():
+                    if item.is_dir():continue
+                    path=target/item.filename
+                    if not safe_member(item) or not path.is_file() or path.is_symlink():
+                        raise ValueError('Cached ZIP extraction is incomplete; preserve existing tasks and inspect inputs')
+                    with archive.open(item) as stream:
+                        h=hashlib.sha256()
+                        for chunk in iter(lambda:stream.read(1024*1024),b''):h.update(chunk)
+                    if sha256(path)!=h.hexdigest():
+                        raise ValueError('Cached ZIP source bytes changed; refusing silent replacement')
             return target
 
         if target.exists():

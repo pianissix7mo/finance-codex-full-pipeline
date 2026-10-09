@@ -150,3 +150,14 @@ class RecoveryAndGpuTests(unittest.TestCase):
             with self.assertRaises(Blocked):check_output_root()
         title='完整中文标题'*25
         self.assertEqual(safe_title(title),title);self.assertEqual(safe_title('CON'),'_CON');self.assertEqual(safe_title('标题:一/二'),'标题_一_二')
+
+class ZipBytesTests(unittest.TestCase):
+    def test_cached_extraction_must_match_original_zip_bytes(self):
+        from extract_input_zip import extract
+        import zipfile
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp);source=root/'中文.zip'
+            with zipfile.ZipFile(source,'w') as z:z.writestr('原稿.txt','unchanged source')
+            folder=extract(source,root);self.assertEqual(extract(source,root),folder)
+            (folder/'原稿.txt').write_text('changed')
+            with self.assertRaises(ValueError):extract(source,root)

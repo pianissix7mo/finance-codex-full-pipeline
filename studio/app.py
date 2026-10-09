@@ -57,7 +57,7 @@ class App:
         self.task_view.grid(row=10,column=0,columnspan=3,sticky='ew')
         try:
             from tkinterdnd2 import DND_FILES
-            self.task_view.drop_target_register(DND_FILES);self.task_view.dnd_bind('<<Drop>>',lambda e:self.add_zips(root.tk.splitlist(e.data)))
+            self.task_view.drop_target_register(DND_FILES);self.task_view.dnd_bind('<<Drop>>',self.drop_zips)
         except (ImportError,AttributeError,tk.TclError):pass
         bar=ttk.Frame(frame);bar.grid(row=11,column=0,columnspan=3,sticky='w',pady=10)
         for label,command in [('导入 ZIP',self.choose_zip),('删除未开始',lambda:self.queue_action('remove')),('上移',lambda:self.queue_action('move',-1)),('下移',lambda:self.queue_action('move',1)),('清除已结束',lambda:self.queue_action('clear_finished')),('开始全部制作',self.start),('恢复所选任务',self.resume),('验证全部 ZIP（免费）',self.validate_zip)]:
@@ -147,6 +147,7 @@ class App:
     def add_zips(self,paths):
         try:self.task_queue.add(list(paths));self.refresh_queue()
         except ValueError as exc:messagebox.showerror('导入失败',str(exc),parent=self.root)
+    def drop_zips(self,event):self.add_zips(self.root.tk.splitlist(event.data))
     def choose_zip(self):
         paths=filedialog.askopenfilenames(filetypes=[('Finance V2 ZIP','*.zip')])
         if paths:self.add_zips(paths)
@@ -314,6 +315,15 @@ def main():
                 temp=Path(tempfile.mkdtemp(prefix='v2-gui-batch-'));paths=[]
                 for i in range(30):
                     path=temp/f'中文素材{i}.zip';path.write_bytes(b'GUI-only fixture');paths.append(str(path))
+                from unittest.mock import patch
+                # Exercise picker dispatch and the exact registered drop handler.
+                app.task_queue.data['tasks']=[]
+                with patch('studio.app.filedialog.askopenfilenames',return_value=tuple(paths[:5])):app.choose_zip()
+                picker_rows=len(app.task_view.get_children())
+                app.task_queue.data['tasks']=[]
+                from types import SimpleNamespace
+                app.drop_zips(SimpleNamespace(data=root.tk.call('list',*paths[:5])))
+                drop_rows=len(app.task_view.get_children())
                 batch={}
                 for n in (1,5,30):
                     app.task_queue.data['tasks']=[];app.task_queue.add(paths[:n]);app.refresh_queue()
@@ -322,6 +332,6 @@ def main():
                 try:app.task_queue.add([paths[0]])
                 except ValueError:rejected=True
                 app.task_queue.data['tasks']=[];app.task_queue.save();app.refresh_queue()
-                Path(smoke_path).write_text(json.dumps({'controls':controls,'visible':bool(root.winfo_viewable()),'batch_rows':batch,'reject_31':rejected},ensure_ascii=False),encoding='utf-8')
+                Path(smoke_path).write_text(json.dumps({'controls':controls,'visible':bool(root.winfo_viewable()),'batch_rows':batch,'reject_31':rejected,'picker_rows':picker_rows,'drop_rows':drop_rows},ensure_ascii=False),encoding='utf-8')
             root.after(500,snapshot)
         root.mainloop()

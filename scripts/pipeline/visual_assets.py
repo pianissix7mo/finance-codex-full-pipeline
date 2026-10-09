@@ -22,8 +22,9 @@ def hook_body(narration):
     if len(markers) != 1:
         raise Blocked('HOOK_DUPLICATE', 'Only one standalone HOOK label is permitted')
     first = next((i for i, line in enumerate(lines) if line.strip() and not SEPARATOR.fullmatch(line)), None)
-    if first != markers[0]:
+    if any(is_narration_heading(line) and not SEPARATOR.fullmatch(line) for line in lines[:markers[0]]):
         raise Blocked('HOOK_ORDER', 'HOOK must precede all normal Slide narration')
+    first = markers[0]
     end = next((i for i in range(first + 1, len(lines))
                 if is_narration_heading(lines[i]) and not is_hook_heading(lines[i])
                 and not SEPARATOR.fullmatch(lines[i])), None)
