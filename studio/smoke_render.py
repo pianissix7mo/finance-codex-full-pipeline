@@ -45,4 +45,9 @@ def main():
     write_json(root/'render-smoke.json',report)
     print(json.dumps(report,ensure_ascii=False))
 
-if __name__=='__main__':main()
+if __name__=='__main__':
+    try:main()
+    except Exception as exc:
+        detail=getattr(exc,'data',{'error':type(exc).__name__,'message':str(exc)})
+        print(json.dumps(detail,ensure_ascii=False),flush=True)
+        raise

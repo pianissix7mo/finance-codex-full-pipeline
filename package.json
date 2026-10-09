@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "preflight": "python scripts/preflight.py"
+    "test:offline": "python scripts/test_offline.py"
   },
   "dependencies": {
     "@fontsource/noto-sans-sc": "5.3.0",

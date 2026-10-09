@@ -20,7 +20,7 @@ from .engine import Engine, data_directory
 
 class App:
     def __init__(self, root, directory=None, vault=None):
-        self.root=root;root.title('Finance Video Studio V2');root.geometry('1120x950');root.minsize(950,800)
+        self.root=root;root.title('Finance Video Studio V2');root.geometry(f'{min(1120,root.winfo_screenwidth()-40)}x{min(950,root.winfo_screenheight()-80)}');root.minsize(900,650)
         self.events=queue.Queue();self.busy=False;self.started=None;self.url='';self.mp4=''
         self.directory=directory or data_directory();self.profiles=Profiles(self.directory,vault or Vault())
         self.engine=Engine(self.directory,self.profiles,self.emit)
@@ -30,7 +30,7 @@ class App:
         try:self.instance_lock.__enter__()
         except BlockingIOError:raise ValueError('V2 软件已经打开，请使用原窗口。')
         self.task_queue=TaskQueue(self.directory);self.stop_event=threading.Event()
-        frame=ttk.Frame(root,padding=20);frame.pack(fill='both',expand=True);frame.columnconfigure(1,weight=1)
+        frame=ttk.Frame(root,padding=12);frame.pack(fill='both',expand=True);frame.columnconfigure(1,weight=1)
         ttk.Label(frame,text='Finance Video Studio',font=('Segoe UI',22,'bold')).grid(row=0,column=0,columnspan=3,sticky='w',pady=(0,15))
         self.account=self.selector(frame,1,'Fish Audio Account',self.manage_fish)
         self.voice=self.selector(frame,2,'Fish Voice',self.manage_voice)
@@ -51,7 +51,7 @@ class App:
         self.concurrency=self.selector(frame,8,'Render Concurrency');self.concurrency['values']=['Auto','4','6','8'];self.concurrency.set('Auto')
         ttk.Label(frame,text='ZIP File — 顺序队列（1–30 条）').grid(row=9,column=0,columnspan=3,sticky='w')
         self.zip_var=tk.StringVar()
-        self.task_view=ttk.Treeview(frame,columns=('order','title','status','stage','elapsed','url'),show='headings',height=7)
+        self.task_view=ttk.Treeview(frame,columns=('order','title','status','stage','elapsed','url'),show='headings',height=6)
         for name,label,width in [('order','序号',45),('title','视频标题',210),('status','状态',85),('stage','当前阶段 / 结果',270),('elapsed','耗时',65),('url','YouTube URL',230)]:
             self.task_view.heading(name,text=label);self.task_view.column(name,width=width)
         self.task_view.grid(row=10,column=0,columnspan=3,sticky='ew')
@@ -76,7 +76,7 @@ class App:
         self.refresh();self.refresh_queue();self.schedule_state();self.tick();root.protocol('WM_DELETE_WINDOW',self.close)
         self.worker(self.detect_gpu,quiet=True)
     def selector(self,frame,row,label,manage=None):
-        ttk.Label(frame,text=label).grid(row=row,column=0,sticky='w',pady=7)
+        ttk.Label(frame,text=label).grid(row=row,column=0,sticky='w',pady=5)
         box=ttk.Combobox(frame,state='readonly');box.grid(row=row,column=1,sticky='ew',padx=8)
         if manage: ttk.Button(frame,text='添加 / 管理',command=manage).grid(row=row,column=2)
         return box
