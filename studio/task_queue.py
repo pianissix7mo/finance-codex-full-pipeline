@@ -36,6 +36,18 @@ class TaskQueue:
             if not 0<=j<len(self.tasks):return
             if self.tasks[i]['status']!='queued' or self.tasks[j]['status']!='queued':raise ValueError('只能调整未开始任务的顺序。')
             self.tasks[i],self.tasks[j]=self.tasks[j],self.tasks[i];self.save()
+    def set_bulk_schedule(self, ordered_ids, publish_times):
+        """Atomically assign frozen publication timestamps to exactly the queued items."""
+        with self.lock:
+            pending = [task for task in self.tasks if task['status'] == 'queued']
+            if not pending or [task['id'] for task in pending] != list(ordered_ids):
+                raise ValueError('待制作队列已变化，请重新预览批量排期。')
+            if len(publish_times) != len(pending):
+                raise ValueError('批量排期数量与待制作 ZIP 数量不匹配。')
+            for task, value in zip(pending, publish_times):
+                task['publish_at'] = value
+                task['stage'] = '预约公开：' + value
+            self.save()
     def run_all(self,engine,defaults,emit,stop_event):
         for task in list(self.tasks):
             if stop_event.is_set():return
