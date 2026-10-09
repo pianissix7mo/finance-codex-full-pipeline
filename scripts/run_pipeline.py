@@ -43,6 +43,7 @@ def execute(args):
         ctx={'root':ROOT,'job':job,'public':public,'input':state['inputs'],'run_id':run_id,'privacy':'private' if state['publish_at'] else 'unlisted','publish_at':state['publish_at'],'render_concurrency':state['render_concurrency']}
         emit('JOB_LOCK_ACQUIRED',run_id=run_id,state=str(state_path))
         for number,name in OPERATIONS:
+            verify_snapshot(state['inputs'])
             previous=state['stages'].get(str(number),{})
             if previous.get('status')=='completed':
                 for item in previous['outputs']:

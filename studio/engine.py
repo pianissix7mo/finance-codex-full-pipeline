@@ -98,8 +98,7 @@ class Engine:
                      'YOUTUBE_FINANCE_TOKEN_JSON':json.dumps(token)}
         command=[python_executable(),'-B',str(root/'scripts/run_pipeline.py'),'--execute','--runtime-credentials-stdin']
         saved_state = Path(config['state']) if config.get('state') else None
-        terminal = root/'work/receipts'/((config.get('run_id') or '')+'.json')
-        if resume and saved_state and (saved_state.is_file() or terminal.is_file()):
+        if resume and saved_state and saved_state.is_file():
             command += ['--resume','--state',config['state']]
         else:
             if input_dir is None: input_dir = self.validate(root,config,env)

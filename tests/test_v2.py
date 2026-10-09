@@ -109,3 +109,44 @@ class SpeedScheduleTests(unittest.TestCase):
             with patch.object(run_pipeline,'ROOT',root),patch.object(run_pipeline,'execute_stage') as execute:
                 self.assertEqual(run_pipeline.execute(args),0);execute.assert_not_called()
 if __name__=='__main__':unittest.main()
+
+class RecoveryAndGpuTests(unittest.TestCase):
+    def test_render_prefers_nvenc_and_fallback_preserves_fish(self):
+        from pipeline import rendering
+        from contextlib import nullcontext
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp);out=root/'final.mp4';calls=[]
+            monitor=Mock();monitor.report.return_value={}
+            def render_command(cmd,*a,**kw):
+                calls.append(cmd)
+                if len(calls)==1:raise Blocked('COMMAND_FAILED','nvenc encoder unavailable')
+                out.write_bytes(b'media');return 'cpu encoding'
+            with patch.dict(os.environ,{'FINANCE_GPU_MODE':'Auto'}),patch('studio.gpu.detect',return_value={'available':True}),patch('studio.gpu.Monitor',return_value=nullcontext(monitor)),patch.object(rendering,'_run_remotion',side_effect=render_command):
+                rendering._desktop_render(['remotion','render'],{'root':root,'job':root,'render_concurrency':8},out)
+            self.assertIn('--hardware-acceleration=required',calls[0]);self.assertIn('--hardware-acceleration=disable',calls[1]);self.assertEqual(read_json(root/'render-diagnostics.json')['render_concurrency'],8)
+    def test_pending_processing_keeps_media_and_then_confirms_without_reupload(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp);source=fixture(root/'input');job=root/'work/jobs/test';calls=[]
+            args=argparse.Namespace(resume=False,state=None,desktop_run_id='test',input_dir=str(source),publish_at=None)
+            def step(number,ctx):
+                calls.append(number)
+                target=ctx['job']/f'op-{number}.json';write_json(target,{'ok':True})
+                if number==8:(ctx['job']/'final.mp4').write_bytes(b'fake-media')
+                if number==10:write_json(ctx['job']/'long-metadata.json',{'title':'测试','description':'说明'})
+                if number==11:write_json(ctx['job']/'long-upload.json',{'video_id':'abcdefghi12','url':'https://www.youtube.com/watch?v=abcdefghi12'})
+                return [target]
+            with patch.object(run_pipeline,'ROOT',root),patch.object(run_pipeline,'execute_stage',side_effect=step),patch.object(run_pipeline,'require_processing_complete',side_effect=[Blocked('PROCESSING_PENDING','waiting'),{'ok':True}]):
+                # Validator script lives in the actual source checkout.
+                from pipeline import contract
+                real=contract.script
+                with patch.object(contract,'script',side_effect=lambda _root,*a,**k:real(ROOT,*a,**k)):
+                    with self.assertRaises(Blocked):run_pipeline.execute(args)
+                self.assertTrue((job/'pipeline_state.json').exists());self.assertFalse(read_json(job/'pipeline_state.json').get('completed',False))
+                args.resume=True;args.state=str(job/'pipeline_state.json');self.assertEqual(run_pipeline.execute(args),0)
+            self.assertEqual(calls,[n for n,_ in run_pipeline.OPERATIONS])
+    def test_output_root_never_falls_back_and_title_not_truncated(self):
+        from studio.output import safe_title,check_output_root
+        with patch('studio.output.os.name','posix'):
+            with self.assertRaises(Blocked):check_output_root()
+        title='完整中文标题'*25
+        self.assertEqual(safe_title(title),title);self.assertEqual(safe_title('CON'),'_CON');self.assertEqual(safe_title('标题:一/二'),'标题_一_二')

@@ -33,5 +33,5 @@ finally:
 payload=exe.parent/'payload'
 env=__import__('os').environ.copy()
 env.update(PYTHONPATH=str(payload),PYTHONUTF8='1')
-subprocess.run([str(payload/'python/python.exe'),'-B',str(payload/'studio/smoke_render.py')],env=env,cwd=payload,check=True,timeout=600)
+subprocess.run([str(payload/'python/python.exe'),'-B',str(payload/'studio/smoke_render.py')],env=env,cwd=payload,check=True,timeout=1200)
 __import__('shutil').copy2(payload/'render-smoke.json',root/'dist/render-smoke.json')

@@ -33,11 +33,15 @@ def main():
     subprocess.run(['ffmpeg','-y','-f','lavfi','-i','sine=frequency=440:duration=1.9','-af','adelay=1500|1500,apad=whole_dur=5','-t','5','-c:a','aac',str(audio)],check=True,capture_output=True)
     ctx={'root':root,'job':job,'public':public,'input':{'visual_cards':{'path':str(job/'visual_cards.json'),'sha256':digest(job/'visual_cards.json')}}}
     prepare_remotion(ctx)
-    ctx['render_concurrency']=8
-    render(ctx)
-    qa=json.loads(script(root,'validate_final.py',job/'final.mp4','--timing',job/'final-timing.json',timeout=180))
-    if qa.get('ok') is not True:raise ValueError(qa)
-    report={'synthetic_fixture':True,'paid_fish_calls':0,'youtube_uploads':0,'native_remotion_cpu_render':True,'media_qa':qa,'render_diagnostics':read_json(job/'render-diagnostics.json')}
+    benchmarks=[]
+    for count in (4,6,8):
+        ctx['render_concurrency']=count
+        render(ctx)
+        qa=json.loads(script(root,'validate_final.py',job/'final.mp4','--timing',job/'final-timing.json',timeout=180))
+        if qa.get('ok') is not True:raise ValueError(qa)
+        diagnostics=read_json(job/'render-diagnostics.json')
+        benchmarks.append({'concurrency':count,'media_qa':qa,'diagnostics':diagnostics,'output_sha256':digest(job/'final.mp4')})
+    report={'synthetic_fixture':True,'paid_fish_calls':0,'youtube_uploads':0,'native_remotion_cpu_render':True,'benchmarks':benchmarks,'note':'Same synthetic fixture at 4/6/8. Windows Server CPU; not an RTX 3070 or Windows 10 benchmark.'}
     write_json(root/'render-smoke.json',report)
     print(json.dumps(report,ensure_ascii=False))
 

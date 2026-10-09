@@ -99,6 +99,8 @@ class App:
             elif kind == 'refresh': self.refresh()
             elif kind == 'queue':self.refresh_queue()
         if self.busy and self.started: self.elapsed.set('运行时间：'+str(int(time.monotonic()-self.started))+' 秒')
+        if self.busy and int(time.time())!=getattr(self,'last_queue_tick',0):
+            self.last_queue_tick=int(time.time());self.refresh_queue()
         self.root.after(150,self.tick)
     def worker(self,fn,quiet=False):
         if self.busy and not quiet: return
@@ -139,7 +141,7 @@ class App:
         for iid in self.task_view.get_children():self.task_view.delete(iid)
         labels={'queued':'排队','running':'制作中','paused':'待恢复','blocked':'待对账','failed':'失败','completed':'成功'}
         for i,t in enumerate(list(self.task_queue.tasks),1):
-            self.task_view.insert('', 'end', iid=t['id'], values=(i,t['title'],labels[t['status']],t['stage'],str(t['elapsed']+t.get('elapsed_live',0))+' 秒',t['url']))
+            self.task_view.insert('', 'end', iid=t['id'], values=(i,t['title'],labels[t['status']],t['stage'],str(t['elapsed']+(int(time.time()-t['started_at']) if t.get('started_at') and t['status']=='running' else 0))+' 秒',t['url']))
         for iid in selected:
             if self.task_view.exists(iid):self.task_view.selection_add(iid)
     def add_zips(self,paths):

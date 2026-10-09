@@ -39,7 +39,12 @@ def load_input(folder, root, validation_dir):
             raise Blocked('SCENES', 'Scene ID 必须从 scene-001 连续编号。')
         p=file(item.get('clean_background'));check_image(p)
         scenes.append({'id':item['id'],'path':str(p),'sha256':digest(p),'clean_background':str(p),'clean_sha256':digest(p)})
-    load_visual_cards(cards,[s['id'] for s in scenes])
+    from .visual_cards import fit_card
+    supplied_cards=load_visual_cards(cards,[s['id'] for s in scenes])
+    for scene in supplied_cards['scenes']:
+        for card in scene['cards']:
+            if len(card['text'].splitlines())>2:raise Blocked('CARD_LINES','每张卡片必须仅有 1–2 行。')
+            fit_card(card)
     data=read_json(manifest)
     if not isinstance(data,dict) or data.get('schema_version') != 2 or data.get('source_sha256') != digest(narration):
         raise Blocked('SOURCE_HASH', 'Fish Manifest 的 source_sha256 必须对应原稿字节。')
@@ -73,6 +78,15 @@ def load_input(folder, root, validation_dir):
             raise Blocked('SEGMENT_SCHEMA', '每段需要唯一安全 ID、显示文本、完整 TTS 文本和替换列表。')
         if any(is_narration_heading(line) for line in (seg['display_text']+'\n'+seg['tts_text']).splitlines()):
             raise Blocked('HEADING_LEAK', 'Slide 标题不能进入配音或字幕。')
+    from validate_manifest import normalize_for_integrity, remove_fish_tags
+    starts=[n for n,line in enumerate(lines) if re.match(r'^(?:#{0,6}\s*)?(?:Slide|Scene)\s*\d+\b',line.strip(),re.I)]
+    if len(starts)!=len(scenes):raise Blocked('SCENE_SOURCE','原稿 Slide 数量与 Scene 数量不一致。')
+    for i,start in enumerate(starts):
+        end=starts[i+1] if i+1<len(starts) else len(lines)
+        source='\n'.join(line for n,line in enumerate(lines[start+1:end],start+2) if n not in excluded)
+        actual=''.join(s['display_text'] for s in segs if s['scene_id']==scenes[i]['id'])
+        if normalize_for_integrity(remove_fish_tags(source))!=normalize_for_integrity(actual):
+            raise Blocked('SCENE_SOURCE','Fish 分段不得跨页移动原稿内容。',scene_id=scenes[i]['id'])
     validation_dir=Path(validation_dir);validation_dir.mkdir(parents=True,exist_ok=True)
     import shutil,json
     target=validation_dir/'manifest.json';shutil.copyfile(manifest,target)
@@ -85,12 +99,12 @@ def load_input(folder, root, validation_dir):
     out={'narration':str(narration),'narration_sha256':digest(narration),'fish_manifest':{'path':str(manifest),'sha256':digest(manifest)},'scenes':scenes,'visual_cards':{'path':str(cards),'sha256':digest(cards)},'thumbnail':{'path':str(thumb),'sha256':digest(thumb)},'provided_metadata':meta,'identities':identities}
     if hook_text:
         h=file(descriptor.get('hook'));out['hook']=inspect_hook(h);identities[str(h)]=digest(h)
-    out['input_fingerprint']=object_digest(identities);out['job_id']=out['input_fingerprint'][:20]
+    out['input_fingerprint']=object_digest(out);out['job_id']=out['input_fingerprint'][:20]
     return out
 
 
 def verify_snapshot(inputs):
-    if object_digest(inputs['identities']) != inputs['input_fingerprint']:
+    if object_digest({k:v for k,v in inputs.items() if k not in ('input_fingerprint','job_id')}) != inputs['input_fingerprint']:
         raise Blocked('INPUT_CHANGED','任务输入身份不一致。')
     for name,sha in inputs['identities'].items():
         if not Path(name).is_file() or digest(name) != sha:

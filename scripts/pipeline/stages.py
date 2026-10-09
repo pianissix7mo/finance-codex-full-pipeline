@@ -135,16 +135,6 @@ def _upload_identity(ctx, stage, video, metadata):
 
 def execute_stage(number, ctx):
     root, job = ctx['root'], ctx['job']
-    if number == 0:
-        return []
-    if number == 1:
-        target = job / 'inputs.json'
-        write_json(target, ctx['input'], compact=True)
-        return [target]
-    if number == 2:
-        return [ctx['job']/'manifest.json']
-    if number == 3:
-        return [job/'manifest-validation.json']
     if number == 4:
         manifest_path = job/'manifest.json'
         receipt_path = job/'manifest-validation.json'

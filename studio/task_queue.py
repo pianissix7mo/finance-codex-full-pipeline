@@ -40,14 +40,15 @@ class TaskQueue:
         for task in list(self.tasks):
             if stop_event.is_set():return
             if task['status']=='completed':continue
-            if task['status'] in ('failed','blocked'):return
+            if task['status']=='blocked':return
+            if task['status']=='failed':continue
             if task['status'] not in ('queued','paused'):continue
             path=engine.jobs/(task['id']+'.json')
             if not path.exists():
                 config=copy.deepcopy(defaults);config['zip']=task['zip'];config['run_id']='desktop-'+task['id']
                 if 'publish_at' in task:config['publish_at']=task['publish_at']
                 engine.save(path,config)
-            start=time.monotonic();task.update(status='running',stage='验证与恢复');self.save();emit('queue',None)
+            start=time.monotonic();task.update(status='running',stage='验证与恢复',started_at=time.time());self.save();emit('queue',None)
             original=engine.emit
             def update(kind,value):
                 if kind=='status':task['stage']=value
@@ -58,9 +59,9 @@ class TaskQueue:
             engine.emit=update
             try:
                 engine.run(resume=path);task.update(status='completed',stage='Processing 完成')
-            except Exception:
+            except Exception as exc:
                 config=json.loads(path.read_text(encoding='utf-8'))
-                result=config.get('result',{});task['stage']=str(result.get('reason','操作失败，请检查日志后恢复同一任务'))
+                result=config.get('result',{});task['stage']=str(result.get('reason',str(exc) if isinstance(exc,ValueError) else '操作失败：'+type(exc).__name__))
                 root=Path(config['runtime']) if config.get('runtime') else None
                 job=root/'work/jobs'/config['run_id'] if root else None
                 uncertain=False
@@ -72,6 +73,7 @@ class TaskQueue:
                         record=json.loads(attempt.read_text(encoding='utf-8'))
                         uncertain=uncertain or record.get('status') not in ('transport_not_sent','request_rejected')
                     uncertain=uncertain or (job/'long-upload.json').exists()
+                    uncertain=uncertain or result.get('reason')=='UNEXPECTED_ERROR'
                     state=job/'pipeline_state.json'
                     if state.exists():
                         checkpoint=json.loads(state.read_text(encoding='utf-8'))
@@ -81,7 +83,7 @@ class TaskQueue:
                 emit('log','任务 '+task['title']+'：'+task['stage'])
                 if uncertain:emit('status','队列已暂停：保留不确定请求结果；恢复会核对原任务。')
             finally:
-                engine.emit=original;task['elapsed']+=int(time.monotonic()-start);task.pop('elapsed_live',None);self.save();emit('queue',None)
+                engine.emit=original;task['elapsed']+=int(time.monotonic()-start);task.pop('elapsed_live',None);task.pop('started_at',None);self.save();emit('queue',None)
             if task['status']=='blocked':return
     def retry(self,ident):
         task=next(x for x in self.tasks if x['id']==ident)
