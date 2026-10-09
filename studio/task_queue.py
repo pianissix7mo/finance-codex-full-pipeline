@@ -28,6 +28,13 @@ class TaskQueue:
             task=next(x for x in self.tasks if x['id']==ident)
             if task['status']!='queued':raise ValueError('只能删除尚未开始的任务。')
             self.tasks.remove(task);self.save()
+    def clear_queue(self):
+        """Delete visible queue records only; preserve disk cache and source files."""
+        with self.lock:
+            if any(t['status']=='running' for t in self.tasks):
+                raise ValueError('制作进行时不能清空队列。')
+            self.data['tasks']=[]
+            self.save()
     def clear_finished(self):
         with self.lock:self.data['tasks']=[x for x in self.tasks if x['status'] not in ('completed','failed')];self.save()
     def move(self,ident,offset):
@@ -96,7 +103,9 @@ class TaskQueue:
                 if uncertain:emit('status','队列已暂停：保留不确定请求结果；恢复会核对原任务。')
             finally:
                 engine.emit=original;task['elapsed']+=int(time.monotonic()-start);task.pop('elapsed_live',None);task.pop('started_at',None);self.save();emit('queue',None)
-            if task['status']=='blocked':return
+            if task['status'] in ('blocked','failed'):
+                emit('status','队列已停止：上一条视频失败，后续 ZIP 不再启动 Fish Audio。请检查日志并手动恢复。')
+                return
     def retry(self,ident):
         task=next(x for x in self.tasks if x['id']==ident)
         if task['status'] not in ('blocked','failed','paused'):raise ValueError('请选择未完成的任务。')

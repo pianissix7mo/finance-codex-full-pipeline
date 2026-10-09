@@ -78,6 +78,14 @@ def strip_slide_headings(text: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", text).strip()
 
 
+def exact_display_text(segment: dict) -> str:
+    """Keep original display text exactly as supplied; only TTS copy is normalized."""
+    value = segment.get("display_text")
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("Fish segment needs nonempty display_text")
+    return value
+
+
 def normalize_spoken_two(text: str) -> str:
     """Apply a Fish-only, phoneme-forced 二/两 safeguard before TTS requests."""
     text = _ARABIC_TWO_HUNDREDS_RE.sub(_arabic_two_hundreds_to_chinese, text)
@@ -215,7 +223,7 @@ def main() -> int:
     planned = []
     for index, segment in enumerate(segments):
         tts_text = strip_slide_headings(str(segment.get("tts_text", "")))
-        display_text = strip_slide_headings(str(segment.get("display_text", "")))
+        display_text = exact_display_text(segment)
         if not tts_text:
             raise ValueError(f"segment {index} has empty tts_text after Slide heading removal")
         if not display_text:
