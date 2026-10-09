@@ -49,7 +49,7 @@ class LongOnlyTests(unittest.TestCase):
         import shutil
         checkout = self.root / 'checkout'
         shutil.copytree(ROOT, checkout, ignore=shutil.ignore_patterns('.git', '__pycache__', 'node_modules', 'work', 'public'))
-        subprocess.run(['git', 'init', '-qb', 'main', checkout], check=True)
+        subprocess.run(['git', 'init', '-qb', 'feature/windows-local-oneclick-no-llm', checkout], check=True)
         for key, value in [('user.name', 'Test'), ('user.email', 'test@example.com')]:
             subprocess.run(['git', '-C', checkout, 'config', key, value], check=True)
         subprocess.run(['git', '-C', checkout, 'add', '.'], check=True)
@@ -82,3 +82,4 @@ class LongOnlyTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+

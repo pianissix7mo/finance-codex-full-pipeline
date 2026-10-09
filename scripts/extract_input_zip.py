@@ -9,6 +9,8 @@ import hashlib
 from pathlib import Path
 import shutil
 import stat
+import re
+from pathlib import PureWindowsPath
 import zipfile
 
 from pipeline.concurrency import exclusive_file_lock
@@ -26,7 +28,11 @@ def sha256(path: Path) -> str:
 
 
 def safe_member(info: zipfile.ZipInfo) -> bool:
-    path = Path(info.filename)
+    name = info.filename
+    windows = PureWindowsPath(name)
+    if '\\' in name or windows.drive or ':' in name or any(part.rstrip(' .').upper().split('.')[0] in {'CON','PRN','AUX','NUL',*[f'COM{i}' for i in range(1,10)],*[f'LPT{i}' for i in range(1,10)]} for part in name.split('/')):
+        return False
+    path = Path(name)
     if path.is_absolute() or '..' in path.parts:
         return False
     mode = (info.external_attr >> 16) & 0o170000
@@ -55,6 +61,9 @@ def extract(source: Path, root: Path) -> Path:
             total = sum(max(0, item.file_size) for item in members)
             if total > MAX_UNCOMPRESSED_BYTES:
                 raise ValueError('ZIP uncompressed size exceeds 2 GiB safety limit')
+            names = [x.filename.casefold() for x in members]
+            if len(names) != len(set(names)):
+                raise ValueError('ZIP contains duplicate Windows filenames')
             for item in members:
                 if not safe_member(item):
                     raise ValueError(f'unsafe ZIP member: {item.filename}')
@@ -76,3 +85,4 @@ def main() -> int:
 
 if __name__ == '__main__':
     raise SystemExit(main())
+

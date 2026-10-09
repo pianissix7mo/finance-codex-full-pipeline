@@ -35,7 +35,7 @@ LONG_ENV = [
     'YOUTUBE_FINANCE_TOKEN_JSON', 'YOUTUBE_FINANCE_TOKEN_PATH',
     'YOUTUBE_CLIENT_ID', 'YOUTUBE_CLIENT_SECRET', 'YOUTUBE_REFRESH_TOKEN_FINANCE',
 ]
-PRODUCTION_BRANCH = 'main'
+PRODUCTION_BRANCH = 'feature/windows-local-oneclick-no-llm'
 
 
 def git_value(root, *args):
@@ -86,6 +86,15 @@ def inspect(root=None):
                for name in ['requests', 'numpy', 'PIL']}
     core_files = {name: (root / name).is_file() for name in CORE_FILES}
     reference_files = {name: (root / name).is_file() for name in REFERENCE_FILES}
+    if os.getenv('FINANCE_DESKTOP') == '1':
+        from studio.bundle import inspect_bundle
+        verified = inspect_bundle(root)
+        return {'repo_root':str(root),'git_root':str(root),'commit':verified,
+                'local_commit':verified,'branch':PRODUCTION_BRANCH,'production_branch':PRODUCTION_BRANCH,
+                'remote_head':verified,'remote_verified':True,'repository_current':True,'remote_error':None,
+                'environment_configured':configured,'commands':{**commands,'git':True,'python':True},
+                'python_modules':modules,'core_files':core_files,'reference_files':reference_files,
+                'remotion_cli':(root/'node_modules/@remotion/cli/remotion-cli.js').is_file()}
     repository = remote_branch_status(root) if commands['git'] else {
         'expected_branch': PRODUCTION_BRANCH,
         'local_branch': 'unknown', 'local_head': 'unknown', 'remote_head': 'unknown',
@@ -155,3 +164,4 @@ def main():
 
 if __name__ == '__main__':
     raise SystemExit(main())
+

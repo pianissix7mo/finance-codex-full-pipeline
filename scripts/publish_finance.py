@@ -399,6 +399,8 @@ def _access_token(session: requests.Session) -> str:
     token_uri = str(info.get("token_uri") or YOUTUBE_TOKEN_URI).strip()
     if not (refresh_token and client_id and client_secret):
         raise RuntimeError("YouTube authorized-user credentials are missing refresh_token/client_id/client_secret")
+    if token_uri != YOUTUBE_TOKEN_URI:
+        raise RuntimeError("Only the official Google OAuth token endpoint is allowed")
     response = _preflight_request(
         session, "post", token_uri, "oauth_refresh",
         data={
@@ -442,6 +444,8 @@ def _verify_finance_channel(session: requests.Session, access_token: str) -> str
             or "insufficientpermissions" in lowered
             or "insufficient permission" in lowered
         ):
+            if os.getenv('FINANCE_DESKTOP') == '1':
+                raise YouTubePreflightError('channel_verification: read scope required; upload blocked')
             # Existing upload-only OAuth credentials lack channels.list read scope.
             # Preserve that compatibility, but never claim this was a verified ID.
             print(
@@ -900,5 +904,6 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
 
 

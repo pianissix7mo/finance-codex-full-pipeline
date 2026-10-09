@@ -84,6 +84,8 @@ def _validate_resume_input_snapshot(inputs):
     verify_file(thumbnail.get('path'), thumbnail.get('sha256'), 'thumbnail')
     cards = inputs.get('visual_cards', {})
     verify_file(cards.get('path'), cards.get('sha256'), 'visual_cards.json')
+    if inputs.get('stage2_plan'):
+        verify_file(inputs['stage2_plan']['path'], inputs['stage2_plan']['sha256'], 'stage2_plan.json')
     hook = inputs.get('hook')
     if hook:
         verify_file(hook.get('path'),hook.get('sha256'),'hook.mp4')
@@ -268,7 +270,7 @@ def _require_runtime_credential(name, stage):
 def _ensure_remotion_dependencies(ctx, stage):
     """Install pinned Remotion versions if missing or stale."""
     root = ctx['root']
-    cli = root / 'node_modules/.bin/remotion'
+    cli = root / ('node_modules/@remotion/cli/remotion-cli.js' if os.name == 'nt' else 'node_modules/.bin/remotion')
     pinned = json.loads((root / 'package.json').read_text(encoding='utf-8'))['dependencies']
 
     def ready():
@@ -500,4 +502,5 @@ _install_concurrency(sys.modules[__name__])
 
 if __name__ == '__main__':
     raise SystemExit(main())
+
 

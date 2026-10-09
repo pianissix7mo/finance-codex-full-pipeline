@@ -61,6 +61,10 @@ def _bounded(value, limit=8000):
 
 def run(cmd, root, timeout=120, env=None):
     rendered = [str(x) for x in cmd]
+    if os.name == 'nt' and Path(rendered[0]).name.lower() in {'npm', 'npm.cmd', 'npx', 'npx.cmd'}:
+        node = __import__('shutil').which('node')
+        cli = 'npm-cli.js' if Path(rendered[0]).name.lower().startswith('npm') else 'npx-cli.js'
+        rendered = [node, str(Path(node).parent / 'node_modules/npm/bin' / cli), *rendered[1:]]
     child_env = {
         **os.environ,
         'PYTHONDONTWRITEBYTECODE': '1',
@@ -70,7 +74,8 @@ def run(cmd, root, timeout=120, env=None):
     }
     try:
         result = subprocess.run(rendered, cwd=root, env=child_env, text=True,
-                                capture_output=True, timeout=timeout)
+                                capture_output=True, timeout=timeout, encoding='utf-8', errors='replace',
+                                creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
     except subprocess.TimeoutExpired as exc:
         raise Blocked('COMMAND_TIMEOUT', f'Command exceeded {timeout}s',
                       executable=Path(cmd[0]).name, command=rendered,
@@ -450,10 +455,15 @@ def discover(root, descriptor=None, input_dir=None):
     }
     if hook:
         result['hook'] = hook
+    if os.getenv('FINANCE_DESKTOP') == '1':
+        from .precomputed import load_plan
+        stage2, _ = load_plan(result)
+        result['stage2_plan'] = {'path':str(stage2),'sha256':digest(stage2)}
     fingerprint = object_digest({key:value for key,value in result.items() if key != 'discovery_directories'})[:20]
     # job_id is the content identity used by current handoffs.
     # run_pipeline.py persists a separate run_id for execution/artifact isolation.
     result['input_fingerprint'] = fingerprint
     result['job_id'] = fingerprint
     return result
+
 

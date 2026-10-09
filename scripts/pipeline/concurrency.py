@@ -5,7 +5,10 @@ coordinated: Fish across jobs, four shared Remotion CPU credits, and dependency
 repair. Each render permanently owns two credits, so at most two renders run at once.
 """
 from contextlib import contextmanager
-import fcntl
+try:
+    import fcntl
+except ImportError:
+    from . import windows_lock as fcntl
 import os
 import subprocess
 import tempfile
@@ -37,7 +40,7 @@ def _lock_dir(root: Path) -> Path:
             remote = subprocess.run(['git', '-C', str(root), 'remote', 'get-url', 'origin'],
                                     capture_output=True, text=True, check=False)
             if remote.returncode == 0 and 'pianissix7mo/youtube-short-publisher' in remote.stdout:
-                path = Path(tempfile.gettempdir()) / f'finance-youtube-short-publisher-{os.getuid()}' / 'locks'
+                path = Path(tempfile.gettempdir()) / f'finance-youtube-short-publisher-{getattr(os, 'getuid', lambda: os.getlogin())()}' / 'locks'
     path.mkdir(parents=True, exist_ok=True)
     return path
 
@@ -49,6 +52,7 @@ def exclusive_file_lock(path: Path, *, wait: bool, on_wait=None):
     path.parent.mkdir(parents=True, exist_ok=True)
     handle = path.open('a+')
     waited = False
+    acquired = False
     try:
         try:
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -59,10 +63,12 @@ def exclusive_file_lock(path: Path, *, wait: bool, on_wait=None):
             if on_wait is not None:
                 on_wait()
             fcntl.flock(handle, fcntl.LOCK_EX)
+        acquired = True
         yield {'path': path, 'waited': waited}
     finally:
         try:
-            fcntl.flock(handle, fcntl.LOCK_UN)
+            if acquired:
+                fcntl.flock(handle, fcntl.LOCK_UN)
         finally:
             handle.close()
 
@@ -160,3 +166,4 @@ def dependency_install_lock(root: Path, *, on_wait=None):
     """Serialize only the rare shared node_modules repair path."""
     with exclusive_file_lock(_lock_dir(root) / 'dependency-install.lock', wait=True, on_wait=on_wait) as lease:
         yield lease
+

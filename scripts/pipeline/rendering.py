@@ -188,6 +188,8 @@ def _known_network_sandbox_failure(exc):
 
 
 def _run_remotion(cmd, root, timeout):
+    if os.name == 'nt':
+        cmd = [__import__('shutil').which('node'), Path(root)/'node_modules/@remotion/cli/remotion-cli.js', *cmd[1:]]
     try:
         return run(cmd, root, timeout=timeout)
     except Blocked as exc:
@@ -229,5 +231,40 @@ def render(ctx):
     render_concurrency = ctx.get('render_concurrency', RENDER_CONCURRENCY)
     command.append(f'--concurrency={int(render_concurrency)}')
     command.extend(browser_args)
+    if os.getenv('FINANCE_DESKTOP') == '1':
+        return _desktop_render(command, ctx, output)
     _run_remotion(command, ctx['root'], timeout=7200)
+    return [output]
+
+
+
+def _desktop_render(command, ctx, output):
+    from studio.gpu import Monitor, detect
+    mode = os.getenv('FINANCE_GPU_MODE', 'Auto')
+    use_gpu = mode != 'CPU Only' and detect().get('available', False)
+    gpu_flags = ['--hardware-acceleration=required','--video-bitrate=16M','--log=verbose']
+    cpu_flags = ['--hardware-acceleration=disable','--log=verbose']
+    flags = gpu_flags if use_gpu else cpu_flags
+    if use_gpu and os.getenv('FINANCE_GPU_GL') == 'angle': flags = [*flags, '--gl=angle']
+    with Monitor() as monitor:
+        fallback = None
+        try:
+            logs = _run_remotion([*command,*flags], ctx['root'], timeout=7200)
+        except Blocked as exc:
+            evidence = ' '.join(str(exc.data.get(k,'')) for k in ('stdout','stderr','message')).lower()
+            if not use_gpu or not any(k in evidence for k in ('hardware','nvenc','cuda','gpu','angle','encoder')):
+                raise
+            fallback = 'GPU 编码或图形启动失败，安全回退 CPU'
+            output.unlink(missing_ok=True)
+            logs = _run_remotion([*command,*cpu_flags], ctx['root'], timeout=7200)
+            use_gpu = False
+    report = monitor.report()
+    report.update(mode=mode, hardware_requested=mode != 'CPU Only', fallback=fallback,
+                  encoder_confirmed=use_gpu and ('h264_nvenc' in logs.lower()),
+                  output_bytes=output.stat().st_size)
+    report['status'] = ('NVIDIA H.264 编码已确认' if report['encoder_confirmed'] else
+                        fallback or 'CPU 编码' if not use_gpu else 'GPU 请求已完成；实际编码器尚未确认')
+    write_json(ctx['job']/'render-diagnostics.json',report)
+    (ctx['job']/'render-encoder.log').write_text(logs,encoding='utf-8')
+    print('GPU_RENDER_STATUS '+report['status'],flush=True)
     return [output]

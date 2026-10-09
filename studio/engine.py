@@ -1,0 +1,120 @@
+"""Background desktop coordinator around the unchanged production controller."""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import uuid
+from .bundle import inspect_bundle
+
+
+def data_directory():
+    return Path(os.environ.get('LOCALAPPDATA', str(Path.home()/'.local/share')))/'FinanceVideoStudio'
+
+
+def app_payload():
+    return Path(sys.executable).parent/'payload' if getattr(sys,'frozen',False) else Path(__file__).resolve().parents[1]
+
+
+def prepare_runtime(directory):
+    source = app_payload()
+    identity = inspect_bundle(source)
+    root = Path(directory)/'runtime'/identity
+    if source.resolve() == root.resolve(): return root
+    if not (root/'studio-build.json').exists():
+        temp = root.with_name(root.name+'.install')
+        if temp.exists(): shutil.rmtree(temp)
+        temp.mkdir(parents=True)
+        for name in ('scripts','studio','src','skills','node_modules','package.json','package-lock.json','requirements.txt','tsconfig.json','studio-build.json'):
+            path=source/name
+            if path.is_dir(): shutil.copytree(path,temp/name)
+            elif path.is_file(): shutil.copy2(path,temp/name)
+        root.parent.mkdir(parents=True,exist_ok=True);os.replace(temp,root)
+    inspect_bundle(root)
+    return root
+
+
+def environment(root, directory, config):
+    env=os.environ.copy()
+    # Drop historical credentials and all model credentials before controller launch.
+    for name in list(env):
+        if name.startswith(('FISH_','YOUTUBE_','OPENAI_','ANTHROPIC_','GEMINI_')): env.pop(name)
+    payload=app_payload()
+    bins=[payload/'python',payload/'node',payload/'ffmpeg']
+    env.update(FINANCE_DESKTOP='1',FINANCE_GPU_MODE=config['gpu'],
+               FINANCE_OUTPUT_DIR=str(Path.home()/'Videos'/'Finance Video Studio'),
+               FINANCE_RESOURCE_LOCK_DIR=str(Path(directory)/'locks'),
+               EXPECTED_FINANCE_CHANNEL_ID=config['channel']['channel_id'],
+               PYTHONPATH=str(root),PYTHONUTF8='1',PYTHONUNBUFFERED='1',
+               PATH=os.pathsep.join(map(str,bins))+os.pathsep+env.get('PATH',''))
+    return env
+
+
+def python_executable():
+    path=app_payload()/'python'/'python.exe'
+    return str(path) if path.exists() else sys.executable
+
+class Engine:
+    def __init__(self,directory,profiles,emit):
+        self.directory=Path(directory);self.profiles=profiles;self.emit=emit;self.process=None
+        self.jobs=self.directory/'tasks';self.jobs.mkdir(parents=True,exist_ok=True)
+    def save(self,path,config):
+        tmp=path.with_suffix('.tmp');tmp.write_text(json.dumps(config,ensure_ascii=False,indent=2),encoding='utf-8');os.replace(tmp,path)
+    def newest(self):
+        files=list(self.jobs.glob('*.json'))
+        return max(files,key=lambda p:p.stat().st_mtime) if files else None
+    def validate(self,root,config,env):
+        result=subprocess.run([python_executable(),'-B',str(root/'studio/validate_zip.py'),config['zip'],'--root',str(root)],cwd=root,env=env,capture_output=True,text=True,encoding='utf-8',errors='replace',
+            creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
+        if result.returncode: raise ValueError(result.stdout.strip() or 'ZIP 验证失败')
+        return json.loads(result.stdout.splitlines()[-1])['input_dir']
+    def run(self,config=None,resume=None):
+        path=Path(resume) if resume else self.jobs/(uuid.uuid4().hex+'.json')
+        if resume: config=json.loads(path.read_text(encoding='utf-8'))
+        self.emit('status','检查环境和冻结任务配置…')
+        root=Path(config['runtime']) if resume else prepare_runtime(self.directory)
+        inspect_bundle(root)
+        config['runtime']=str(root)
+        env=environment(root,self.directory,config)
+        input_dir = None
+        if not (resume and config.get('state')):
+            input_dir = self.validate(root,config,env)
+        # Validate channel before any paid Fish request, using exactly frozen credentials.
+        token=json.loads(self.profiles.vault.get(config['channel']['secret']))
+        from .accounts import verify_channel
+        verify_channel(token,config['channel']['channel_id'])
+        credentials={'FISH_AUDIO_API_KEY':self.profiles.vault.get(config['fish']['secret']),
+                     'FISH_AUDIO_REFERENCE_ID':config['voice']['reference'],
+                     'YOUTUBE_FINANCE_TOKEN_JSON':json.dumps(token)}
+        command=[python_executable(),'-B',str(root/'scripts/run_pipeline.py'),'--execute','--runtime-credentials-stdin']
+        if resume and config.get('state'):
+            command += ['--resume','--state',config['state']]
+        else:
+            command += ['--input-dir',input_dir]
+            if config.get('publish_at'): command += ['--publish-at',config['publish_at']]
+        self.save(path,config)
+        self.process=subprocess.Popen(command,cwd=root,env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,encoding='utf-8',errors='replace',bufsize=1,
+            creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
+        self.process.stdin.write(json.dumps(credentials)+'\n');self.process.stdin.close()
+        secrets=[credentials['FISH_AUDIO_API_KEY'],* [str(token.get(k,'')) for k in ('token','refresh_token','client_secret')]]
+        for line in self.process.stdout:
+            for secret in secrets:
+                if secret: line=line.replace(secret,'[REDACTED]')
+            self.emit('log',line.rstrip())
+            if 'JOB_LOCK_ACQUIRED ' in line:
+                detail=json.loads(line.split('JOB_LOCK_ACQUIRED ',1)[1]);config['state']=detail['state'];config['run_id']=detail['run_id'];self.save(path,config)
+            if line.startswith('LOCAL_MP4_SAVED '):
+                config['mp4']=line.split(' ',1)[1].strip();self.save(path,config);self.emit('mp4',config['mp4'])
+            if 'GPU_RENDER_STATUS ' in line: self.emit('gpu',line.split('GPU_RENDER_STATUS ',1)[1].strip())
+            if 'STAGE_' in line: self.emit('status',line.strip())
+            if 'PIPELINE_FINAL_STATUS ' in line:
+                detail=json.loads(line.split('PIPELINE_FINAL_STATUS ',1)[1]);config['result']=detail;self.save(path,config)
+        code=self.process.wait();self.process=None
+        if config.get('mp4'): self.emit('mp4',config['mp4'])
+        result=config.get('result',{})
+        if code == 0 and result.get('status') == 'completed':
+            self.emit('url',result.get('video_url',''))
+            self.emit('status','上传完成；Processing 完成；'+('已预约公开 '+str(config['publish_at']) if config.get('publish_at') else 'Unlisted'))
+        else:
+            raise ValueError('任务暂停，可恢复同一任务。'+str(result.get('reason','请查看下方日志。')))

@@ -42,6 +42,12 @@ def handoff(ctx, stage, task, inputs, schema, *, rules, handoff_id=None, executo
     request['request_sha256'] = request_hash
     if not request_path.is_file() or read_json(request_path) != request:
         write_json(request_path, request, compact=True)
+    if __import__('os').environ.get('FINANCE_DESKTOP') == '1':
+        if handoff_id != 'stage_2_plan':
+            raise Blocked('MODEL_FALLBACK_DISABLED', '本地软件禁止模型 handoff')
+        from .precomputed import load_plan
+        _, planning = load_plan(ctx['input'])
+        write_json(response_path, {'request_sha256': request_hash, 'data': planning}, compact=True)
     if not response_path.is_file():
         raise Handoff('MODEL_HANDOFF_REQUIRED', task, request=str(request_path),
                       response=str(response_path), handoff_id=handoff_id,
@@ -495,6 +501,9 @@ def execute_stage(number, ctx):
     if number == 10:
         return metadata(ctx)
     if number == 11:
+        if __import__('os').environ.get('FINANCE_DESKTOP') == '1':
+            from studio.output import retain_mp4
+            retain_mp4(ctx)
         meta = read_json(job/'long-metadata.json')
         thumbnail = Path(ctx['input']['thumbnail']['path'])
         check_image(thumbnail)
@@ -518,3 +527,4 @@ def execute_stage(number, ctx):
         write_json(target,receipt,compact=True)
         return [target]
     raise Blocked('UNKNOWN_STAGE', 'Unknown stage number')
+

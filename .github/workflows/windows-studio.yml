@@ -1,0 +1,46 @@
+name: Finance Video Studio Windows
+on:
+  push:
+    branches: [feature/windows-local-oneclick-no-llm]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install Python dependencies
+        run: python -m pip install -r requirements-desktop.txt
+      - name: Install pinned Remotion and fonts
+        run: npm ci --no-audit --no-fund
+      - name: Install native FFmpeg
+        shell: pwsh
+        run: |
+          choco install ffmpeg --no-progress -y
+          'C:\ProgramData\chocolatey\bin' | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Bundle Chromium
+        run: node node_modules/@remotion/cli/remotion-cli.js browser ensure
+      - name: Offline contracts (network blocked)
+        run: python scripts/test_offline.py
+      - name: Build portable Windows x64 application
+        run: python packaging/build_windows.py
+      - name: EXE GUI smoke test
+        run: python packaging/smoke_windows.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FinanceVideoStudio-Windows-x64
+          path: dist/FinanceVideoStudio
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Windows-test-evidence
+          path: dist/windows-smoke.json

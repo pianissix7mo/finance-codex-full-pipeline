@@ -1,48 +1,28 @@
-# Finance Video Studio — Windows one-click local producer (development)
+# Finance Video Studio — Windows MVP
 
-This branch is the **isolated experimental Windows desktop project** for Finance Long-only videos. It contains a source snapshot of `pianissix7mo/youtube-short-publisher` (`main`, 2026-10-09), **not yet a finished Windows EXE**. The upstream production repository and the old `remotion-long-only` Codex branch have not been changed.
+Windows 桌面 MVP 已实现，开发仅限 `feature/windows-local-oneclick-no-llm`。
 
-## Agreed end-to-end workflow
+默认首页选择 Fish API 账号、声音、真实 YouTube OAuth 频道、Unlisted/预约公开时间、GPU 模式和 ZIP。后台复用迁入的 Long-only 生产控制器，无 LLM API。
 
-```text
-ChatGPT completes everything needing model judgment:
-  original final narration with Fish tags, exactly four Fish beats per Scene,
-  numeric-truth verdicts for four cards per Scene, backgrounds, cards,
-  thumbnail and Long metadata
-                 |
-                 v
-           Complete Finance ZIP
-                 |
-                 v
-Windows desktop app: choose Fish account + voice + YouTube channel
-       -> choose GPU mode + Unlisted or scheduled PUBLIC time
-       -> select ZIP -> Validate -> Start
-                 |
-                 v
-existing Finance controller: manifest validation -> Fish Audio (TTS)
- -> voice cleanup and timing -> deterministic 4-card binding
- -> Remotion local MP4 render -> media QA
- -> direct YouTube OAuth upload (unlisted OR private + publishAt)
- -> YouTube Processing verification
-                 |
-                 v
-         local MP4 copy + YouTube link
-```
+[中文使用说明](docs/使用说明.md)。[Windows 构建工作流](.github/workflows/windows-studio.yml)。
 
-**No local language-model API calls.** Fish Audio TTS and YouTube Data API calls remain necessary and allowed. If `stage2_plan.json` is missing or invalid, show an error **before paid TTS**, rather than generating it locally or treating it as approved.
+## 当前实现
 
-## Repository status
+- 预生成 `stage2_plan.json` SHA256 和结构验证、当前请求 hash 适配、原有 manifest 验证；缺失即阻断。
+- Windows 原生文件锁、独立任务恢复、Windows Credential Manager 版本化凭据。
+- 显式目标频道检查，保留 resumable upload、防重复和 Processing QA。
+- Toronto 时区和 DST 检查；Schedule Public 立即制作上传 private + publishAt。
+- NVIDIA H.264 编码路径、CPU 回退、实际编码日志和系统 GPU 采样。
+- 独立最终 MP4 保存；Tkinter 响应式首页；拖入 ZIP。
+- PyInstaller portable EXE、捆绑 Python/Node/Remotion/字体/Chromium/FFmpeg，Windows CI 和 EXE 窗口检查。
 
-- [x] Copied current Long-only production controller, rendering code and tests into this branch, **excluding private credentials**.
-- [x] Added Windows architecture, offline precomputed Stage 2 ZIP proposal and handoff documentation.
-- [ ] Implement precomputed Stage 2 ZIP importer with existing request-hash and manifest protections.
-- [ ] Port Linux-specific locks/process tools and browser/Remotion invocation to native Windows.
-- [ ] Detect NVIDIA RTX GPU; implement Remotion hardware H.264 encoding, optional ANGLE graphics, CPU fallback and real benchmarks with unchanged quality.
-- [ ] Add a **default launch home screen** with Fish account, voice, destination YouTube channel dropdowns, GPU mode, **Unlisted/Schedule Public publication-date/time/timezone selection** and ZIP/Start; remember selections, verify exact target channel, manage saved profiles in separate Settings. Implement per-channel OAuth authorization/credential mapping without wrong-channel uploads. Windows-protected secrets, first-run setup and separate retained MP4.
-- [ ] Build and verify Windows EXE, complete offline regression tests and one explicitly authorized real end-to-end test.
+## 验证边界
 
-**Not ready for production use on Windows.** Migrated `scripts/run_pipeline.py` still expects a Work Stage 2 handoff and POSIX runtime; no claim of an operational desktop app is made.
+本地 438 项离线测试通过，禁止网络连接。Windows EXE 以 Actions 实际构建结果为准。
+真实 Fish、真实 YouTube 上传、RTX 3070 速度/质量和 ANGLE 三模式对比尚未实测。
+这是可测试 MVP，不是已经证明完成真实电脑端到端验收的生产发行版。
 
+原始生产仓库未修改。首次账号配置需要用户自己的合法凭据，EXE 不含账号密钥。
 ## Read next
 
 - [Windows implementation plan](docs/WINDOWS_LOCAL_ONE_CLICK.md)
@@ -61,3 +41,4 @@ The Windows application must support hardware H.264 encoding using Remotion's `-
 ## Public release scheduling requirement
 
 The home page must let the user select **Unlisted** (default) or **Schedule Public** with an absolute local date/time and `America/Toronto` timezone. In either case rendering and uploading run immediately. Schedule Public uses the current controller `--publish-at` to upload **private** and let YouTube automatically make it **public** at the specified time. The schedule freezes per run and must not silently advance or accidentally publish if it expires before upload. Do not confuse upload time with public release time. This feature is **specified but not yet implemented in the Windows GUI**; see `docs/WINDOWS_LOCAL_ONE_CLICK.md`.
+

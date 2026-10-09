@@ -1,0 +1,9 @@
+-r requirements.txt
+keyring==25.7.0
+google-auth==2.40.3
+google-auth-oauthlib==1.2.2
+tzdata==2025.2
+psutil==7.0.0
+tkinterdnd2==0.4.3
+pyinstaller==6.16.0
+pywinauto==0.6.9; sys_platform == 'win32'
