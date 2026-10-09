@@ -75,12 +75,16 @@ class App:
         ttk.Button(links,text='设置所选任务公开时间',command=self.task_schedule).pack(side='left',padx=4)
         ttk.Button(links,text='打开本地 MP4',command=self.open_mp4).pack(side='left',padx=4)
         ttk.Button(links,text='打开所选 YouTube',command=self.open_url).pack(side='left',padx=4)
+        maintenance=ttk.Frame(frame);maintenance.grid(row=14,column=0,columnspan=3,sticky='w',pady=(4,0))
+        ttk.Button(maintenance,text='一键清理缓存',command=self.clear_cache).pack(side='left',padx=4)
+        ttk.Button(maintenance,text='清空整个队列',command=self.clear_all_queue).pack(side='left',padx=4)
+        ttk.Label(maintenance,text='缓存清理保留 ZIP、账号和 E 盘 MP4').pack(side='left',padx=10)
         self.status=tk.StringVar(value='请选择账号、声音、频道和 ZIP。开始制作将调用 Fish 配音并上传 YouTube。')
-        ttk.Label(frame,textvariable=self.status,wraplength=930).grid(row=14,column=0,columnspan=3,sticky='w',pady=8)
-        self.elapsed=tk.StringVar(value='运行时间：0 秒');ttk.Label(frame,textvariable=self.elapsed).grid(row=15,column=0,columnspan=3,sticky='w')
-        self.progress=ttk.Progressbar(frame,mode='indeterminate');self.progress.grid(row=16,column=0,columnspan=3,sticky='ew',pady=8)
-        self.path_label=tk.StringVar();ttk.Label(frame,textvariable=self.path_label,wraplength=930).grid(row=17,column=0,columnspan=3,sticky='w')
-        self.logs=tk.Text(frame,height=10,wrap='word',state='disabled');self.logs.grid(row=18,column=0,columnspan=3,sticky='nsew');frame.rowconfigure(18,weight=1)
+        ttk.Label(frame,textvariable=self.status,wraplength=930).grid(row=15,column=0,columnspan=3,sticky='w',pady=8)
+        self.elapsed=tk.StringVar(value='运行时间：0 秒');ttk.Label(frame,textvariable=self.elapsed).grid(row=16,column=0,columnspan=3,sticky='w')
+        self.progress=ttk.Progressbar(frame,mode='indeterminate');self.progress.grid(row=17,column=0,columnspan=3,sticky='ew',pady=8)
+        self.path_label=tk.StringVar();ttk.Label(frame,textvariable=self.path_label,wraplength=930).grid(row=18,column=0,columnspan=3,sticky='w')
+        self.logs=tk.Text(frame,height=10,wrap='word',state='disabled');self.logs.grid(row=19,column=0,columnspan=3,sticky='nsew');frame.rowconfigure(19,weight=1)
         self.refresh();self.refresh_queue();self.schedule_state();self.tick();root.protocol('WM_DELETE_WINDOW',self.close)
         self.worker(self.detect_gpu,quiet=True)
     def selector(self,frame,row,label,manage=None):
@@ -170,6 +174,47 @@ class App:
                 getattr(self.task_queue,method)(selected[0],*args)
             self.refresh_queue()
         except ValueError as exc:messagebox.showerror('队列',str(exc),parent=self.root)
+    def clear_all_queue(self):
+        if self.busy:
+            messagebox.showerror('清空队列','当前正在制作或验证，不能清空队列。',parent=self.root)
+            return
+        if not messagebox.askyesno(
+                '确认清空队列',
+                '删除整个队列的任务记录？\n'
+                '原始 ZIP、Fish 缓存、MP4 和账号授权都不会删除。\n'
+                '如果还要释放磁盘空间，请再点击「一键清理缓存」。',
+                parent=self.root):
+            return
+        try:
+            self.task_queue.clear_queue()
+            self.refresh_queue()
+            self.status.set('队列已清空；磁盘缓存尚未删除。')
+        except ValueError as exc:
+            messagebox.showerror('清空队列',str(exc),parent=self.root)
+
+    def clear_cache(self):
+        if self.busy:
+            messagebox.showerror('清理缓存','当前正在制作或验证，不能清理。',parent=self.root)
+            return
+        if not messagebox.askyesno(
+                '确认一键清理缓存',
+                '将删除本地旧版本运行缓存、Fish 配音、渲染中间文件、恢复检查点和上传会话。\n'
+                '已完成任务及 YouTube 链接保留；其他任务重置为排队、原预约时间清除。\n'
+                '原始 ZIP、API/YouTube 授权及 E:\\FinanceVideo 成品 MP4 不会删除。\n'
+                '未确认上传可能会重复上传，重新制作也可能重新调用 Fish Audio。\n'
+                '清理不可撤销，确认继续吗？',
+                parent=self.root):
+            return
+        def do_cleanup():
+            from .cache import clean_all_cache
+            result=clean_all_cache(self.directory,self.task_queue,
+                                   lambda msg:self.emit('status',msg))
+            self.emit('queue',None)
+            self.emit('status',
+                      f'缓存清理完成：{result["reset"]} 条需要重新验证和排期，'
+                      f'{result["completed"]} 条已完成任务保留。')
+        self.worker(do_cleanup)
+
     def bulk_schedule(self):
         if self.busy:
             messagebox.showerror('批量排期','任务运行时不能调整排期。',parent=self.root)
