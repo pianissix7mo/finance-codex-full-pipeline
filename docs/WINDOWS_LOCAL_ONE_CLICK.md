@@ -31,6 +31,27 @@ Current code contains Linux-only assumptions:
 
 Preserve Linux/Work behavior and current QA/security contracts.
 
+
+## P1.5: NVIDIA GPU acceleration (required desktop feature)
+
+**Target hardware:** the user's local NVIDIA GeForce RTX 3070 on Windows; do not assume spare RTX 3090 cards are installed. The application must *use real hardware acceleration where available*, but must not claim the full Remotion frame-render pipeline becomes GPU-bound.
+
+1. **Encoder:** Remotion v4.0.534 supports `--hardware-acceleration=disable|if-possible|required` for `remotion render`. Test H.264 GPU encoding on supported Windows/NVIDIA driver; no extra FFmpeg transcode pass if native Remotion HW encoding works. Start with `if-possible` so unsupported systems can safely fall back. Confirm from logs/encoder diagnostics that GPU hardware encoding was *actually* selected, not merely requested.
+2. **Browser graphics:** benchmark default Chrome backend against `--gl=angle` on Windows (and other supported backends only if justified). Verify actual GPU renderer with `remotion gpu` or compatible diagnostics; note that selecting ANGLE does not prove faster frame capture or GPU-only rendering.
+3. **UI:** simple `Acceleration: Auto (recommended) / GPU preferred / CPU only`, with detected adapter, active encoder/backend, reason for fallback and status clearly displayed. `GPU preferred` may use Remotion `required` **only when explicitly selected**, and a failed real GPU verification must not silently claim GPU usage. Auto can fall back to safe CPU path.
+4. **Quality:** preserve 1920×1080 30fps H.264/AAC MP4 (or the validated existing resolution), yuv420p, exact audio/subtitles/cards/timing and existing media QA. **Remotion hardware encoding is incompatible with CRF**; use validated `--video-bitrate` settings when necessary, with objective + visual quality comparison to current CPU software encode. Do not silently degrade text edge quality or significantly inflate file size.
+5. **Benchmark:** on the same prepared ZIP and same local Windows hardware, separately time browser frame rendering, video encoding and whole job. Record CPU load, GPU video-encoder usage, VRAM, RAM, final MP4 bitrate/size, media integrity and frame samples. Compare CPU-only, GPU encoder-only, and encoder+ANGLE candidates. Persist the fastest **quality-passing** working configuration as a user setting; report actual measured benefit (or no benefit), never promise a speed-up.
+6. **Reliability:** do not increase controller render concurrency or bypass locks automatically. On recoverable GPU availability/driver errors, safe CPU fallback is allowed only when **no valid completed render exists**, never re-run Fish/paid stages. Keep checkpoint/receipt identities and avoid altering existing renderer behavior on Linux. Log hardware selection, never key material.
+7. **Scope:** one GPU for v1; multi-GPU is not required. No GPU acceleration requirement for Fish service calls; they run remotely.
+
+Official docs:
+- https://www.remotion.dev/docs/options/hardware-acceleration
+- https://www.remotion.dev/docs/options/gl
+- https://www.remotion.dev/docs/encoding
+- https://www.remotion.dev/docs/parallel-encoding
+
+**Important:** these options are supported, but the Windows GPU route and speed/quality impact in *this project* have not yet been implemented or measured.
+
 ## P2: minimal native GUI and setup
 
 Use a small, maintained Python desktop toolkit; simplicity > decoration. Controls: select/drop ZIP, validate, Start, Resume, current stage, diagnostic log, Open MP4 folder, Open YouTube. Running stages should not block UI responsiveness.

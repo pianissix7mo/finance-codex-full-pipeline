@@ -34,6 +34,7 @@ existing Finance controller: manifest validation -> Fish Audio (TTS)
 - [x] Added Windows architecture, offline precomputed Stage 2 ZIP proposal and handoff documentation.
 - [ ] Implement precomputed Stage 2 ZIP importer with existing request-hash and manifest protections.
 - [ ] Port Linux-specific locks/process tools and browser/Remotion invocation to native Windows.
+- [ ] Detect NVIDIA RTX GPU; implement Remotion hardware H.264 encoding, optional ANGLE graphics, CPU fallback and real benchmarks with unchanged quality.
 - [ ] Add simple desktop UI, secure credentials, first-run setup and separate retained MP4.
 - [ ] Build and verify Windows EXE, complete offline regression tests and one explicitly authorized real end-to-end test.
 
@@ -49,3 +50,7 @@ existing Finance controller: manifest validation -> Fish Audio (TTS)
 Source runtime contracts remain under `skills/finance-remotion-video/`; the Work skill was migrated as reference, not as instructions to run this incomplete fork.
 
 All desktop development stays inside this **experimental repository**. Never copy source OAuth tokens or credentials, real user video ZIPs or paid-run checkpoints into Git.
+
+## Local GPU acceleration requirement
+
+The Windows application must support hardware H.264 encoding using Remotion's `--hardware-acceleration` option (v4.0.534) and benchmark Chromium `--gl=angle` on NVIDIA RTX hardware. Default mode should auto-detect supported GPUs, verify actual usage, and fall back safely to CPU when necessary. GPU acceleration is **not yet implemented or performance-tested**. See the GPU P1.5 section in `docs/WINDOWS_LOCAL_ONE_CLICK.md`.
