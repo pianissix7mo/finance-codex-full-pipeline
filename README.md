@@ -35,7 +35,7 @@ existing Finance controller: manifest validation -> Fish Audio (TTS)
 - [ ] Implement precomputed Stage 2 ZIP importer with existing request-hash and manifest protections.
 - [ ] Port Linux-specific locks/process tools and browser/Remotion invocation to native Windows.
 - [ ] Detect NVIDIA RTX GPU; implement Remotion hardware H.264 encoding, optional ANGLE graphics, CPU fallback and real benchmarks with unchanged quality.
-- [ ] Add simple desktop UI, secure credentials, first-run setup and separate retained MP4.
+- [ ] Add simple desktop UI, a persistent editable **Settings → API & Accounts** page (Fish API key + Reference ID, YouTube OAuth connect/import/verify), Windows-protected secrets, first-run setup and separate retained MP4.
 - [ ] Build and verify Windows EXE, complete offline regression tests and one explicitly authorized real end-to-end test.
 
 **Not ready for production use on Windows.** Migrated `scripts/run_pipeline.py` still expects a Work Stage 2 handoff and POSIX runtime; no claim of an operational desktop app is made.

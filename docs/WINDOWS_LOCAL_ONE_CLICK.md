@@ -56,7 +56,29 @@ Official docs:
 
 Use a small, maintained Python desktop toolkit; simplicity > decoration. Controls: select/drop ZIP, validate, Start, Resume, current stage, diagnostic log, Open MP4 folder, Open YouTube. Running stages should not block UI responsiveness.
 
-First run may install/locate required dependencies and request Fish key/reference and YouTube OAuth authorization. Store secrets in OS-protected storage or existing safely permissioned credential mechanism. Never save API keys/OAuth tokens in repository, ZIP or logs. Never require an LLM API key. Prefer version-pinned installed runtime and intentional updates to every-run Git auto-updates.
+### Settings → API & Accounts (required, editable after installation)
+
+Provide a **single dedicated GUI settings page**, accessible at any time (not only first launch), to enter/edit/test/save/revoke external service credentials **without modifying code, environment files or rebuilding the EXE**.
+
+**Fish Audio card**:
+- `FISH_AUDIO_API_KEY`: masked editable API-key field with Show/Hide, Save/Replace/Delete controls.
+- `FISH_AUDIO_REFERENCE_ID`: editable voice/reference ID independent of the API key.
+- Connection status and a **Test Connection** button. Prefer non-billable identity/availability verification where supported; if verification requires charged synthesis, label cost clearly and require explicit user action. Never synthesize as a background side effect of opening settings.
+- Optionally support multiple named Fish profiles, with an active selection for **new jobs**; changing API key or voice reference must work without reinstallation or changing repo files.
+
+**YouTube Finance card**:
+- Use **OAuth**, not a raw YouTube API key for video uploads.
+- Buttons: `Connect Google`, `Import Existing OAuth Credentials`, `Check Authorization`, `Replace/Reconnect`, `Disconnect`. Support the real credential forms accepted by `scripts/pipeline/runtime.py`: existing authorized-user token JSON (or chosen local token path), or OAuth Client ID / Client Secret / Refresh Token where appropriate. Treat all as secrets. Do not require user to paste tokens from chat or GitHub.
+- Show detected channel identity and active scopes after safe read-only verification; confirm the expected Finance channel before any upload. The upload privacy policy remains `unlisted`.
+- **Reuse valid existing OAuth tokens without a new login.** Only prompt an interactive Google consent flow when genuinely missing, expired beyond refresh, insufficient scope, revoked, or incompatible.
+
+**Secret storage and lifecycle**:
+- On Windows, store API key / refresh token / client secret in OS-backed protected storage such as Windows Credential Manager or DPAPI. Put only nonsecret UI preferences and last-used profile IDs in config files under the user's writable AppData directory.
+- Never embed actual secrets in EXE, Git repo, ZIP, plain text settings, logs, crash reports or subprocess command-line arguments; pass credentials to the existing controller through its supported runtime-only mechanism, minimizing exposure.
+- Masks must not leak full values in error messages. Save/update status and failed credential validation must be intelligible.
+- A key/voice change applies **only to a newly started run**. Freeze the active provider/reference identity for an in-progress job so a resumed run does not silently mix two voices/accounts or invalidate paid-stage caching. For resumes, use the job's original credential profile when still available; otherwise block and request explicit reconciliation (no automatic re-TTS or duplicate upload).
+
+First run may install/locate dependencies and provide the same Settings page. Never require an LLM API key. Prefer version-pinned installed runtime and intentional updates rather than every-run Git auto-updates.
 
 ## P3: reliability and strict success criteria
 
