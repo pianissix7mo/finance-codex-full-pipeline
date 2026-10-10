@@ -38,13 +38,12 @@ class App:
         self.account.bind('<<ComboboxSelected>>',lambda e:self.refresh_voices())
         self.mode=self.selector(frame,4,'Publish Mode');self.mode['values']=['Unlisted','Schedule Public'];self.mode.set('Unlisted')
         self.mode.bind('<<ComboboxSelected>>',lambda e:self.schedule_state())
-        # Render-only theme, frozen with each queued task. No ZIP schema changes.
-        self.visual_theme=ttk.Combobox(frame,state='readonly',width=24,
-            values=['Finance / Tech','Psychology / Research','Food / Health'])
+        # Choose only the renderer skin; ZIP, narration, timing and backgrounds are unchanged.
+        # Old preview selections normalize safely to either of the two common styles.
+        self.visual_theme=ttk.Combobox(frame,state='readonly',width=19,values=['Style 1','Style 2'])
         self.visual_theme.grid(row=4,column=2,sticky='e',padx=6)
-        stored=self.profiles.data['last'].get('visual_theme','finance')
-        self.visual_theme.set({'finance':'Finance / Tech','tech':'Finance / Tech',
-            'psychology':'Psychology / Research','health':'Food / Health'}.get(stored,'Finance / Tech'))
+        stored=self.profiles.data['last'].get('visual_theme','style1')
+        self.visual_theme.set('Style 2' if stored in ('style2','psychology','health') else 'Style 1')
         self.date=tk.StringVar(value=(datetime.now()+timedelta(days=1)).strftime('%Y-%m-%d'))
         self.clock=tk.StringVar(value='09:00');self.zone=tk.StringVar(value='America/Toronto');self.fold=tk.StringVar(value='自动检查')
         panel=ttk.Frame(frame);panel.grid(row=5,column=0,columnspan=3,sticky='ew',pady=8)
@@ -299,8 +298,7 @@ class App:
         target=resolve_local(self.date.get(),self.clock.get(),'America/Toronto',fold=fold) if self.mode.get()=='Schedule Public' and needs_shared_time else None
         # Auto is a bounded starting point, not a benchmark result for the user's machine.
         count=min(8,max(1,(os.cpu_count() or 4)//2)) if self.concurrency.get()=='Auto' else int(self.concurrency.get())
-        visual_theme={'Finance / Tech':'finance','Psychology / Research':'psychology',
-            'Food / Health':'health'}.get(self.visual_theme.get())
+        visual_theme={'Style 1':'style1','Style 2':'style2'}.get(self.visual_theme.get())
         if visual_theme is None:raise ValueError('请选择有效的 Visual Theme。')
         return copy.deepcopy({'fish':fish,'voice':voice,'channel':channel,'gpu':self.gpu_mode.get(),'visual_theme':visual_theme,'concurrency':count,'publish_at':target,'timezone':'America/Toronto','local_time':self.date.get()+' '+self.clock.get()})
     def start(self):
