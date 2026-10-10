@@ -225,10 +225,11 @@ const CardStackBlock: React.FC<{block: InfoBlock; index: number}> = ({block, ind
     1 - clampProgress(frame, spokenEndFrame - focusFadeFrames + 1, spokenEndFrame + 1),
   );
   const panel = CARD_STACK_STYLES[index % CARD_STACK_STYLES.length];
-  // A single muted highlight travels around the active card's rounded edge
-  // once every seven seconds; the card, contents and other cards never move.
-  // SVG pathLength makes the light's travel independent of card dimensions.
-  const borderOrbitOffset = -Math.max(0, frame - textStart) * (1000 / (30 * 7));
+  // A wide, diffused light pool drifts along the card perimeter. Its motion
+  // follows the spoken Fish beat, but never exposes a hard moving outline.
+  const glowAngle = (Math.max(0, frame - textStart) / (30 * 10)) * Math.PI * 2 - Math.PI / 2;
+  const glowX = 50 + 46 * Math.cos(glowAngle);
+  const glowY = 50 + 46 * Math.sin(glowAngle);
   const lines = block.text.split('\n').map((line) => formatCardNumbers(line.trim())).filter(Boolean);
   const visibleLines = lines.length ? lines : [formatCardNumbers(block.text)];
   const visibleEmphasisTerms = (block.emphasisTerms ?? []).map((term) => {
@@ -289,46 +290,22 @@ const CardStackBlock: React.FC<{block: InfoBlock; index: number}> = ({block, ind
           boxShadow: `0 0 12px ${panel.tint}, 0 0 ${Math.round(16 * focus)}px rgba(255,255,255,${(0.35 * focus).toFixed(3)})`,
         }}
       />
-      {/* One soft glint orbits the active outline; no full neon ring or rotation. */}
-      <svg
+      {/* No stroke/dash: a cinematic wash of colored light and gentle shadow. */}
+      <div
         aria-hidden="true"
-        width={block.width}
-        height={boxHeight}
-        viewBox={`0 0 ${block.width} ${boxHeight}`}
-        style={{position: 'absolute', inset: 0, zIndex: 2, pointerEvents: 'none', opacity: focus}}
-      >
-        <rect
-          x={2}
-          y={2}
-          width={block.width - 4}
-          height={boxHeight - 4}
-          rx={20}
-          pathLength={1000}
-          fill="none"
-          stroke={panel.accent}
-          strokeWidth={5}
-          strokeLinecap="round"
-          strokeDasharray="72 928"
-          strokeDashoffset={borderOrbitOffset}
-          opacity={0.18}
-          style={{filter: `drop-shadow(0 0 4px ${panel.accent})`}}
-        />
-        <rect
-          x={2}
-          y={2}
-          width={block.width - 4}
-          height={boxHeight - 4}
-          rx={20}
-          pathLength={1000}
-          fill="none"
-          stroke={panel.accent}
-          strokeWidth={2.2}
-          strokeLinecap="round"
-          strokeDasharray="72 928"
-          strokeDashoffset={borderOrbitOffset}
-          opacity={0.67}
-        />
-      </svg>
+        style={{
+          position: 'absolute',
+          inset: 0,
+          zIndex: 0,
+          pointerEvents: 'none',
+          opacity: focus,
+          mixBlendMode: 'screen',
+          background: [
+            `radial-gradient(ellipse 205px 92px at ${glowX.toFixed(2)}% ${glowY.toFixed(2)}%, ${panel.accent}44 0%, ${panel.accent}20 42%, transparent 82%)`,
+            `radial-gradient(ellipse 300px 130px at ${glowX.toFixed(2)}% ${glowY.toFixed(2)}%, rgba(218,233,255,0.085) 0%, transparent 84%)`,
+          ].join(', '),
+        }}
+      />
       <div
         style={{
           width: '100%',
