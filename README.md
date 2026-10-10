@@ -10,5 +10,5 @@ Windows 10 / Windows 11 x64 本地 Finance Long-only 视频批量制作工具。
 - [V2 ZIP 制作契约](docs/V2_ZIP_SCHEMA.md)
 - [架构审计与测试状态](docs/V2_AUDIT_AND_TESTS.md)
 
-Windows 构建工作流仅支持 `main`（推送或手动触发）；执行 focused cache regression 检查并打包。下载完整 `FinanceVideoStudio-Windows-x64-LOCAL-TEST` artifact，解压后运行 EXE。此前静态审查的记录见 [静态审查记录](docs/PIPELINE_STATIC_AUDIT_2026-10-09.md)。
+正式版仍只在 `main` 构建；实验分支 `feature/multichannel-science-themes-20261010` 可单独构建 `FinanceVideoStudio-Windows-x64-SCIENCE-PREVIEW`，不影响正式版本。预览版 ZIP 格式不变，桌面端在 Publish Mode 同行选择视觉主题（Finance / Tech、Psychology / Research、Food / Health），一批任务共用一个主题；Finance 为默认主题。Clean 背景仍是 ZIP 内预生成的图片，软件只切换 Remotion 卡片皮肤和表现，不会生成写实图或论文。见 [多频道科普视觉试验](docs/MULTICHANNEL_SCIENCE_PREVIEW.md)。此前静态审查的记录见 [静态审查记录](docs/PIPELINE_STATIC_AUDIT_2026-10-09.md)。
 
