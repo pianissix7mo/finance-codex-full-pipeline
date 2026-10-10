@@ -14,7 +14,7 @@ import {
   staticFile,
   useCurrentFrame,
 } from 'remotion';
-import type {InfoBlock, Scene, VideoJob} from './job';
+import type {InfoBlock, Scene, VideoJob, VisualThemeName} from './job';
 import {STYLE_2_THEME} from './visual-themes';
 
 // Bundle the Chinese font with the Remotion app so fresh sandboxes do not
