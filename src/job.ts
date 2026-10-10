@@ -12,6 +12,7 @@ export type InfoBlock = {
   enterFrame: number;
   textStartFrame: number;
   textEndFrame: number;
+  spokenEndFrame: number;
   segmentId: string;
   emphasisTerms: string[];
   countUp: boolean;

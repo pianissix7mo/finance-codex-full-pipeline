@@ -11,6 +11,7 @@ from .concurrency import RENDER_CONCURRENCY
 FIRST_INFO_MAX_FRAME = 6
 CARD_SHELL_LEAD_FRAMES = 10
 CARD_TEXT_REVEAL_TARGET_FRAMES = 45
+HIGHLIGHT_TAIL_FRAMES = 5 * 30  # Keep the final five seconds (thanks) unhighlighted.
 
 def _local_browser():
     return next(
@@ -106,6 +107,11 @@ def prepare_remotion(ctx):
             # clipping only when the spoken window itself is shorter.
             text_start = desired_start
             text_end = min(spoken_end, text_start + CARD_TEXT_REVEAL_TARGET_FRAMES)
+            # Highlight ends one frame before the next Fish beat, or at the Scene boundary.
+            next_start = (round(local[block_index + 1]['final_start'] * 30) - start
+                          if block_index + 1 < len(layout_blocks) else scene_frames)
+            # Reserve the entire video's final five seconds for an unhighlighted closing.
+            highlight_end = min(next_start - 1, duration - HIGHLIGHT_TAIL_FRAMES - start - 1)
             if text_end <= text_start:
                 raise Blocked('BLOCK_TIMING', 'Card reveal window must remain positive')
             if block_index > 0 and text_start < last_text_end:
@@ -121,6 +127,7 @@ def prepare_remotion(ctx):
                 enterFrame=enter_frame,
                 textStartFrame=text_start,
                 textEndFrame=text_end,
+                spokenEndFrame=highlight_end,
                 segmentId=segment['id'],
                 emphasisTerms=normalized_terms,
                 countUp=bool(block.get('count_up', False)),

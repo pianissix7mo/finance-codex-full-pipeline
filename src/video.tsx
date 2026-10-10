@@ -216,6 +216,14 @@ const CardStackBlock: React.FC<{block: InfoBlock; index: number}> = ({block, ind
     extrapolateLeft: 'clamp',
     extrapolateRight: 'clamp',
   });
+  // Follow the Fish beat; cached older jobs without timing stay visually unchanged.
+  const spokenEndFrame = Number.isFinite(block.spokenEndFrame) ? block.spokenEndFrame : textStart - 1;
+  const focusDuration = spokenEndFrame - textStart + 1;
+  const focusFadeFrames = Math.min(5, Math.max(1, Math.floor(focusDuration / 3)));
+  const focus = focusDuration <= 1 ? 0 : Math.min(
+    clampProgress(frame, textStart, textStart + focusFadeFrames),
+    1 - clampProgress(frame, spokenEndFrame - focusFadeFrames + 1, spokenEndFrame + 1),
+  );
   const panel = CARD_STACK_STYLES[index % CARD_STACK_STYLES.length];
   const lines = block.text.split('\n').map((line) => formatCardNumbers(line.trim())).filter(Boolean);
   const visibleLines = lines.length ? lines : [formatCardNumbers(block.text)];
@@ -247,10 +255,10 @@ const CardStackBlock: React.FC<{block: InfoBlock; index: number}> = ({block, ind
         height: boxHeight,
         boxSizing: 'border-box',
         padding: `${paddingY}px ${paddingX}px`,
-        border: `1.25px solid ${panel.border}`,
+        border: `1.25px solid rgba(${Math.round(145 + 60 * focus)}, ${Math.round(181 + 42 * focus)}, ${Math.round(211 + 28 * focus)}, ${(0.25 + 0.49 * focus).toFixed(3)})`,
         borderRadius: 22,
-        background: `linear-gradient(90deg, ${panel.tint} 0%, rgba(3,16,36,0.96) 22%, rgba(1,8,20,0.97) 100%)`,
-        boxShadow: '0 12px 30px rgba(0,0,0,0.30), inset 0 1px 0 rgba(255,255,255,0.028)',
+        background: `linear-gradient(90deg, ${panel.tint} 0%, rgba(${Math.round(3 + 18 * focus)},${Math.round(16 + 25 * focus)},${Math.round(36 + 30 * focus)},0.96) 22%, rgba(${Math.round(1 + 16 * focus)},${Math.round(8 + 22 * focus)},${Math.round(20 + 28 * focus)},0.97) 100%)`,
+        boxShadow: `0 12px 30px rgba(0,0,0,0.30), inset 0 1px 0 rgba(255,255,255,${(0.028 + 0.16 * focus).toFixed(3)}), 0 0 ${Math.round(17 * focus)}px rgba(130,190,255,${(0.24 * focus).toFixed(3)})`,
         fontFamily: CJK_FONT_FAMILY,
         color: 'white',
         textShadow: '0 2px 10px rgba(0,0,0,0.58)',
@@ -273,7 +281,8 @@ const CardStackBlock: React.FC<{block: InfoBlock; index: number}> = ({block, ind
           width: 8,
           borderRadius: '22px 0 0 22px',
           background: panel.accent,
-          boxShadow: `0 0 12px ${panel.tint}`,
+          filter: `brightness(${(1 + 0.42 * focus).toFixed(3)})`,
+          boxShadow: `0 0 12px ${panel.tint}, 0 0 ${Math.round(16 * focus)}px rgba(255,255,255,${(0.35 * focus).toFixed(3)})`,
         }}
       />
       <div
@@ -283,6 +292,8 @@ const CardStackBlock: React.FC<{block: InfoBlock; index: number}> = ({block, ind
           zIndex: 1,
           clipPath: `inset(0 ${revealRight}% 0 0)`,
           opacity: textOpacity,
+          filter: `brightness(${(1 + 0.23 * focus).toFixed(3)})`,
+          textShadow: `0 2px 10px rgba(0,0,0,0.58), 0 0 ${Math.round(9 * focus)}px rgba(255,255,255,${(0.50 * focus).toFixed(3)})`,
         }}
       >
       {visibleLines.map((line, lineIndex) => {
