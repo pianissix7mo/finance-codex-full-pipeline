@@ -225,8 +225,9 @@ const CardStackBlock: React.FC<{block: InfoBlock; index: number; theme: VisualTh
     clampProgress(frame, textStart, textStart + focusFadeFrames),
     1 - clampProgress(frame, spokenEndFrame - focusFadeFrames + 1, spokenEndFrame + 1),
   );
-  const editorial = theme === 'style2' ? STYLE_2_THEME : null;
-  const paper = editorial?.palette[index % 4];
+  const paper = theme === 'style2'
+    ? STYLE_2_THEME.palette[index % STYLE_2_THEME.palette.length]
+    : null;
   const panel = CARD_STACK_STYLES[index % CARD_STACK_STYLES.length];
   // A single muted highlight travels around the active card's rounded edge
   // once every seven seconds; the card, contents and other cards never move.
@@ -265,7 +266,7 @@ const CardStackBlock: React.FC<{block: InfoBlock; index: number; theme: VisualTh
         border: paper
           ? `1.5px solid ${focus > 0.08 ? paper.accent : paper.edge}`
           : `1.25px solid rgba(${Math.round(145 + 60 * focus)}, ${Math.round(181 + 42 * focus)}, ${Math.round(211 + 28 * focus)}, ${(0.25 + 0.49 * focus).toFixed(3)})`,
-        borderRadius: editorial?.cornerRadius ?? 22,
+        borderRadius: paper ? STYLE_2_THEME.cornerRadius : 22,
         background: paper
           ? `linear-gradient(110deg, ${paper.tint} 0%, ${paper.surface} 38%, ${paper.surface} 100%)`
           : `linear-gradient(90deg, ${panel.tint} 0%, rgba(${Math.round(3 + 18 * focus)},${Math.round(16 + 25 * focus)},${Math.round(36 + 30 * focus)},0.96) 22%, rgba(${Math.round(1 + 16 * focus)},${Math.round(8 + 22 * focus)},${Math.round(20 + 28 * focus)},0.97) 100%)`,
@@ -357,7 +358,7 @@ const CardStackBlock: React.FC<{block: InfoBlock; index: number; theme: VisualTh
           const startOffset = runOffset;
           runOffset += chars.length;
           const scale = run.kind === 'number' ? 1.28 : run.kind === 'emphasis' ? 1.18 : 1;
-          const weight = run.kind === 'normal' ? (editorial?.fontWeight ?? 600) : (paper ? 700 : 800);
+          const weight = run.kind === 'normal' ? 600 : (paper ? 700 : 800);
           const color = paper ? (run.kind === 'normal' ? paper.ink : paper.secondaryInk) : (run.kind === 'normal' ? 'rgba(250,252,255,0.98)' : panel.accent);
           if (block.countUp && run.kind === 'number' && !countUpUsed) {
             countUpUsed = true;

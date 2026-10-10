@@ -53,8 +53,6 @@ def execute(args):
         from process_voice import resolve_voice_speed
         resolve_voice_speed(job/'final-timing.json')
         theme=state.get('visual_theme','style1')
-        theme={'finance':'style1','tech':'style1','psychology':'style2',
-               'health':'style2'}.get(theme,theme)
         if theme not in ('style1','style2'):
             raise Blocked('VISUAL_THEME','Saved job contains an unsupported visual style')
         ctx={'root':ROOT,'job':job,'public':public,'input':state['inputs'],'run_id':run_id,'visual_theme':theme,'privacy':'private' if state['publish_at'] else 'unlisted','publish_at':state['publish_at'],'render_concurrency':state['render_concurrency']}

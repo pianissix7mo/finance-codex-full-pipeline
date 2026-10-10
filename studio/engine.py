@@ -42,8 +42,6 @@ def environment(root, directory, config):
         if name.startswith(('FISH_','YOUTUBE_','OPENAI_','ANTHROPIC_','GEMINI_')): env.pop(name)
     # Explicit per-task style; stale inherited variables cannot silently change a batch.
     theme=config.get('visual_theme','style1')
-    theme={'finance':'style1','tech':'style1','psychology':'style2',
-           'health':'style2'}.get(theme,theme)
     if theme not in ('style1','style2'):
         raise ValueError('Unsupported visual style: '+str(theme))
     payload=app_payload()

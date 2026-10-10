@@ -8,7 +8,6 @@ export type CardPalette = {
   secondaryInk: string;
 };
 export type CardTheme = {
-  fontWeight: number;
   cornerRadius: number;
   palette: readonly CardPalette[];
 };
@@ -19,7 +18,6 @@ export type CardTheme = {
  * narrations, new icons, motion families or prompt generation are added.
  */
 export const STYLE_2_THEME: CardTheme = {
-  fontWeight: 600,
   cornerRadius: 26,
   palette: [
     {accent:'#627A96',tint:'#E8EDF3',surface:'#F8F9FA',edge:'#C9D4DE',ink:'#25364A',secondaryInk:'#56708A'},
