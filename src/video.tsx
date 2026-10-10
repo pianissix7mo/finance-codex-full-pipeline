@@ -99,15 +99,15 @@ const animatedMetricText = (line: string, localFrame: number): string => {
 };
 
 // Display-only formatting: source card JSON and Fish narration remain unchanged.
-const formatCardNumbers = (text: string): string =>
+const formatCardNumbers = (text: string, preserveStandaloneYear = true): string =>
   text.replace(
-    /(?<![A-Za-z0-9_.])([+-]?\d[\d,]*(?:\.\d+)?)(?![A-Za-z0-9_])/g,
+    /(?<![A-Za-z0-9_.,])([+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?![A-Za-z0-9_]|,\d)/g,
     (value, _number, offset: number, original: string) => {
       if (!/^[+-]?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/.test(value)) return value;
       const digits = value.replace(/^[+-]/, '').split('.')[0].replace(/,/g, '');
       const trailingText = original.slice(offset + value.length);
       if (/^(?:19|20)\d{2}$/.test(digits) &&
-          (/^(?:年|年度|财年|Q[1-4])/.test(trailingText) || original.trim() === value)) {
+          (/^(?:年|年度|财年|Q[1-4])/.test(trailingText) || (preserveStandaloneYear && original.trim() === value))) {
         return value;
       }
       const sign = /^[+-]/.test(value) ? value[0] : '';
@@ -219,7 +219,10 @@ const CardStackBlock: React.FC<{block: InfoBlock; index: number}> = ({block, ind
   const panel = CARD_STACK_STYLES[index % CARD_STACK_STYLES.length];
   const lines = block.text.split('\n').map((line) => formatCardNumbers(line.trim())).filter(Boolean);
   const visibleLines = lines.length ? lines : [formatCardNumbers(block.text)];
-  const visibleEmphasisTerms = (block.emphasisTerms ?? []).map(formatCardNumbers);
+  const visibleEmphasisTerms = (block.emphasisTerms ?? []).map((term) => {
+    const grouped = formatCardNumbers(term, false);
+    return visibleLines.some((line) => line.includes(grouped)) ? grouped : formatCardNumbers(term);
+  });
   const boxHeight = block.height;
   const baseFont = fittedCardFontSize(
     visibleLines,
