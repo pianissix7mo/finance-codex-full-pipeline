@@ -40,11 +40,16 @@ def environment(root, directory, config):
     # Drop historical credentials and all model credentials before controller launch.
     for name in list(env):
         if name.startswith(('FISH_','YOUTUBE_','OPENAI_','ANTHROPIC_','GEMINI_')): env.pop(name)
+    # Explicit per-task style; stale inherited variables cannot silently change a batch.
+    theme=config.get('visual_theme','finance')
+    if theme not in ('finance','tech','psychology','health'):
+        raise ValueError('Unsupported visual theme: '+str(theme))
     payload=app_payload()
     bins=[payload/'python',payload/'node',payload/'ffmpeg']
     env.update(FINANCE_DESKTOP='1',FINANCE_GPU_MODE=config['gpu'],
                FINANCE_OUTPUT_DIR=r'E:\FinanceVideo',
                FINANCE_RENDER_CONCURRENCY=str(config.get('concurrency',8)),
+               FINANCE_VISUAL_THEME=theme,
                FINANCE_RESOURCE_LOCK_DIR=str(Path(directory)/'locks'),
                EXPECTED_FINANCE_CHANNEL_ID=config['channel']['channel_id'],
                PYTHONPATH=str(root),PYTHONUTF8='1',PYTHONUNBUFFERED='1',
