@@ -107,11 +107,15 @@ def prepare_remotion(ctx):
             # clipping only when the spoken window itself is shorter.
             text_start = desired_start
             text_end = min(spoken_end, text_start + CARD_TEXT_REVEAL_TARGET_FRAMES)
-            # Highlight ends one frame before the next Fish beat, or at the Scene boundary.
-            next_start = (round(local[block_index + 1]['final_start'] * 30) - start
-                          if block_index + 1 < len(layout_blocks) else scene_frames)
+            # Highlight ends one frame before the NEXT CARD ENTERS, not its
+            # Fish speech start. The fourth card ends at the next Scene boundary.
+            if block_index + 1 < len(layout_blocks):
+                next_beat_start = max(0, round(local[block_index + 1]['final_start'] * 30) - start)
+                next_card_enter = max(0, next_beat_start - CARD_SHELL_LEAD_FRAMES)
+            else:
+                next_card_enter = scene_frames
             # Reserve the entire video's final five seconds for an unhighlighted closing.
-            highlight_end = min(next_start - 1, duration - HIGHLIGHT_TAIL_FRAMES - start - 1)
+            highlight_end = min(next_card_enter - 1, duration - HIGHLIGHT_TAIL_FRAMES - start - 1)
             if text_end <= text_start:
                 raise Blocked('BLOCK_TIMING', 'Card reveal window must remain positive')
             if block_index > 0 and text_start < last_text_end:
