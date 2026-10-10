@@ -38,6 +38,12 @@ class App:
         self.account.bind('<<ComboboxSelected>>',lambda e:self.refresh_voices())
         self.mode=self.selector(frame,4,'Publish Mode');self.mode['values']=['Unlisted','Schedule Public'];self.mode.set('Unlisted')
         self.mode.bind('<<ComboboxSelected>>',lambda e:self.schedule_state())
+        # One renderer, two card skins. Backgrounds and ZIP structure stay untouched.
+        style_row=ttk.Frame(frame);style_row.grid(row=4,column=2,sticky='e',padx=6)
+        ttk.Label(style_row,text='Visual Style').pack(side='left',padx=(0,4))
+        self.visual_theme=ttk.Combobox(style_row,state='readonly',width=9,values=['Style 1','Style 2'])
+        self.visual_theme.pack(side='left')
+        self.visual_theme.set('Style 2' if self.profiles.data['last'].get('visual_theme')=='style2' else 'Style 1')
         self.date=tk.StringVar(value=(datetime.now()+timedelta(days=1)).strftime('%Y-%m-%d'))
         self.clock=tk.StringVar(value='09:00');self.zone=tk.StringVar(value='America/Toronto');self.fold=tk.StringVar(value='自动检查')
         panel=ttk.Frame(frame);panel.grid(row=5,column=0,columnspan=3,sticky='ew',pady=8)
@@ -292,7 +298,9 @@ class App:
         target=resolve_local(self.date.get(),self.clock.get(),'America/Toronto',fold=fold) if self.mode.get()=='Schedule Public' and needs_shared_time else None
         # Auto is a bounded starting point, not a benchmark result for the user's machine.
         count=min(8,max(1,(os.cpu_count() or 4)//2)) if self.concurrency.get()=='Auto' else int(self.concurrency.get())
-        return copy.deepcopy({'fish':fish,'voice':voice,'channel':channel,'gpu':self.gpu_mode.get(),'concurrency':count,'publish_at':target,'timezone':'America/Toronto','local_time':self.date.get()+' '+self.clock.get()})
+        visual_theme={'Style 1':'style1','Style 2':'style2'}.get(self.visual_theme.get())
+        if visual_theme is None:raise ValueError('请选择有效的 Visual Style。')
+        return copy.deepcopy({'fish':fish,'voice':voice,'channel':channel,'gpu':self.gpu_mode.get(),'visual_theme':visual_theme,'concurrency':count,'publish_at':target,'timezone':'America/Toronto','local_time':self.date.get()+' '+self.clock.get()})
     def start(self):
         if self.busy:return
         if not self.task_queue.tasks:messagebox.showerror('队列','请导入 1–30 个 ZIP。');return
@@ -301,7 +309,7 @@ class App:
             return
         try:config=self.config()
         except ValueError as exc:messagebox.showerror('配置未完成',str(exc));return
-        self.profiles.data['last']={'fish':config['fish']['id'],'channels':config['channel']['id'],'voice':config['voice']['id'],'gpu':config['gpu']};self.profiles.save()
+        self.profiles.data['last']={'fish':config['fish']['id'],'channels':config['channel']['id'],'voice':config['voice']['id'],'gpu':config['gpu'],'visual_theme':config['visual_theme']};self.profiles.save()
         self.stop_event.clear();self.worker(lambda:self.task_queue.run_all(self.engine,config,self.emit,self.stop_event))
     def validate_zip(self):
         paths=[t['zip'] for t in self.task_queue.tasks if t['status']=='queued']

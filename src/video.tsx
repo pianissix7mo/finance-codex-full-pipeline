@@ -14,7 +14,8 @@ import {
   staticFile,
   useCurrentFrame,
 } from 'remotion';
-import type {InfoBlock, Scene, VideoJob} from './job';
+import type {InfoBlock, Scene, VideoJob, VisualThemeName} from './job';
+import {STYLE_2_THEME} from './visual-themes';
 
 // Bundle the Chinese font with the Remotion app so fresh sandboxes do not
 // depend on OS-installed CJK fonts or runtime web-font downloads.
@@ -195,7 +196,7 @@ const clampProgress = (frame: number, start: number, end: number): number =>
     extrapolateRight: 'clamp',
   });
 
-const CardStackBlock: React.FC<{block: InfoBlock; index: number}> = ({block, index}) => {
+const CardStackBlock: React.FC<{block: InfoBlock; index: number; theme: VisualThemeName}> = ({block, index, theme}) => {
   const frame = useCurrentFrame();
   const textStart = block.textStartFrame;
   const textEnd = Math.max(textStart + 1, block.textEndFrame);
@@ -224,11 +225,15 @@ const CardStackBlock: React.FC<{block: InfoBlock; index: number}> = ({block, ind
     clampProgress(frame, textStart, textStart + focusFadeFrames),
     1 - clampProgress(frame, spokenEndFrame - focusFadeFrames + 1, spokenEndFrame + 1),
   );
+  const paper = theme === 'style2'
+    ? STYLE_2_THEME.palette[index % STYLE_2_THEME.palette.length]
+    : null;
   const panel = CARD_STACK_STYLES[index % CARD_STACK_STYLES.length];
-  // A single muted highlight travels around the active card's rounded edge
-  // once every seven seconds; the card, contents and other cards never move.
-  // SVG pathLength makes the light's travel independent of card dimensions.
-  const borderOrbitOffset = -Math.max(0, frame - textStart) * (1000 / (30 * 7));
+  // Style 1 only: a wide, diffused light pool drifts around the card
+  // perimeter while its Fish beat is spoken. Style 2 remains unchanged.
+  const glowAngle = (Math.max(0, frame - textStart) / (30 * 10)) * Math.PI * 2 - Math.PI / 2;
+  const glowX = 50 + 46 * Math.cos(glowAngle);
+  const glowY = 50 + 46 * Math.sin(glowAngle);
   const lines = block.text.split('\n').map((line) => formatCardNumbers(line.trim())).filter(Boolean);
   const visibleLines = lines.length ? lines : [formatCardNumbers(block.text)];
   const visibleEmphasisTerms = (block.emphasisTerms ?? []).map((term) => {
@@ -259,13 +264,19 @@ const CardStackBlock: React.FC<{block: InfoBlock; index: number}> = ({block, ind
         height: boxHeight,
         boxSizing: 'border-box',
         padding: `${paddingY}px ${paddingX}px`,
-        border: `1.25px solid rgba(${Math.round(145 + 60 * focus)}, ${Math.round(181 + 42 * focus)}, ${Math.round(211 + 28 * focus)}, ${(0.25 + 0.49 * focus).toFixed(3)})`,
-        borderRadius: 22,
-        background: `linear-gradient(90deg, ${panel.tint} 0%, rgba(${Math.round(3 + 18 * focus)},${Math.round(16 + 25 * focus)},${Math.round(36 + 30 * focus)},0.96) 22%, rgba(${Math.round(1 + 16 * focus)},${Math.round(8 + 22 * focus)},${Math.round(20 + 28 * focus)},0.97) 100%)`,
-        boxShadow: `0 12px 30px rgba(0,0,0,0.30), inset 0 1px 0 rgba(255,255,255,${(0.028 + 0.16 * focus).toFixed(3)}), 0 0 ${Math.round(17 * focus)}px rgba(130,190,255,${(0.24 * focus).toFixed(3)})`,
+        border: paper
+          ? `1.5px solid ${focus > 0.08 ? paper.accent : paper.edge}`
+          : `1.25px solid rgba(${Math.round(145 + 60 * focus)}, ${Math.round(181 + 42 * focus)}, ${Math.round(211 + 28 * focus)}, ${(0.25 + 0.49 * focus).toFixed(3)})`,
+        borderRadius: paper ? STYLE_2_THEME.cornerRadius : 22,
+        background: paper
+          ? `linear-gradient(110deg, ${paper.tint} 0%, ${paper.surface} 38%, ${paper.surface} 100%)`
+          : `linear-gradient(90deg, ${panel.tint} 0%, rgba(${Math.round(3 + 18 * focus)},${Math.round(16 + 25 * focus)},${Math.round(36 + 30 * focus)},0.96) 22%, rgba(${Math.round(1 + 16 * focus)},${Math.round(8 + 22 * focus)},${Math.round(20 + 28 * focus)},0.97) 100%)`,
+        boxShadow: paper
+          ? `0 9px 24px rgba(33,39,44,0.12), inset 0 1px 0 rgba(255,255,255,0.94), 0 0 ${Math.round(13 * focus)}px ${paper.tint}`
+          : `0 12px 30px rgba(0,0,0,0.30), inset 0 1px 0 rgba(255,255,255,${(0.028 + 0.16 * focus).toFixed(3)}), 0 0 ${Math.round(17 * focus)}px rgba(130,190,255,${(0.24 * focus).toFixed(3)})`,
         fontFamily: CJK_FONT_FAMILY,
-        color: 'white',
-        textShadow: '0 2px 10px rgba(0,0,0,0.58)',
+        color: paper?.ink ?? 'white',
+        textShadow: paper ? 'none' : '0 2px 10px rgba(0,0,0,0.58)',
         opacity: enterProgress,
         transform: `translateX(${translateX}px)`,
         fontVariantNumeric: 'tabular-nums',
@@ -283,52 +294,28 @@ const CardStackBlock: React.FC<{block: InfoBlock; index: number}> = ({block, ind
           top: -1.25,
           bottom: -1.25,
           width: 8,
-          borderRadius: '22px 0 0 22px',
-          background: panel.accent,
+          borderRadius: paper ? '26px 0 0 26px' : '22px 0 0 22px',
+          background: paper?.accent ?? panel.accent,
           filter: `brightness(${(1 + 0.42 * focus).toFixed(3)})`,
-          boxShadow: `0 0 12px ${panel.tint}, 0 0 ${Math.round(16 * focus)}px rgba(255,255,255,${(0.35 * focus).toFixed(3)})`,
+          boxShadow: paper ? 'none' : `0 0 12px ${panel.tint}, 0 0 ${Math.round(16 * focus)}px rgba(255,255,255,${(0.35 * focus).toFixed(3)})`,
         }}
       />
-      {/* One soft glint orbits the active outline; no full neon ring or rotation. */}
-      <svg
+      {/* Style 1 only: a soft moving light wash, never a visible orbiting line. */}
+      {!paper && <div
         aria-hidden="true"
-        width={block.width}
-        height={boxHeight}
-        viewBox={`0 0 ${block.width} ${boxHeight}`}
-        style={{position: 'absolute', inset: 0, zIndex: 2, pointerEvents: 'none', opacity: focus}}
-      >
-        <rect
-          x={2}
-          y={2}
-          width={block.width - 4}
-          height={boxHeight - 4}
-          rx={20}
-          pathLength={1000}
-          fill="none"
-          stroke={panel.accent}
-          strokeWidth={5}
-          strokeLinecap="round"
-          strokeDasharray="72 928"
-          strokeDashoffset={borderOrbitOffset}
-          opacity={0.18}
-          style={{filter: `drop-shadow(0 0 4px ${panel.accent})`}}
-        />
-        <rect
-          x={2}
-          y={2}
-          width={block.width - 4}
-          height={boxHeight - 4}
-          rx={20}
-          pathLength={1000}
-          fill="none"
-          stroke={panel.accent}
-          strokeWidth={2.2}
-          strokeLinecap="round"
-          strokeDasharray="72 928"
-          strokeDashoffset={borderOrbitOffset}
-          opacity={0.67}
-        />
-      </svg>
+        style={{
+          position: 'absolute',
+          inset: 0,
+          zIndex: 0,
+          pointerEvents: 'none',
+          opacity: focus,
+          mixBlendMode: 'screen',
+          background: [
+            `radial-gradient(ellipse 205px 92px at ${glowX.toFixed(2)}% ${glowY.toFixed(2)}%, ${panel.accent}44 0%, ${panel.accent}20 42%, transparent 82%)`,
+            `radial-gradient(ellipse 300px 130px at ${glowX.toFixed(2)}% ${glowY.toFixed(2)}%, rgba(218,233,255,0.085) 0%, transparent 84%)`,
+          ].join(', '),
+        }}
+      />}
       <div
         style={{
           width: '100%',
@@ -336,8 +323,8 @@ const CardStackBlock: React.FC<{block: InfoBlock; index: number}> = ({block, ind
           zIndex: 1,
           clipPath: `inset(0 ${revealRight}% 0 0)`,
           opacity: textOpacity,
-          filter: `brightness(${(1 + 0.23 * focus).toFixed(3)})`,
-          textShadow: `0 2px 10px rgba(0,0,0,0.58), 0 0 ${Math.round(9 * focus)}px rgba(255,255,255,${(0.50 * focus).toFixed(3)})`,
+          filter: `brightness(${(1 + (paper ? 0.09 : 0.23) * focus).toFixed(3)})`,
+          textShadow: paper ? 'none' : `0 2px 10px rgba(0,0,0,0.58), 0 0 ${Math.round(9 * focus)}px rgba(255,255,255,${(0.50 * focus).toFixed(3)})`,
         }}
       >
       {visibleLines.map((line, lineIndex) => {
@@ -348,8 +335,8 @@ const CardStackBlock: React.FC<{block: InfoBlock; index: number}> = ({block, ind
           const startOffset = runOffset;
           runOffset += chars.length;
           const scale = run.kind === 'number' ? 1.28 : run.kind === 'emphasis' ? 1.18 : 1;
-          const weight = run.kind === 'normal' ? 600 : 800;
-          const color = run.kind === 'normal' ? 'rgba(250,252,255,0.98)' : panel.accent;
+          const weight = run.kind === 'normal' ? 600 : (paper ? 700 : 800);
+          const color = paper ? (run.kind === 'normal' ? paper.ink : paper.secondaryInk) : (run.kind === 'normal' ? 'rgba(250,252,255,0.98)' : panel.accent);
           if (block.countUp && run.kind === 'number' && !countUpUsed) {
             countUpUsed = true;
             const runStartProgress = startOffset / totalChars;
@@ -410,7 +397,7 @@ const CardStackBlock: React.FC<{block: InfoBlock; index: number}> = ({block, ind
   );
 };
 
-const SceneVisual: React.FC<{scene: Scene}> = ({scene}) => {
+const SceneVisual: React.FC<{scene: Scene; theme: VisualThemeName}> = ({scene, theme}) => {
   if (scene.layoutFamily !== 'card_stack' || scene.layoutVariant !== 'long_stack' || scene.motionFamily !== 'fish_reveal') {
     throw new Error('CARD_LAYOUT_FAMILY');
   }
@@ -420,7 +407,7 @@ const SceneVisual: React.FC<{scene: Scene}> = ({scene}) => {
       throw new Error('CARD_FIXED_GEOMETRY');
     }
   });
-  return <>{scene.blocks.map((block, index) => <CardStackBlock key={index} block={block} index={index} />)}</>;
+  return <>{scene.blocks.map((block, index) => <CardStackBlock key={index} block={block} index={index} theme={theme} />)}</>;
 };
 
 const CAPTION_MAX_CHARS = 40;
@@ -511,7 +498,7 @@ const CaptionLayer: React.FC<{captions: VideoJob['captions']}> = ({captions}) =>
   );
 };
 
-export const FinanceVideo: React.FC<VideoJob> = ({audio, scenes, captions, hook}) => {
+export const FinanceVideo: React.FC<VideoJob> = ({audio, scenes, captions, hook, visualTheme = 'style1'}) => {
   return (
     <AbsoluteFill style={{backgroundColor: '#000'}}>
       <Audio src={staticFile(audio)} />
@@ -530,7 +517,7 @@ export const FinanceVideo: React.FC<VideoJob> = ({audio, scenes, captions, hook}
               src={staticFile(scene.background)}
               style={{width: '100%', height: '100%', objectFit: 'contain'}}
             />
-            <SceneVisual scene={scene} />
+            <SceneVisual scene={scene} theme={visualTheme} />
           </AbsoluteFill>
         </Sequence>
       ))}

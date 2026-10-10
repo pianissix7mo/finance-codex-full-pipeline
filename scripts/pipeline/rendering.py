@@ -149,7 +149,8 @@ def prepare_remotion(ctx):
         }
         scenes.append(scene_props)
     target = ctx['job'] / 'remotion-job.json'
-    props = {'audio':(ctx['public']/'final-voice.m4a').relative_to(ctx['root']/'public').as_posix(),
+    props = {'visualTheme':ctx.get('visual_theme','style1'),
+             'audio':(ctx['public']/'final-voice.m4a').relative_to(ctx['root']/'public').as_posix(),
              'durationInFrames':duration,'scenes':scenes,'captions':captions}
     if hook_prop:
         if not scenes or scenes[0]['startFrame'] != hook_prop['durationInFrames']:

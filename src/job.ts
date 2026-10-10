@@ -1,6 +1,7 @@
 export type LayoutFamily = 'card_stack';
 export type LayoutVariant = 'long_stack';
 export type MotionFamily = 'fish_reveal';
+export type VisualThemeName = 'style1' | 'style2';
 
 export type InfoBlock = {
   text: string;
@@ -36,6 +37,7 @@ export type Scene = {
 
 export type VideoJob = {
   audio: string;
+  visualTheme?: VisualThemeName;
   hook?: {file: string; durationInFrames: number};
   durationInFrames: number;
   scenes: Scene[];

@@ -1,12 +1,17 @@
 name: Finance Video Studio Windows local-test build
 on:
   push:
-    branches: [main]
+    branches: [main, 'feature/multichannel-science-themes-20261010']
   workflow_dispatch:
 env:
   PYTHONUTF8: '1'
 permissions:
   contents: read
+# Keep the latest experimental build; avoid many expensive preview artifacts.
+# The production main build is never cancelled by preview updates.
+concurrency:
+  group: windows-studio-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_name == 'feature/multichannel-science-themes-20261010' }}
 jobs:
   windows:
     runs-on: windows-latest
@@ -26,6 +31,12 @@ jobs:
         run: python -m unittest discover -s tests -p test_v2_cache_regression.py -v
       - name: Install pinned Remotion and fonts
         run: npm ci --no-audit --no-fund
+      - name: Type-check experimental Remotion theme profiles
+        if: ${{ github.ref_name == 'feature/multichannel-science-themes-20261010' }}
+        run: npx tsc --noEmit
+      - name: Check experimental Python syntax
+        if: ${{ github.ref_name == 'feature/multichannel-science-themes-20261010' }}
+        run: python -m compileall -q studio scripts
       - name: Install FFmpeg and FFprobe from direct Windows archive
         shell: pwsh
         run: |
@@ -46,7 +57,7 @@ jobs:
         run: python packaging/build_windows.py
       - uses: actions/upload-artifact@v4
         with:
-          name: FinanceVideoStudio-Windows-x64-LOCAL-TEST
+          name: ${{ github.ref_name == 'main' && 'FinanceVideoStudio-Windows-x64-LOCAL-TEST' || 'FinanceVideoStudio-Windows-x64-SCIENCE-PREVIEW' }}
           path: dist/FinanceVideoStudio
           retention-days: 14
           include-hidden-files: true
