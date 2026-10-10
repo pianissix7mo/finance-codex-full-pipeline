@@ -15,8 +15,7 @@ import {
   useCurrentFrame,
 } from 'remotion';
 import type {InfoBlock, Scene, VideoJob} from './job';
-import {EDITORIAL_THEMES, isEditorialTheme} from './visual-themes';
-import type {VisualThemeName} from './visual-themes';
+import {STYLE_2_THEME} from './visual-themes';
 
 // Bundle the Chinese font with the Remotion app so fresh sandboxes do not
 // depend on OS-installed CJK fonts or runtime web-font downloads.
@@ -226,7 +225,7 @@ const CardStackBlock: React.FC<{block: InfoBlock; index: number; theme: VisualTh
     clampProgress(frame, textStart, textStart + focusFadeFrames),
     1 - clampProgress(frame, spokenEndFrame - focusFadeFrames + 1, spokenEndFrame + 1),
   );
-  const editorial = isEditorialTheme(theme) ? EDITORIAL_THEMES[theme] : null;
+  const editorial = theme === 'style2' ? STYLE_2_THEME : null;
   const paper = editorial?.palette[index % 4];
   const panel = CARD_STACK_STYLES[index % CARD_STACK_STYLES.length];
   // A single muted highlight travels around the active card's rounded edge
@@ -339,22 +338,6 @@ const CardStackBlock: React.FC<{block: InfoBlock; index: number; theme: VisualTh
           opacity={0.67}
         />
       </svg>}
-      {paper && editorial && Math.max(...visibleLines.map((line) => weightedTextUnits(line))) < 12 && (
-        <svg aria-hidden="true" width="31" height="31" viewBox="0 0 32 32"
-          style={{position:'absolute', top:12, right:17, opacity:0.36, pointerEvents:'none'}}>
-          {editorial.iconStyle === 'research-outline' ? (
-            <>
-              <path d="M16 7C12 3 4 5 4 11v12c6-2 10-1 12 2M16 7c4-4 12-2 12 4v12c-6-2-10-1-12 2V7" fill="none" stroke={paper.accent} strokeWidth="1.8" strokeLinejoin="round"/>
-              <path d="M8 12h4m-4 4h4m8-4h4m-4 4h4" stroke={paper.accent} strokeWidth="1.5"/>
-            </>
-          ) : (
-            <>
-              <path d="M5 21c4-12 12-15 22-15-1 12-7 19-17 19-3 0-5-2-5-4Z" fill="none" stroke={paper.accent} strokeWidth="1.8" strokeLinejoin="round"/>
-              <path d="M7 26c4-7 9-11 17-15" stroke={paper.accent} strokeWidth="1.8" strokeLinecap="round"/>
-            </>
-          )}
-        </svg>
-      )}
       <div
         style={{
           width: '100%',
@@ -537,7 +520,7 @@ const CaptionLayer: React.FC<{captions: VideoJob['captions']}> = ({captions}) =>
   );
 };
 
-export const FinanceVideo: React.FC<VideoJob> = ({audio, scenes, captions, hook, visualTheme = 'finance'}) => {
+export const FinanceVideo: React.FC<VideoJob> = ({audio, scenes, captions, hook, visualTheme = 'style1'}) => {
   return (
     <AbsoluteFill style={{backgroundColor: '#000'}}>
       <Audio src={staticFile(audio)} />
