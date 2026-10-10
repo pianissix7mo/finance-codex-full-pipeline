@@ -98,6 +98,24 @@ const animatedMetricText = (line: string, localFrame: number): string => {
   return `${line.slice(0, spec.start)}${replacement}${line.slice(spec.start + spec.length)}`;
 };
 
+// Display-only formatting: source card JSON and Fish narration remain unchanged.
+const formatCardNumbers = (text: string): string =>
+  text.replace(
+    /(?<![A-Za-z0-9_.])([+-]?\d[\d,]*(?:\.\d+)?)(?![A-Za-z0-9_])/g,
+    (value, _number, offset: number, original: string) => {
+      if (!/^[+-]?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/.test(value)) return value;
+      const digits = value.replace(/^[+-]/, '').split('.')[0].replace(/,/g, '');
+      const trailingText = original.slice(offset + value.length);
+      if (/^(?:19|20)\d{2}$/.test(digits) &&
+          (/^(?:年|年度|财年|Q[1-4])/.test(trailingText) || original.trim() === value)) {
+        return value;
+      }
+      const sign = /^[+-]/.test(value) ? value[0] : '';
+      const decimal = value.includes('.') ? '.' + value.split('.')[1] : '';
+      return sign + digits.replace(/\B(?=(\d{3})+(?!\d))/g, ',') + decimal;
+    },
+  );
+
 const CARD_STACK_STYLES: PanelStyle[] = [
   {accent: '#f4c65f', tint: 'rgba(244,198,95,0.105)', border: 'rgba(145,181,211,0.25)'},
   {accent: '#ff6b73', tint: 'rgba(255,107,115,0.10)', border: 'rgba(145,181,211,0.25)'},
@@ -199,15 +217,16 @@ const CardStackBlock: React.FC<{block: InfoBlock; index: number}> = ({block, ind
     extrapolateRight: 'clamp',
   });
   const panel = CARD_STACK_STYLES[index % CARD_STACK_STYLES.length];
-  const lines = block.text.split('\n').map((line) => line.trim()).filter(Boolean);
-  const visibleLines = lines.length ? lines : [block.text];
+  const lines = block.text.split('\n').map((line) => formatCardNumbers(line.trim())).filter(Boolean);
+  const visibleLines = lines.length ? lines : [formatCardNumbers(block.text)];
+  const visibleEmphasisTerms = (block.emphasisTerms ?? []).map(formatCardNumbers);
   const boxHeight = block.height;
   const baseFont = fittedCardFontSize(
     visibleLines,
     block.fontSize,
     block.width,
     boxHeight,
-    block.emphasisTerms ?? [],
+    visibleEmphasisTerms,
   );
   const paddingX = Math.max(36, Math.round(baseFont * 0.46));
   const paddingY = Math.max(22, Math.round(baseFont * 0.32));
@@ -264,7 +283,7 @@ const CardStackBlock: React.FC<{block: InfoBlock; index: number}> = ({block, ind
         }}
       >
       {visibleLines.map((line, lineIndex) => {
-        const lineRuns = styledRunsForLine(line, block.emphasisTerms ?? []);
+        const lineRuns = styledRunsForLine(line, visibleEmphasisTerms);
         let runOffset = globalOffset;
         const rendered = lineRuns.map((run, runIndex) => {
           const chars = Array.from(run.text);
@@ -339,7 +358,7 @@ const SceneVisual: React.FC<{scene: Scene}> = ({scene}) => {
   }
   if (scene.blocks.length !== 4) throw new Error('CARD_COUNT');
   scene.blocks.forEach((block, index) => {
-    if (block.x !== 20 || block.y !== [224, 392, 560, 728][index] || block.width !== 684 || block.height !== 148) {
+    if (block.x !== 60 || block.y !== [224, 392, 560, 728][index] || block.width !== 684 || block.height !== 148) {
       throw new Error('CARD_FIXED_GEOMETRY');
     }
   });
