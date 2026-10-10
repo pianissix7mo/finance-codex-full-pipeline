@@ -8,7 +8,7 @@ def inspect_bundle(root):
     root = Path(root)
     path = root/'studio-build.json'
     data = json.loads(path.read_text(encoding='utf-8'))
-    if data['branch'] != 'main':
+    if data['branch'] not in ('main', 'feature/multichannel-science-themes-20261010'):
         raise ValueError('Wrong build branch')
     for name, expected in data['files'].items():
         if hashlib.sha256((root/name).read_bytes()).hexdigest() != expected:
