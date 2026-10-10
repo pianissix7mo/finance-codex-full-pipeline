@@ -15,6 +15,8 @@ import {
   useCurrentFrame,
 } from 'remotion';
 import type {InfoBlock, Scene, VideoJob} from './job';
+import {EDITORIAL_THEMES, isEditorialTheme} from './visual-themes';
+import type {VisualThemeName} from './visual-themes';
 
 // Bundle the Chinese font with the Remotion app so fresh sandboxes do not
 // depend on OS-installed CJK fonts or runtime web-font downloads.
@@ -195,7 +197,7 @@ const clampProgress = (frame: number, start: number, end: number): number =>
     extrapolateRight: 'clamp',
   });
 
-const CardStackBlock: React.FC<{block: InfoBlock; index: number}> = ({block, index}) => {
+const CardStackBlock: React.FC<{block: InfoBlock; index: number; theme: VisualThemeName}> = ({block, index, theme}) => {
   const frame = useCurrentFrame();
   const textStart = block.textStartFrame;
   const textEnd = Math.max(textStart + 1, block.textEndFrame);
@@ -224,6 +226,8 @@ const CardStackBlock: React.FC<{block: InfoBlock; index: number}> = ({block, ind
     clampProgress(frame, textStart, textStart + focusFadeFrames),
     1 - clampProgress(frame, spokenEndFrame - focusFadeFrames + 1, spokenEndFrame + 1),
   );
+  const editorial = isEditorialTheme(theme) ? EDITORIAL_THEMES[theme] : null;
+  const paper = editorial?.palette[index % 4];
   const panel = CARD_STACK_STYLES[index % CARD_STACK_STYLES.length];
   // A single muted highlight travels around the active card's rounded edge
   // once every seven seconds; the card, contents and other cards never move.
@@ -259,13 +263,19 @@ const CardStackBlock: React.FC<{block: InfoBlock; index: number}> = ({block, ind
         height: boxHeight,
         boxSizing: 'border-box',
         padding: `${paddingY}px ${paddingX}px`,
-        border: `1.25px solid rgba(${Math.round(145 + 60 * focus)}, ${Math.round(181 + 42 * focus)}, ${Math.round(211 + 28 * focus)}, ${(0.25 + 0.49 * focus).toFixed(3)})`,
-        borderRadius: 22,
-        background: `linear-gradient(90deg, ${panel.tint} 0%, rgba(${Math.round(3 + 18 * focus)},${Math.round(16 + 25 * focus)},${Math.round(36 + 30 * focus)},0.96) 22%, rgba(${Math.round(1 + 16 * focus)},${Math.round(8 + 22 * focus)},${Math.round(20 + 28 * focus)},0.97) 100%)`,
-        boxShadow: `0 12px 30px rgba(0,0,0,0.30), inset 0 1px 0 rgba(255,255,255,${(0.028 + 0.16 * focus).toFixed(3)}), 0 0 ${Math.round(17 * focus)}px rgba(130,190,255,${(0.24 * focus).toFixed(3)})`,
+        border: paper
+          ? `1.5px solid ${focus > 0.08 ? paper.accent : paper.edge}`
+          : `1.25px solid rgba(${Math.round(145 + 60 * focus)}, ${Math.round(181 + 42 * focus)}, ${Math.round(211 + 28 * focus)}, ${(0.25 + 0.49 * focus).toFixed(3)})`,
+        borderRadius: editorial?.cornerRadius ?? 22,
+        background: paper
+          ? `linear-gradient(110deg, ${paper.tint} 0%, ${paper.surface} 38%, ${paper.surface} 100%)`
+          : `linear-gradient(90deg, ${panel.tint} 0%, rgba(${Math.round(3 + 18 * focus)},${Math.round(16 + 25 * focus)},${Math.round(36 + 30 * focus)},0.96) 22%, rgba(${Math.round(1 + 16 * focus)},${Math.round(8 + 22 * focus)},${Math.round(20 + 28 * focus)},0.97) 100%)`,
+        boxShadow: paper
+          ? `0 9px 24px rgba(33,39,44,0.12), inset 0 1px 0 rgba(255,255,255,0.94), 0 0 ${Math.round(13 * focus)}px ${paper.tint}`
+          : `0 12px 30px rgba(0,0,0,0.30), inset 0 1px 0 rgba(255,255,255,${(0.028 + 0.16 * focus).toFixed(3)}), 0 0 ${Math.round(17 * focus)}px rgba(130,190,255,${(0.24 * focus).toFixed(3)})`,
         fontFamily: CJK_FONT_FAMILY,
-        color: 'white',
-        textShadow: '0 2px 10px rgba(0,0,0,0.58)',
+        color: paper?.ink ?? 'white',
+        textShadow: paper ? 'none' : '0 2px 10px rgba(0,0,0,0.58)',
         opacity: enterProgress,
         transform: `translateX(${translateX}px)`,
         fontVariantNumeric: 'tabular-nums',
@@ -283,14 +293,14 @@ const CardStackBlock: React.FC<{block: InfoBlock; index: number}> = ({block, ind
           top: -1.25,
           bottom: -1.25,
           width: 8,
-          borderRadius: '22px 0 0 22px',
-          background: panel.accent,
+          borderRadius: paper ? '26px 0 0 26px' : '22px 0 0 22px',
+          background: paper?.accent ?? panel.accent,
           filter: `brightness(${(1 + 0.42 * focus).toFixed(3)})`,
-          boxShadow: `0 0 12px ${panel.tint}, 0 0 ${Math.round(16 * focus)}px rgba(255,255,255,${(0.35 * focus).toFixed(3)})`,
+          boxShadow: paper ? 'none' : `0 0 12px ${panel.tint}, 0 0 ${Math.round(16 * focus)}px rgba(255,255,255,${(0.35 * focus).toFixed(3)})`,
         }}
       />
-      {/* One soft glint orbits the active outline; no full neon ring or rotation. */}
-      <svg
+      {/* Preserve the finance glint only for finance/tech; editorial cards use a still paper border. */}
+      {!paper && <svg
         aria-hidden="true"
         width={block.width}
         height={boxHeight}
@@ -328,7 +338,23 @@ const CardStackBlock: React.FC<{block: InfoBlock; index: number}> = ({block, ind
           strokeDashoffset={borderOrbitOffset}
           opacity={0.67}
         />
-      </svg>
+      </svg>}
+      {paper && editorial && Math.max(...visibleLines.map((line) => weightedTextUnits(line))) < 12 && (
+        <svg aria-hidden="true" width="31" height="31" viewBox="0 0 32 32"
+          style={{position:'absolute', top:12, right:17, opacity:0.36, pointerEvents:'none'}}>
+          {editorial.iconStyle === 'research-outline' ? (
+            <>
+              <path d="M16 7C12 3 4 5 4 11v12c6-2 10-1 12 2M16 7c4-4 12-2 12 4v12c-6-2-10-1-12 2V7" fill="none" stroke={paper.accent} strokeWidth="1.8" strokeLinejoin="round"/>
+              <path d="M8 12h4m-4 4h4m8-4h4m-4 4h4" stroke={paper.accent} strokeWidth="1.5"/>
+            </>
+          ) : (
+            <>
+              <path d="M5 21c4-12 12-15 22-15-1 12-7 19-17 19-3 0-5-2-5-4Z" fill="none" stroke={paper.accent} strokeWidth="1.8" strokeLinejoin="round"/>
+              <path d="M7 26c4-7 9-11 17-15" stroke={paper.accent} strokeWidth="1.8" strokeLinecap="round"/>
+            </>
+          )}
+        </svg>
+      )}
       <div
         style={{
           width: '100%',
@@ -336,8 +362,8 @@ const CardStackBlock: React.FC<{block: InfoBlock; index: number}> = ({block, ind
           zIndex: 1,
           clipPath: `inset(0 ${revealRight}% 0 0)`,
           opacity: textOpacity,
-          filter: `brightness(${(1 + 0.23 * focus).toFixed(3)})`,
-          textShadow: `0 2px 10px rgba(0,0,0,0.58), 0 0 ${Math.round(9 * focus)}px rgba(255,255,255,${(0.50 * focus).toFixed(3)})`,
+          filter: `brightness(${(1 + (paper ? 0.09 : 0.23) * focus).toFixed(3)})`,
+          textShadow: paper ? 'none' : `0 2px 10px rgba(0,0,0,0.58), 0 0 ${Math.round(9 * focus)}px rgba(255,255,255,${(0.50 * focus).toFixed(3)})`,
         }}
       >
       {visibleLines.map((line, lineIndex) => {
@@ -348,8 +374,8 @@ const CardStackBlock: React.FC<{block: InfoBlock; index: number}> = ({block, ind
           const startOffset = runOffset;
           runOffset += chars.length;
           const scale = run.kind === 'number' ? 1.28 : run.kind === 'emphasis' ? 1.18 : 1;
-          const weight = run.kind === 'normal' ? 600 : 800;
-          const color = run.kind === 'normal' ? 'rgba(250,252,255,0.98)' : panel.accent;
+          const weight = run.kind === 'normal' ? (editorial?.fontWeight ?? 600) : (paper ? 700 : 800);
+          const color = paper ? (run.kind === 'normal' ? paper.ink : paper.secondaryInk) : (run.kind === 'normal' ? 'rgba(250,252,255,0.98)' : panel.accent);
           if (block.countUp && run.kind === 'number' && !countUpUsed) {
             countUpUsed = true;
             const runStartProgress = startOffset / totalChars;
@@ -410,7 +436,7 @@ const CardStackBlock: React.FC<{block: InfoBlock; index: number}> = ({block, ind
   );
 };
 
-const SceneVisual: React.FC<{scene: Scene}> = ({scene}) => {
+const SceneVisual: React.FC<{scene: Scene; theme: VisualThemeName}> = ({scene, theme}) => {
   if (scene.layoutFamily !== 'card_stack' || scene.layoutVariant !== 'long_stack' || scene.motionFamily !== 'fish_reveal') {
     throw new Error('CARD_LAYOUT_FAMILY');
   }
@@ -420,7 +446,7 @@ const SceneVisual: React.FC<{scene: Scene}> = ({scene}) => {
       throw new Error('CARD_FIXED_GEOMETRY');
     }
   });
-  return <>{scene.blocks.map((block, index) => <CardStackBlock key={index} block={block} index={index} />)}</>;
+  return <>{scene.blocks.map((block, index) => <CardStackBlock key={index} block={block} index={index} theme={theme} />)}</>;
 };
 
 const CAPTION_MAX_CHARS = 40;
@@ -511,7 +537,7 @@ const CaptionLayer: React.FC<{captions: VideoJob['captions']}> = ({captions}) =>
   );
 };
 
-export const FinanceVideo: React.FC<VideoJob> = ({audio, scenes, captions, hook}) => {
+export const FinanceVideo: React.FC<VideoJob> = ({audio, scenes, captions, hook, visualTheme = 'finance'}) => {
   return (
     <AbsoluteFill style={{backgroundColor: '#000'}}>
       <Audio src={staticFile(audio)} />
@@ -530,7 +556,7 @@ export const FinanceVideo: React.FC<VideoJob> = ({audio, scenes, captions, hook}
               src={staticFile(scene.background)}
               style={{width: '100%', height: '100%', objectFit: 'contain'}}
             />
-            <SceneVisual scene={scene} />
+            <SceneVisual scene={scene} theme={visualTheme} />
           </AbsoluteFill>
         </Sequence>
       ))}
