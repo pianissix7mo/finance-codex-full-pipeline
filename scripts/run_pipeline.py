@@ -44,12 +44,18 @@ def execute(args):
             inputs=load_input(args.input_dir,ROOT,job)
             from pipeline.publish_schedule import normalize_publish_at
             target=normalize_publish_at(args.publish_at) if args.publish_at else None
-            state={'version':2,'run_id':run_id,'inputs':inputs,'publish_at':target,'render_concurrency':int(os.getenv('FINANCE_RENDER_CONCURRENCY','8')),'stages':{}}
+            theme=os.getenv('FINANCE_VISUAL_THEME','finance')
+            if theme not in ('finance','tech','psychology','health'):
+                raise Blocked('VISUAL_THEME','Unknown visual theme')
+            state={'version':2,'run_id':run_id,'inputs':inputs,'publish_at':target,'render_concurrency':int(os.getenv('FINANCE_RENDER_CONCURRENCY','8')),'visual_theme':theme,'stages':{}}
             write_json(state_path,state)
         verify_snapshot(state['inputs'])
         from process_voice import resolve_voice_speed
         resolve_voice_speed(job/'final-timing.json')
-        ctx={'root':ROOT,'job':job,'public':public,'input':state['inputs'],'run_id':run_id,'privacy':'private' if state['publish_at'] else 'unlisted','publish_at':state['publish_at'],'render_concurrency':state['render_concurrency']}
+        theme=state.get('visual_theme','finance')
+        if theme not in ('finance','tech','psychology','health'):
+            raise Blocked('VISUAL_THEME','Saved job contains an unsupported visual theme')
+        ctx={'root':ROOT,'job':job,'public':public,'input':state['inputs'],'run_id':run_id,'visual_theme':theme,'privacy':'private' if state['publish_at'] else 'unlisted','publish_at':state['publish_at'],'render_concurrency':state['render_concurrency']}
         emit('JOB_LOCK_ACQUIRED',run_id=run_id,state=str(state_path))
         for number,name in OPERATIONS:
             verify_snapshot(state['inputs'])
