@@ -5,7 +5,7 @@ import re
 
 from .io import Blocked, read_json
 
-EXPECTED_CARD_GEOMETRY = tuple((20, y, 684, 148) for y in (224, 392, 560, 728))
+EXPECTED_CARD_GEOMETRY = tuple((60, y, 684, 148) for y in (224, 392, 560, 728))
 MAX_RENDERED_CARD_LINES = 2
 _NUMBER = re.compile(r'[+-]?\d[\d,]*(?:\.\d+)?(?:[%％]|bps|bp|万|亿|兆|倍|财年|年|美元|人民币|元)?', re.I)
 _LITERAL_NEWLINE_ESCAPE = re.compile(r'\\+n')
@@ -64,6 +64,28 @@ def validate_visual_cards(data, scene_ids):
     return data
 
 
+# Match the display-only grouping performed in src/video.tsx.
+# Never change the authoritative ZIP card copy or emphasis_terms.
+_CARD_DISPLAY_NUMBER = re.compile(r'(?<![A-Za-z0-9_.,])([+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?![A-Za-z0-9_]|,\d)')
+
+
+def _format_card_numbers(line, preserve_standalone_year=True):
+    def replace(match):
+        value = match.group(1)
+        if not re.fullmatch(r'[+-]?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?', value):
+            return value
+        digits = value.lstrip('+-').split('.')[0].replace(',', '')
+        after = match.string[match.end():]
+        if (re.fullmatch(r'(?:19|20)\d{2}', digits) and
+                (re.match(r'(?:年|年度|财年|Q[1-4])', after) or (preserve_standalone_year and line.strip() == value))):
+            return value
+        sign = value[0] if value.startswith(('+', '-')) else ''
+        fraction = '.' + value.split('.', 1)[1] if '.' in value else ''
+        grouped = re.sub(r'\B(?=(\d{3})+(?!\d))', ',', digits)
+        return sign + grouped + fraction
+    return _CARD_DISPLAY_NUMBER.sub(replace, line)
+
+
 def _styled_units(line, terms):
     ranges = [(m.start(), m.end()) for m in _NUMBER.finditer(line)]
     emphasis = []
@@ -97,7 +119,14 @@ def _font_candidates(requested):
 def _fit_lines(lines, terms, requested):
     if not lines or len(lines) > MAX_RENDERED_CARD_LINES:
         return None
-    units = max(_styled_units(line, terms) for line in lines)
+    # Measure what Remotion actually draws, including grouping commas.
+    visible_lines = [_format_card_numbers(line) for line in lines]
+    visible_terms = []
+    for term in terms:
+        grouped = _format_card_numbers(term, preserve_standalone_year=False)
+        visible_terms.append(grouped if any(grouped in line for line in visible_lines)
+                             else _format_card_numbers(term))
+    units = max(_styled_units(line, visible_terms) for line in visible_lines)
     for font in _font_candidates(requested):
         px = max(36, math.floor(font * 0.46 + 0.5))
         py = max(22, math.floor(font * 0.32 + 0.5))

@@ -131,6 +131,9 @@ def _normalize_display_text(text):
 
     # Convert common measurable quantities/counters while leaving idioms such as
     # “一口气” or list markers such as “一是/二是” in Chinese.
+    natural_counter_units = (
+        r'(?:个|张|家|台|层|颗|枚|条|项|人|名|位|套|份|次|只|座|架|笔|款)'
+    )
     quantity_units = (
         r'(?:倍|个|张|家|台|层|颗|枚|条|项|人|天|小时|分钟|秒|基点|参数|'
         r'GW|MW|kW|W|GB|TB|PB|GHz|MHz|nm)'
@@ -148,6 +151,13 @@ def _normalize_display_text(text):
         # range (两三家、三五家、七八个), not a positional integer like 23/35/78.
         if re.match(r'^[一二两三四五六七八九]{2}', token):
             return token
+        # Keep small ordinary counts in natural Chinese rather than "1家/2个".
+        if '点' not in token and not token.startswith(('负', '正')):
+            amount = _parse_chinese_integer(token)
+            if 1 <= amount <= 9 and re.match(rf'\s*{natural_counter_units}', match.string[match.end():]):
+                if token == '二' and match.string[match.start()-1:match.start()] != '第':
+                    return '两'
+                return token
         return _chinese_number_to_ascii(token, preserve_terminal_large=True)
 
     text = re.sub(
@@ -155,5 +165,15 @@ def _normalize_display_text(text):
         quantity_repl,
         text,
         flags=re.I,
+    )
+    # Also handle manifests that already supply "1个/2家" as digits.
+    # Decimal quantities, years, amounts and identifiers remain unchanged.
+    digits = {'1': '一', '2': '两', '3': '三', '4': '四', '5': '五',
+              '6': '六', '7': '七', '8': '八', '9': '九'}
+    text = re.sub(
+        rf'(?<![A-Za-z0-9_.+-])([1-9])(?=\s*{natural_counter_units})',
+        lambda m: ('二' if m.string[m.start()-1:m.start()] == '第' and m.group(1) == '2'
+                   else digits[m.group(1)]),
+        text,
     )
     return text

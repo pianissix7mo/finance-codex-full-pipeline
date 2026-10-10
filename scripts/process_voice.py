@@ -24,17 +24,11 @@ def run(cmd: list[str]) -> None:
 
 
 def decode_segment(src: Path, dst: Path) -> None:
-    filters = (
-        "highpass=f=70,"
-        "afftdn=nf=-35,"
-        "adeclick,"
-        "deesser=i=0.2:m=0.5:f=0.5,"
-        "lowpass=f=14500,"
-        "alimiter=limit=0.89"
-    )
+    # Fish audio is already digitally synthesized: microphone-style cleanup
+    # can cause metallic/grainy artifacts. Decode only, preserving its timbre.
     run([
         "ffmpeg", "-y", "-v", "error", "-i", str(src),
-        "-ac", "1", "-ar", str(RATE), "-af", filters,
+        "-ac", "1", "-ar", str(RATE),
         "-c:a", "pcm_s16le", str(dst),
     ])
 
@@ -138,55 +132,17 @@ def resolve_voice_speed(out_timing: Path) -> tuple[float, Path, str]:
     return speed, state_path, "random"
 
 
-def smoothstep(x: np.ndarray) -> np.ndarray:
-    x = np.clip(x, 0.0, 1.0)
-    return x * x * (3.0 - 2.0 * x)
-
-
-def asymmetric_expand(audio: np.ndarray) -> tuple[np.ndarray, float]:
+def reference_level_db(audio: np.ndarray) -> float:
+    """Keep the timing metadata's reference level without altering the voice."""
     frame = int(RATE * 0.05)
-    if len(audio) < frame:
-        return audio, -30.0
-    usable = len(audio) // frame * frame
+    usable = (len(audio) // frame) * frame
+    if not usable:
+        return -90.0
     framed = audio[:usable].reshape(-1, frame)
     rms = np.sqrt(np.mean(np.square(framed), axis=1) + 1e-12)
     db = 20.0 * np.log10(rms + 1e-12)
     active = db > -48.0
-    if not np.any(active):
-        return audio, -30.0
-    reference_db = float(np.median(db[active]))
-    delta = db - reference_db
-    knee = smoothstep((delta - 1.0) / 2.0)
-    k_eff = 1.0 + 1.2 * knee
-    extra_db = np.where(delta > 1.0, (k_eff - 1.0) * np.maximum(delta, 0.0), 0.0)
-    extra_db = np.minimum(extra_db, 5.0)
-    extra_db = np.where(active, extra_db, 0.0)
-    gain_frames = np.power(10.0, extra_db / 20.0)
-    gain = np.repeat(gain_frames, frame)
-    if usable < len(audio):
-        gain = np.concatenate([gain, np.ones(len(audio) - usable, dtype=np.float32)])
-    kernel_len = max(3, int(RATE * 0.12))
-    # Same zero-padded boxcar as np.convolve(..., mode='same'), but O(N)
-    # instead of O(N * kernel_len); bound temporary memory on long videos.
-    left, right = kernel_len // 2, (kernel_len - 1) // 2
-    smoothed = np.empty_like(gain)
-    for start in range(0, len(gain), 1_000_000):
-        stop = min(len(gain), start + 1_000_000)
-        low, high = max(0, start - left), min(len(gain), stop + right)
-        sums = np.empty(high - low + 1, dtype=np.float64)
-        sums[0] = 0.0
-        np.cumsum(gain[low:high], dtype=np.float64, out=sums[1:])
-        indices = np.arange(start, stop, dtype=np.int64)
-        from_idx = np.maximum(indices - left, 0) - low
-        to_idx = np.minimum(indices + right + 1, len(gain)) - low
-        smoothed[start:stop] = (sums[to_idx] - sums[from_idx]) / kernel_len
-    gain = smoothed
-    output = audio * gain
-    peak = float(np.max(np.abs(output))) if len(output) else 0.0
-    ceiling = 10 ** (-1.0 / 20.0)
-    if peak > ceiling and peak > 0:
-        output *= ceiling / peak
-    return output.astype(np.float32), reference_db
+    return float(np.median(db[active])) if np.any(active) else -90.0
 
 
 def edge_silence(audio: np.ndarray) -> tuple[int, int]:
@@ -299,11 +255,13 @@ def main() -> int:
             segments, [read_wav(path) for path in cleaned_segments], speed)
 
         joined = np.concatenate(pieces) if pieces else np.zeros(1, dtype=np.float32)
-        expanded, reference_db = asymmetric_expand(joined)
-        expanded_wav = tmpdir / "expanded.wav"
-        write_wav(expanded_wav, expanded)
+        # Preserve original Fish timbre: skip dynamic expansion/gain boosts.
+        reference_db = reference_level_db(joined)
+        joined_wav = tmpdir / "joined.wav"
+        write_wav(joined_wav, joined)
         sped_wav = tmpdir / "sped.wav"
-        run(["ffmpeg","-y","-v","error","-i",str(expanded_wav),"-af",f"atempo={speed:.3f}",
+        run(["ffmpeg","-y","-v","error","-i",str(joined_wav),
+             "-af",f"atempo={speed:.3f},alimiter=limit=0.89:level=0",
              "-ac","1","-ar",str(RATE),"-c:a","pcm_s16le",str(sped_wav)])
         sped = read_wav(sped_wav)
         # atempo output has sample rounding/windowing. Use its measured duration
