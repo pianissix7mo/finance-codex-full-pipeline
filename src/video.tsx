@@ -225,6 +225,10 @@ const CardStackBlock: React.FC<{block: InfoBlock; index: number}> = ({block, ind
     1 - clampProgress(frame, spokenEndFrame - focusFadeFrames + 1, spokenEndFrame + 1),
   );
   const panel = CARD_STACK_STYLES[index % CARD_STACK_STYLES.length];
+  // A single muted highlight travels around the active card's rounded edge
+  // once every seven seconds; the card, contents and other cards never move.
+  // SVG pathLength makes the light's travel independent of card dimensions.
+  const borderOrbitOffset = -Math.max(0, frame - textStart) * (1000 / (30 * 7));
   const lines = block.text.split('\n').map((line) => formatCardNumbers(line.trim())).filter(Boolean);
   const visibleLines = lines.length ? lines : [formatCardNumbers(block.text)];
   const visibleEmphasisTerms = (block.emphasisTerms ?? []).map((term) => {
@@ -285,6 +289,46 @@ const CardStackBlock: React.FC<{block: InfoBlock; index: number}> = ({block, ind
           boxShadow: `0 0 12px ${panel.tint}, 0 0 ${Math.round(16 * focus)}px rgba(255,255,255,${(0.35 * focus).toFixed(3)})`,
         }}
       />
+      {/* One soft glint orbits the active outline; no full neon ring or rotation. */}
+      <svg
+        aria-hidden="true"
+        width={block.width}
+        height={boxHeight}
+        viewBox={`0 0 ${block.width} ${boxHeight}`}
+        style={{position: 'absolute', inset: 0, zIndex: 2, pointerEvents: 'none', opacity: focus}}
+      >
+        <rect
+          x={2}
+          y={2}
+          width={block.width - 4}
+          height={boxHeight - 4}
+          rx={20}
+          pathLength={1000}
+          fill="none"
+          stroke={panel.accent}
+          strokeWidth={5}
+          strokeLinecap="round"
+          strokeDasharray="72 928"
+          strokeDashoffset={borderOrbitOffset}
+          opacity={0.18}
+          style={{filter: `drop-shadow(0 0 4px ${panel.accent})`}}
+        />
+        <rect
+          x={2}
+          y={2}
+          width={block.width - 4}
+          height={boxHeight - 4}
+          rx={20}
+          pathLength={1000}
+          fill="none"
+          stroke={panel.accent}
+          strokeWidth={2.2}
+          strokeLinecap="round"
+          strokeDasharray="72 928"
+          strokeDashoffset={borderOrbitOffset}
+          opacity={0.67}
+        />
+      </svg>
       <div
         style={{
           width: '100%',
