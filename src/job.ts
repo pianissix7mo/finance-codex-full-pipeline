@@ -1,7 +1,7 @@
 export type LayoutFamily = 'card_stack';
 export type LayoutVariant = 'long_stack';
 export type MotionFamily = 'fish_reveal';
-export type VisualThemeName = 'finance' | 'tech' | 'psychology' | 'health';
+export type VisualThemeName = 'style1' | 'style2';
 
 export type InfoBlock = {
   text: string;
