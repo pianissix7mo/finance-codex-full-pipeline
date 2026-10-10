@@ -7,6 +7,11 @@ env:
   PYTHONUTF8: '1'
 permissions:
   contents: read
+# Keep the latest experimental build; avoid many expensive preview artifacts.
+# The production main build is never cancelled by preview updates.
+concurrency:
+  group: windows-studio-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_name == 'feature/multichannel-science-themes-20261010' }}
 jobs:
   windows:
     runs-on: windows-latest
