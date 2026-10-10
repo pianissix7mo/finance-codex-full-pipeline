@@ -66,10 +66,10 @@ def validate_visual_cards(data, scene_ids):
 
 # Match the display-only grouping performed in src/video.tsx.
 # Never change the authoritative ZIP card copy or emphasis_terms.
-_CARD_DISPLAY_NUMBER = re.compile(r'(?<![A-Za-z0-9_.])([+-]?\d[\d,]*(?:\.\d+)?)(?![A-Za-z0-9_])')
+_CARD_DISPLAY_NUMBER = re.compile(r'(?<![A-Za-z0-9_.,])([+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?![A-Za-z0-9_]|,\d)')
 
 
-def _format_card_numbers(line):
+def _format_card_numbers(line, preserve_standalone_year=True):
     def replace(match):
         value = match.group(1)
         if not re.fullmatch(r'[+-]?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?', value):
@@ -77,11 +77,11 @@ def _format_card_numbers(line):
         digits = value.lstrip('+-').split('.')[0].replace(',', '')
         after = match.string[match.end():]
         if (re.fullmatch(r'(?:19|20)\d{2}', digits) and
-                (re.match(r'(?:年|年度|财年|Q[1-4])', after) or line.strip() == value)):
+                (re.match(r'(?:年|年度|财年|Q[1-4])', after) or (preserve_standalone_year and line.strip() == value))):
             return value
         sign = value[0] if value.startswith(('+', '-')) else ''
         fraction = '.' + value.split('.', 1)[1] if '.' in value else ''
-        grouped = f'{int(digits):,}'
+        grouped = re.sub(r'\B(?=(\d{3})+(?!\d))', ',', digits)
         return sign + grouped + fraction
     return _CARD_DISPLAY_NUMBER.sub(replace, line)
 
@@ -120,8 +120,13 @@ def _fit_lines(lines, terms, requested):
     if not lines or len(lines) > MAX_RENDERED_CARD_LINES:
         return None
     # Measure what Remotion actually draws, including grouping commas.
-    visible_terms = [_format_card_numbers(term) for term in terms]
-    units = max(_styled_units(_format_card_numbers(line), visible_terms) for line in lines)
+    visible_lines = [_format_card_numbers(line) for line in lines]
+    visible_terms = []
+    for term in terms:
+        grouped = _format_card_numbers(term, preserve_standalone_year=False)
+        visible_terms.append(grouped if any(grouped in line for line in visible_lines)
+                             else _format_card_numbers(term))
+    units = max(_styled_units(line, visible_terms) for line in visible_lines)
     for font in _font_candidates(requested):
         px = max(36, math.floor(font * 0.46 + 0.5))
         py = max(22, math.floor(font * 0.32 + 0.5))
