@@ -26,9 +26,16 @@ jobs:
           node-version: '22'
       - name: Install Python dependencies
         run: python -m pip install -r requirements-desktop.txt
-      - name: Run focused V2 regression checks
+      - name: Check Python syntax
+        run: python -m compileall -q studio scripts tests
+      - name: Run V2 queue, upload, and processing safety checks
         if: ${{ !contains(github.event.head_commit.message, '[build-only]') }}
-        run: python -m unittest discover -s tests -p test_v2_cache_regression.py -v
+        run: |
+          python -m unittest discover -s tests -p test_v2_cache_regression.py -v
+          python -m unittest discover -s tests -p test_v2_async_processing.py -v
+          python -m unittest discover -s tests -p test_youtube_preflight_retry.py -v
+          python -m unittest discover -s tests -p test_youtube_upload_diagnostics.py -v
+          python -m unittest discover -s tests -p test_youtube_processing.py -v
       - name: Install pinned Remotion and fonts
         run: npm ci --no-audit --no-fund
       - name: Type-check experimental Remotion theme profiles

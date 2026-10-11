@@ -76,6 +76,69 @@ class AsyncQueueTests(unittest.TestCase):
             self.assertEqual(TaskQueue(root).tasks[0]['status'],'blocked')
 
 
+class Stage11OverlapTests(unittest.TestCase):
+    def test_save_and_upload_overlap_but_both_are_required(self):
+        from pipeline import stages
+        import os
+
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp);job=root/'job';job.mkdir()
+            (job/'final.mp4').write_bytes(b'validated media'*100)
+            sha=hashlib.sha256((job/'final.mp4').read_bytes()).hexdigest()
+            write_json(job/'audio-validation.json',{'ok':True,'sha256':sha})
+            write_json(job/'long-metadata.json',{'title':'test','description':'summary'})
+            thumbnail=root/'thumb.png';thumbnail.write_bytes(b'image')
+            ctx={'root':root,'job':job,'run_id':'desktop-test','privacy':'unlisted',
+                 'publish_at':None,'input':{'thumbnail':{'path':thumbnail}}}
+            payload={'title':'test','description':'summary','privacy':'unlisted',
+                     'category_id':'22','channel':'finance','target_channel_id':'UCtest'}
+            receipt={'ok':True,'video_uploaded':True,'video_id':'Abc12345678',
+                     'channel':'finance','channel_id':'UCtest','privacy':'unlisted',
+                     'thumbnail_uploaded':True,'run_id':'desktop-test','stage':11,
+                     'media_sha256':sha,'metadata':payload,'metadata_sha256':object_digest(payload)}
+            from threading import Event
+            upload_started=Event();save_started=Event()
+            def save(*args):
+                save_started.set()
+                if not upload_started.wait(4):raise AssertionError('upload did not overlap save')
+            def upload_script(*args,**kwargs):
+                upload_started.set()
+                if not save_started.wait(4):raise AssertionError('save did not overlap upload')
+                write_json(job/'long-upload.raw.json',receipt)
+            with patch.dict(os.environ,{'FINANCE_DESKTOP':'1','EXPECTED_FINANCE_CHANNEL_ID':'UCtest'}), \
+                 patch('studio.output.check_output_root'), \
+                 patch('studio.output.retain_mp4',side_effect=save), \
+                 patch.object(stages,'check_image'),patch.object(stages,'script',side_effect=upload_script):
+                self.assertEqual(stages.execute_stage(11,ctx),[job/'long-upload.json'])
+            self.assertTrue(save_started.is_set() and upload_started.is_set())
+            self.assertTrue((job/'long-upload.json').is_file())
+
+    def test_local_save_failure_after_upload_does_not_complete_stage(self):
+        from pipeline import stages
+        import os
+
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp);job=root/'job';job.mkdir()
+            (job/'final.mp4').write_bytes(b'verified')
+            sha=hashlib.sha256(b'verified').hexdigest()
+            write_json(job/'audio-validation.json',{'ok':True,'sha256':sha})
+            write_json(job/'long-metadata.json',{'title':'t','description':'d'})
+            thumb=root/'thumb.png';thumb.write_bytes(b'image')
+            ctx={'root':root,'job':job,'run_id':'r','privacy':'unlisted',
+                 'publish_at':None,'input':{'thumbnail':{'path':thumb}}}
+            def fake_upload(*args,**kwargs):
+                (job/'long-upload.raw.json').write_text('confirmed session receipt',encoding='utf-8')
+            with patch.dict(os.environ,{'FINANCE_DESKTOP':'1'}), \
+                 patch('studio.output.check_output_root'), \
+                 patch('studio.output.retain_mp4',side_effect=Blocked('MP4_COPY','disk error')), \
+                 patch.object(stages,'check_image'),patch.object(stages,'script',side_effect=fake_upload):
+                with self.assertRaises(Blocked):
+                    stages.execute_stage(11,ctx)
+            self.assertFalse((job/'long-upload.json').exists())
+            self.assertTrue((job/'final.mp4').exists())
+            self.assertTrue((job/'long-upload.raw.json').exists())
+
+
 class ReadOnlyFinalizerTests(unittest.TestCase):
     def fixture(self,root):
         run_id='desktop-verified';job=root/'work/jobs'/run_id;job.mkdir(parents=True)
