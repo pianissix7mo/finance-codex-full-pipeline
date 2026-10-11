@@ -14,23 +14,27 @@ def clean_all_cache(directory, queue, progress=None):
     is using the directories when they are removed.
     """
     directory = Path(directory)
-    if directory.is_symlink():
-        raise ValueError('软件数据根目录不能是符号链接。')
+    def redirected(path):
+        return path.is_symlink() or (hasattr(path,'is_junction') and path.is_junction())
+    if redirected(directory):
+        raise ValueError('软件数据根目录不能是符号链接或联接点。')
     try:
         with exclusive_file_lock(directory / 'locks' / 'v2-production.lock', wait=False), \
              exclusive_file_lock(directory / 'locks' / 'v2-processing.lock', wait=False):
             with queue.lock:
                 if any(task['status'] == 'running' for task in queue.tasks):
                     raise ValueError('有正在执行的任务，请先完全停止制作再清理。')
-                for name in ('runtime', 'tasks'):
-                    target = directory / name
-                    if target.is_symlink():
-                        raise ValueError('缓存目录不能是符号链接：' + name)
+                targets=[directory/name for name in ('runtime','tasks')]
+                # Check BOTH roots before deleting either one.
+                for target in targets:
+                    if redirected(target):
+                        raise ValueError('缓存目录不能是符号链接或联接点：' + target.name)
+                    if target.exists() and not target.is_dir():
+                        raise ValueError('缓存路径不是目录：' + target.name)
+                for target in targets:
                     if target.exists():
-                        if not target.is_dir():
-                            raise ValueError('缓存路径不是目录：' + name)
                         if progress:
-                            progress('正在删除 ' + name + ' 目录中的缓存…')
+                            progress('正在删除 ' + target.name + ' 目录中的缓存…')
                         shutil.rmtree(target)
                 cleared = len(queue.tasks)
                 queue.tasks.clear()

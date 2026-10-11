@@ -67,10 +67,17 @@ def execute(args):
                 emit(f'STAGE_{number}_{name}_CACHED_OK');continue
             if number==11:
                 # Reconcile durable server receipt before calling upload again.
-                meta=read_json(job/'long-metadata.json');identity=_upload_identity(ctx,11,job/'final.mp4',meta)
                 for candidate in (job/'long-upload.json',job/'long-upload.raw.json'):
                     if candidate.is_file():
+                        meta=read_json(job/'long-metadata.json')
+                        identity=_upload_identity(ctx,11,job/'final.mp4',meta)
                         receipt=upload_receipt(candidate.read_text(encoding='utf-8'),ctx['privacy'],identity)
+                        if os.getenv('FINANCE_DESKTOP') == '1':
+                            # A confirmed upload can outlive a failed E-drive copy.
+                            # Recover the copy before Stage 11 or cleanup can succeed;
+                            # this path makes no upload or Fish request.
+                            from studio.output import retain_mp4
+                            retain_mp4(ctx,identity['media_sha256'])
                         write_json(job/'long-upload.json',receipt)
                         state['stages']['11']={'status':'completed','outputs':[{'path':str(job/'long-upload.json'),'sha256':digest(job/'long-upload.json')}]};write_json(state_path,state);break
                 if state['stages'].get('11',{}).get('status')=='completed':continue

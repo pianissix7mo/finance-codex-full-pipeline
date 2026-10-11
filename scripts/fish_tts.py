@@ -3,6 +3,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -141,7 +142,7 @@ def synthesize(text: str, api_key: str, reference_id: str, *, retry_402: bool, d
         time.sleep(1)
         response = requests.post(API_URL, headers=headers, json=body, timeout=(30, 600))
     if response.status_code == 402:
-        raise RuntimeError("Fish Audio rejected model=s2.1-pro-free with HTTP 402")
+        raise requests.HTTPError("Fish Audio rejected model=s2.1-pro-free with HTTP 402", response=response)
     response.raise_for_status()
     return response.content
 
@@ -161,7 +162,7 @@ def write_segment(audio: bytes, target: Path, receipt: Path, identity: str) -> f
     temp = target.with_suffix(".tmp.mp3")
     temp.write_bytes(audio)
     duration = ffprobe_duration(temp)
-    if duration <= 0:
+    if not math.isfinite(duration) or duration <= 0:
         temp.unlink(missing_ok=True)
         raise RuntimeError("Fish returned empty audio")
     temp.replace(target)
@@ -186,13 +187,16 @@ def generate_segment(item: dict, api_key: str, reference_id: str) -> None:
             item["status"] = "generated"
             item["pending"].unlink(missing_ok=True)
             return
-        except (requests.ConnectTimeout, requests.exceptions.ProxyError):
+        except requests.ConnectTimeout:
             item["pending"].unlink(missing_ok=True)
             if attempt == CONNECT_MAX_ATTEMPTS:
                 raise
             time.sleep(attempt)
-        except requests.HTTPError:
-            item["pending"].unlink(missing_ok=True)
+        except requests.HTTPError as exc:
+            # A proxy failure, 408 or 5xx can hide an accepted/charged request.
+            # Only explicit client rejections prove that generation was refused.
+            if exc.response is not None and exc.response.status_code in {400, 401, 402, 403, 404, 405, 422, 429}:
+                item["pending"].unlink(missing_ok=True)
             raise
 
 
@@ -240,6 +244,8 @@ def main() -> int:
             if cached.get("sha256") != hashlib.sha256(target.read_bytes()).hexdigest():
                 raise RuntimeError("Cached Fish segment changed; refusing automatic regeneration")
             duration = ffprobe_duration(target)
+            if not math.isfinite(duration) or duration <= 0:
+                raise RuntimeError("Cached Fish audio has no valid duration; reconcile before retry")
             pending.unlink(missing_ok=True)
             status = "cached"
         else:

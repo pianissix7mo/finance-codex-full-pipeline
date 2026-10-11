@@ -22,8 +22,10 @@ try:
     assert tree['reject_31']
     assert tree['picker_rows']==5 and tree['drop_rows']==5
     names=tree['controls']
-    for required in ('Fish Audio Account','Fish Voice','YouTube Channel','Publish Mode','GPU Acceleration','ZIP File','开始全部制作','恢复所选任务','Render Concurrency'):
+    for required in ('Fish Audio 账号','配音声音','YouTube 频道','视频视觉风格','GPU 加速','视频队列','开始全部制作','紧急停止并清空全部','验证全部 ZIP（免费）','渲染并发'):
         assert any(required in name for name in names), (required,names)
+    assert tree['primary_actions']==['开始全部制作','紧急停止并清空全部','验证全部 ZIP（免费）']
+    assert not any(name in names for name in ('恢复所选任务','Publish Mode'))
     (root/'dist/windows-smoke.json').write_text(json.dumps({'exe':str(exe),'visible_homepage':True,'controls':names,'batch_rows':tree['batch_rows'],'reject_31':tree['reject_31'],'no_service_calls':True},ensure_ascii=False,indent=2),encoding='utf-8')
     from PIL import ImageGrab
     ImageGrab.grab().save(root/'dist/windows-homepage.png')

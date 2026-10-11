@@ -1,5 +1,7 @@
 # Finance Video Studio V2 static production audit — 2026-10-09
 
+> Historical snapshot, not the current operating guide. The sequential queue, shutdown and branch descriptions below record the 2026-10-09 implementation. Current render handoff, asynchronous Processing, GUI controls and verification boundaries are documented in [V2 audit and tests](V2_AUDIT_AND_TESTS.md) and [使用说明](使用说明.md). This file is retained for provenance; its unexecuted checks must not be reported as passing tests of the 2026-10-11 patch.
+
 This audit reads production code and data flow. No tests, simulations, Fish requests, media rendering, YouTube operations, dependency installation or EXE builds were performed. Python AST parsing is a syntax check, not a test. GitHub repository reads and explicitly authorized Git writes are the only external project operations.
 
 ## Source and branch inheritance

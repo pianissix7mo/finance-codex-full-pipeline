@@ -8,10 +8,8 @@ import os
 import subprocess
 import tempfile
 from pathlib import Path
-import time
 
 RENDER_CONCURRENCY = 8
-_LOCK_POLL_SECONDS = 0.25
 
 
 def _lock_dir(root: Path) -> Path:
@@ -96,12 +94,3 @@ def fish_slot(root: Path, *, on_wait=None):
     """
     with exclusive_file_lock(_lock_dir(root) / 'fish.lock', wait=True, on_wait=on_wait) as lease:
         yield lease
-
-
-
-@contextmanager
-def dependency_install_lock(root: Path, *, on_wait=None):
-    """Serialize only the rare shared node_modules repair path."""
-    with exclusive_file_lock(_lock_dir(root) / 'dependency-install.lock', wait=True, on_wait=on_wait) as lease:
-        yield lease
-

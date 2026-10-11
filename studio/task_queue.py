@@ -1,4 +1,4 @@
-"""Atomic local queue, one worker, immutable job configs and safe failure stops."""
+"""Atomic local queue, bounded render handoff and immutable per-video configs."""
 import copy,json,os,time,uuid,threading
 from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 from pathlib import Path
@@ -89,13 +89,14 @@ class TaskQueue:
 
         def process_task(task, path, render_done, started):
             def forward(kind, value):
-                with self.lock:
-                    if kind=='status':task['stage']=value
-                    if kind=='url':task['url']=value
-                    if kind=='title':task['title']=value
-                    task['elapsed_live']=int(time.monotonic()-started)
-                    self.save()
-                emit('queue',None)
+                field={'status':'stage','url':'url','title':'title'}.get(kind)
+                if field:
+                    with self.lock:
+                        changed=task.get(field)!=value
+                        if changed:
+                            task[field]=value
+                            self.save()
+                    if changed:emit('queue',None)
                 emit(kind,value)
 
             worker=None
@@ -210,11 +211,14 @@ class TaskQueue:
             start=time.monotonic();task.update(status='running',stage='验证与制作',started_at=time.time());self.save();emit('queue',None)
             original=engine.emit
             def update(kind,value):
-                if kind=='status':task['stage']=value
-                if kind=='url':task['url']=value
-                if kind=='title':task['title']=value
-                task['elapsed_live']=int(time.monotonic()-start)
-                self.save();emit('queue',None);original(kind,value)
+                field={'status':'stage','url':'url','title':'title'}.get(kind)
+                if field:
+                    with self.lock:
+                        changed=task.get(field)!=value
+                        if changed:
+                            task[field]=value;self.save()
+                    if changed:emit('queue',None)
+                original(kind,value)
             engine.emit=update
             try:
                 result=engine.run(resume=path)

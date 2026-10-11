@@ -1,0 +1,110 @@
+name: Finance Video Studio V2 PR4 Windows GitHub Release
+on:
+  push:
+    branches: ['audit-v2-ui-offline-20261011']
+    paths: ['.github/workflows/windows-audit-release.yml']
+env:
+  PYTHONUTF8: '1'
+permissions:
+  contents: write
+# Isolated prerelease build: no Actions artifact storage is consumed.
+concurrency:
+  group: windows-studio-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_name == 'feature/multichannel-science-themes-20261010' }}
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install Python dependencies
+        run: python -m pip install -r requirements-desktop.txt
+      - name: Check Python syntax
+        run: python -m compileall -q studio scripts tests
+      - name: Run V2 queue, upload, and processing safety checks
+        if: ${{ !contains(github.event.head_commit.message, '[build-only]') }}
+        run: |
+          python -m unittest discover -s tests -p test_v2_cache_regression.py -v
+          python -m unittest discover -s tests -p test_v2_async_processing.py -v
+          python -m unittest discover -s tests -p test_render_handoff_pipeline.py -v
+          python -m unittest discover -s tests -p test_youtube_preflight_retry.py -v
+          python -m unittest discover -s tests -p test_youtube_upload_diagnostics.py -v
+          python -m unittest discover -s tests -p test_youtube_processing.py -v
+          python -m unittest discover -s tests -p test_v2_offline_audit.py -v
+      - name: Install pinned Remotion and fonts
+        run: npm ci --no-audit --no-fund
+      - name: Type-check Remotion
+        run: npx tsc --noEmit
+      - name: Install FFmpeg and FFprobe from direct Windows archive
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $archive = Join-Path $env:RUNNER_TEMP 'ffmpeg-release-essentials.zip'
+          $destination = Join-Path $env:RUNNER_TEMP 'ffmpeg-portable'
+          Invoke-WebRequest -Uri 'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip' -OutFile $archive -TimeoutSec 300
+          Expand-Archive -Path $archive -DestinationPath $destination -Force
+          $binary = Get-ChildItem -Path $destination -Recurse -Filter ffmpeg.exe | Select-Object -First 1
+          if (-not $binary) { throw 'ffmpeg.exe missing from archive' }
+          $ffprobe = Join-Path $binary.Directory.FullName 'ffprobe.exe'
+          if (-not (Test-Path $ffprobe)) { throw 'ffprobe.exe missing from archive' }
+          $binary.Directory.FullName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Bundle Chromium
+        run: node node_modules/@remotion/cli/remotion-cli.js browser ensure
+      - name: Build portable Windows x64 application (no test runs)
+        run: python packaging/build_windows.py
+      - name: Verify packaged runtime branch and hash manifest
+        shell: pwsh
+        run: |
+          @'
+          import json
+          from pathlib import Path
+          from studio.bundle import inspect_bundle
+          root = Path('dist/FinanceVideoStudio/payload')
+          manifest = json.loads((root/'studio-build.json').read_text(encoding='utf-8'))
+          assert manifest['branch'] == 'audit-v2-ui-offline-20261011', 'Release branch mismatch'
+          assert inspect_bundle(root) == manifest['commit'], 'Bundle integrity check failed'
+          print('Packaged Windows runtime branch and all source hashes validated')
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { throw 'Packaged runtime verification failed' }
+      - name: Archive and verify portable Windows package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Test-Path 'dist/FinanceVideoStudio/FinanceVideoStudio.exe')) { throw 'Missing EXE' }
+          if (-not (Test-Path 'dist/FinanceVideoStudio/payload/studio-build.json')) { throw 'Missing payload manifest' }
+          $sevenZip = Join-Path $env:ProgramFiles '7-Zip/7z.exe'
+          if (-not (Test-Path $sevenZip)) { throw '7-Zip missing from Windows runner' }
+          $archive = Join-Path $env:GITHUB_WORKSPACE 'FinanceVideoStudio-PR4-Windows-x64.zip'
+          Push-Location dist
+          try {
+            & $sevenZip a -tzip -mx=3 $archive 'FinanceVideoStudio'
+            if ($LASTEXITCODE -ne 0) { throw '7-Zip compression failed' }
+          } finally { Pop-Location }
+          if (-not (Test-Path $archive)) { throw 'ZIP not created' }
+          $bytes = (Get-Item $archive).Length
+          Write-Host "ZIP bytes: $bytes"
+          if ($bytes -ge 2147483648) { throw 'ZIP is too large for a single GitHub Release asset (2 GiB)' }
+          & $sevenZip t $archive
+          if ($LASTEXITCODE -ne 0) { throw 'ZIP integrity verification failed' }
+          Get-FileHash -Path $archive -Algorithm SHA256 | Format-List
+
+      - name: Publish PR4 test ZIP to GitHub Releases
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archive = Join-Path $env:GITHUB_WORKSPACE 'FinanceVideoStudio-PR4-Windows-x64.zip'
+          $tag = "v2-pr4-windows-audit-${{ github.run_number }}"
+          $notes = "Finance Video Studio V2 Windows x64 test build from audit PR #4; source commit $env:GITHUB_SHA. This is a PRERELEASE, not production. The ZIP contains the whole portable FinanceVideoStudio directory, not a standalone EXE. Extract before running FinanceVideoStudio.exe. Native Windows 10/DPI/credential/RTX3070 production acceptance and live Fish/YouTube are NOT validated. No paid Fish/YouTube generation or upload was performed by this workflow."
+          gh release create $tag $archive --target $env:GITHUB_SHA --title "Finance Video Studio V2 - PR4 Windows x64 Test" --notes $notes --prerelease
+          if ($LASTEXITCODE -ne 0) { throw 'GitHub release upload failed' }
+          gh release view $tag --json url,assets --jq '.url'
+          if ($LASTEXITCODE -ne 0) { throw 'GitHub release verification failed' }

@@ -37,14 +37,11 @@ jobs:
           python -m unittest discover -s tests -p test_youtube_preflight_retry.py -v
           python -m unittest discover -s tests -p test_youtube_upload_diagnostics.py -v
           python -m unittest discover -s tests -p test_youtube_processing.py -v
+          python -m unittest discover -s tests -p test_v2_offline_audit.py -v
       - name: Install pinned Remotion and fonts
         run: npm ci --no-audit --no-fund
-      - name: Type-check experimental Remotion theme profiles
-        if: ${{ github.ref_name == 'feature/multichannel-science-themes-20261010' }}
+      - name: Type-check Remotion
         run: npx tsc --noEmit
-      - name: Check experimental Python syntax
-        if: ${{ github.ref_name == 'feature/multichannel-science-themes-20261010' }}
-        run: python -m compileall -q studio scripts
       - name: Install FFmpeg and FFprobe from direct Windows archive
         shell: pwsh
         run: |
