@@ -50,7 +50,7 @@ export const Root: React.FC = () => {
       width={1920}
       height={1080}
       defaultProps={job}
-      calculateMetadata={({props}) => ({durationInFrames: props.durationInFrames})}
+      calculateMetadata={({props}: {props: VideoJob}) => ({durationInFrames: props.durationInFrames})}
     />
   );
 };

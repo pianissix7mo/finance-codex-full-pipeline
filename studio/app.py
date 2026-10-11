@@ -5,7 +5,6 @@ from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 import json
 import os
-from pathlib import Path
 import queue
 import threading
 import time
@@ -18,7 +17,15 @@ from .engine import Engine, data_directory
 
 class App:
     def __init__(self, root, directory=None, vault=None):
-        self.root=root;root.title('Finance Video Studio V2');root.geometry(f'{min(1120,root.winfo_screenwidth()-40)}x{min(950,root.winfo_screenheight()-80)}');root.minsize(900,650)
+        from .theme import configure, COLORS
+        self.px,self.ui_font=configure(root)
+        px=self.px
+        self.root=root;root.title('Finance Video Studio V2')
+        screen_w,screen_h=root.winfo_screenwidth()-px(32),root.winfo_screenheight()-px(64)
+        root.geometry(f'{min(px(1120),screen_w)}x{min(px(850),screen_h)}')
+        root.minsize(min(px(850),screen_w),min(px(600),screen_h))
+        self.closing=False
+        self.latest_mp4='';self.latest_url=''
         self.events=queue.Queue();self.busy=False;self.started=None;self.emergency_cleanup_pending=False
         self.directory=directory or data_directory();self.profiles=Profiles(self.directory,vault or Vault())
         self.engine=Engine(self.directory,self.profiles,self.emit)
@@ -29,66 +36,109 @@ class App:
         except BlockingIOError:raise ValueError('V2 软件已经打开，请使用原窗口。')
         self.task_queue=TaskQueue(self.directory);self.stop_event=threading.Event()
         self.processing_stop=threading.Event()
-        self.processing_thread=threading.Thread(target=self._processing_loop,daemon=True)
+        self.processing_thread=None
 
-        frame=ttk.Frame(root,padding=12);frame.pack(fill='both',expand=True);frame.columnconfigure(1,weight=1)
-        ttk.Label(frame,text='Finance Video Studio',font=('Segoe UI',22,'bold')).grid(row=0,column=0,columnspan=3,sticky='w',pady=(0,15))
-        self.account=self.selector(frame,1,'Fish Audio Account',self.manage_fish)
-        self.voice=self.selector(frame,2,'Fish Voice',self.manage_voice)
-        self.channel=self.selector(frame,3,'YouTube Channel',self.manage_youtube)
+        frame=ttk.Frame(root,padding=px(16));frame.pack(fill='both',expand=True)
+        frame.columnconfigure(0,weight=1)
+        frame.rowconfigure(6,weight=2,minsize=px(90))
+        frame.rowconfigure(11,weight=1,minsize=px(40))
+        header=ttk.Frame(frame);header.grid(row=0,column=0,sticky='ew',pady=(0,px(8)))
+        ttk.Label(header,text='Finance Video Studio',style='Title.TLabel').pack(side='left')
+        ttk.Label(header,text='V2  /  LONG',style='Muted.TLabel').pack(side='right')
+        self.status=tk.StringVar(value='选择账号、声音和频道，导入 ZIP 后即可开始。')
+        status_label=ttk.Label(frame,textvariable=self.status,style='Muted.TLabel',wraplength=px(1020))
+        status_label.grid(row=1,column=0,sticky='ew',pady=(0,px(16)))
+        settings=ttk.Frame(frame,padding=px(16),style='Panel.TFrame')
+        settings.grid(row=2,column=0,sticky='ew',pady=(0,px(16)))
+        slots=[]
+        for column in range(3):
+            settings.columnconfigure(column,weight=1,uniform='settings')
+            slot=ttk.Frame(settings,style='Panel.TFrame')
+            slot.grid(row=0,column=column,sticky='ew',padx=(0,px(16) if column<2 else 0))
+            slot.columnconfigure(0,weight=1);slots.append(slot)
+        self.account=self.selector(slots[0],0,'Fish Audio 账号',self.manage_fish)
+        self.voice=self.selector(slots[1],0,'配音声音',self.manage_voice)
+        self.channel=self.selector(slots[2],0,'YouTube 频道',self.manage_youtube)
         self.account.bind('<<ComboboxSelected>>',lambda e:self.refresh_voices())
-        # Keep stable internal card-skin IDs in saved jobs.
-        self.visual_theme=self.selector(frame,4,'视觉风格')
+        self.visual_theme=self.selector(slots[0],3,'视频视觉风格')
         self.visual_theme['values']=['科技感','写实感']
         self.visual_theme.set('写实感' if self.profiles.data['last'].get('visual_theme')=='style2' else '科技感')
-        self.bulk_start=tk.StringVar(value='1')
-        self.bulk_end=tk.StringVar(value='30')
+        self.gpu_mode=self.selector(slots[1],3,'GPU 加速')
+        self.gpu_mode['values']=['Auto','GPU Preferred','CPU Only'];self.gpu_mode.set('Auto')
+        self.concurrency=self.selector(slots[2],3,'渲染并发')
+        self.concurrency['values']=['Auto','4','6','8'];self.concurrency.set('Auto')
+        self.bulk_start=tk.StringVar(value='1');self.bulk_end=tk.StringVar(value='30')
         self.bulk_count=tk.StringVar(value='0')
-        bulk=ttk.Frame(frame);bulk.grid(row=5,column=0,columnspan=3,sticky='w',pady=(0,8))
-        for caption,var,readonly in [('从几小时后',self.bulk_start,False),('到几小时后',self.bulk_end,False),('ZIP 数量（自动）',self.bulk_count,True)]:
-            ttk.Label(bulk,text=caption).pack(side='left',padx=(0,4))
-            ttk.Entry(bulk,textvariable=var,width=7,state='readonly' if readonly else 'normal').pack(side='left',padx=(0,12))
+        bulk=ttk.Frame(settings,style='Panel.TFrame')
+        bulk.grid(row=1,column=0,columnspan=3,sticky='ew',pady=(px(12),0))
+        for caption,var,readonly in [('从几小时后',self.bulk_start,False),('到几小时后',self.bulk_end,False),('ZIP 数量',self.bulk_count,True)]:
+            ttk.Label(bulk,text=caption,style='Panel.TLabel').pack(side='left',padx=(0,px(8)))
+            ttk.Entry(bulk,textvariable=var,width=5,state='readonly' if readonly else 'normal').pack(side='left',padx=(0,px(16)))
         ttk.Button(bulk,text='预览并应用批量排期',command=self.bulk_schedule).pack(side='left')
-        self.gpu_mode=self.selector(frame,6,'GPU Acceleration');self.gpu_mode['values']=['Auto','GPU Preferred','CPU Only'];self.gpu_mode.set('Auto')
-        self.gpu_status=tk.StringVar(value='GPU 检测中…');ttk.Label(frame,textvariable=self.gpu_status).grid(row=7,column=0,columnspan=3,sticky='w')
-        self.concurrency=self.selector(frame,8,'Render Concurrency');self.concurrency['values']=['Auto','4','6','8'];self.concurrency.set('Auto')
-        ttk.Label(frame,text='ZIP File — 渲染完成即启动下一条（1–30 条）').grid(row=9,column=0,columnspan=3,sticky='w')
-        self.zip_var=tk.StringVar()
-        self.task_view=ttk.Treeview(frame,columns=('order','title','status','stage','elapsed','url'),show='headings',height=6)
-        for name,label,width in [('order','序号',45),('title','视频标题',210),('status','状态',85),('stage','当前阶段 / 结果',270),('elapsed','耗时',65),('url','YouTube URL',230)]:
-            self.task_view.heading(name,text=label);self.task_view.column(name,width=width)
-        self.task_view.grid(row=10,column=0,columnspan=3,sticky='ew')
+        actions=ttk.Frame(frame);actions.grid(row=3,column=0,sticky='w',pady=(0,px(16)))
+        self.start_button=ttk.Button(actions,text='开始全部制作',style='Primary.TButton',command=self.start)
+        self.start_button.pack(side='left',padx=(0,px(16)))
+        self.emergency_button=ttk.Button(actions,text='紧急停止并清空全部',style='Danger.TButton',command=self.emergency_stop_and_clear)
+        self.emergency_button.pack(side='left',padx=(0,px(16)))
+        self.validate_button=ttk.Button(actions,text='验证全部 ZIP（免费）',command=self.validate_zip)
+        self.validate_button.pack(side='left')
+        queue_header=ttk.Frame(frame);queue_header.grid(row=4,column=0,sticky='ew',pady=(0,px(8)))
+        ttk.Label(queue_header,text='视频队列',style='Section.TLabel').pack(side='left')
+        ttk.Label(queue_header,text='1–30 个 ZIP · 渲染完成后启动下一条',style='Muted.TLabel').pack(side='right')
+        bar=ttk.Frame(frame);bar.grid(row=5,column=0,sticky='w',pady=(0,px(8)))
+        for label,command in [('导入 ZIP',self.choose_zip),('删除未开始',lambda:self.queue_action('remove')),('上移',lambda:self.queue_action('move',-1)),('下移',lambda:self.queue_action('move',1)),('清除已结束',lambda:self.queue_action('clear_finished'))]:
+            ttk.Button(bar,text=label,command=command).pack(side='left',padx=(0,px(8)))
+        table=ttk.Frame(frame);table.grid(row=6,column=0,sticky='nsew')
+        table.columnconfigure(0,weight=1);table.rowconfigure(0,weight=1)
+        self.task_view=ttk.Treeview(table,columns=('order','title','status','stage','elapsed','url'),show='headings',height=5)
+        for name,label,width,minwidth,stretch in [('order','序号',48,40,False),('title','视频标题',230,140,True),('status','状态',80,70,False),('stage','当前阶段 / 结果',270,160,True),('elapsed','耗时',80,60,False),('url','YouTube URL',260,180,True)]:
+            self.task_view.heading(name,text=label)
+            self.task_view.column(name,width=px(width),minwidth=px(minwidth),stretch=stretch,anchor='w' if stretch else 'center')
+        for tag,color in [('completed',COLORS['success']),('failed',COLORS['danger']),('blocked',COLORS['warning']),('processing',COLORS['secondary'])]:
+            self.task_view.tag_configure(tag,foreground=color)
+        self.task_view.grid(row=0,column=0,sticky='nsew')
+        vertical=ttk.Scrollbar(table,orient='vertical',command=self.task_view.yview)
+        horizontal=ttk.Scrollbar(table,orient='horizontal',command=self.task_view.xview)
+        self.task_view.configure(yscrollcommand=vertical.set,xscrollcommand=horizontal.set)
+        vertical.grid(row=0,column=1,sticky='ns');horizontal.grid(row=1,column=0,sticky='ew')
         try:
             from tkinterdnd2 import DND_FILES
             self.task_view.drop_target_register(DND_FILES);self.task_view.dnd_bind('<<Drop>>',self.drop_zips)
         except (ImportError,AttributeError,tk.TclError):pass
-        bar=ttk.Frame(frame);bar.grid(row=11,column=0,columnspan=3,sticky='w',pady=10)
-        for label,command in [('导入 ZIP',self.choose_zip),('删除未开始',lambda:self.queue_action('remove')),('上移',lambda:self.queue_action('move',-1)),('下移',lambda:self.queue_action('move',1)),('清除已结束',lambda:self.queue_action('clear_finished')),('开始全部制作',self.start),('验证全部 ZIP（免费）',self.validate_zip)]:
-            ttk.Button(bar,text=label,command=command).pack(side='left',padx=2)
-        controls=ttk.Frame(frame);controls.grid(row=12,column=0,columnspan=3,sticky='w',pady=(4,0))
-        ttk.Button(controls,text='停止队列（已启动任务完成后）',command=self.stop_event.set).pack(side='left',padx=4)
-        ttk.Button(controls,text='紧急停止并清空全部',command=self.emergency_stop_and_clear).pack(side='left',padx=4)
+        controls=ttk.Frame(frame);controls.grid(row=7,column=0,sticky='ew',pady=(px(8),px(12)))
+        ttk.Button(controls,text='停止队列（已启动任务完成后）',command=self.stop_event.set).pack(side='left',padx=(0,px(8)))
         self.purge_mp4_button=ttk.Button(controls,text='清空本地 MP4',command=self.clear_local_mp4)
-        self.purge_mp4_button.pack(side='left',padx=4)
-        ttk.Label(controls,text='保留原 ZIP 和账号；MP4 清理仅限空闲时').pack(side='left',padx=10)
-        self.status=tk.StringVar(value='请选择账号、声音、频道和 ZIP。开始制作将调用 Fish 配音并上传 YouTube。')
-        ttk.Label(frame,textvariable=self.status,wraplength=930).grid(row=13,column=0,columnspan=3,sticky='w',pady=8)
-        self.elapsed=tk.StringVar(value='运行时间：0 秒');ttk.Label(frame,textvariable=self.elapsed).grid(row=14,column=0,columnspan=3,sticky='w')
+        self.purge_mp4_button.pack(side='left')
+        self.elapsed=tk.StringVar(value='运行时间：0 秒')
+        ttk.Label(controls,textvariable=self.elapsed,style='Muted.TLabel').pack(side='right')
         self.render_percentage=tk.IntVar(value=0)
         self.render_progress_label=tk.StringVar(value='渲染进度：—')
-        progress_row=ttk.Frame(frame);progress_row.grid(row=15,column=0,columnspan=3,sticky='ew',pady=8)
-        self.progress=ttk.Progressbar(progress_row,mode='determinate',maximum=100,
-                                      variable=self.render_percentage)
+        progress_row=ttk.Frame(frame);progress_row.grid(row=8,column=0,sticky='ew',pady=(0,px(8)))
+        self.progress=ttk.Progressbar(progress_row,mode='determinate',maximum=100,variable=self.render_percentage)
         self.progress.pack(side='left',fill='x',expand=True)
-        ttk.Label(progress_row,textvariable=self.render_progress_label,width=31,
-                  anchor='e').pack(side='left',padx=(8,0))
-        self.path_label=tk.StringVar();ttk.Label(frame,textvariable=self.path_label,wraplength=930).grid(row=16,column=0,columnspan=3,sticky='w')
-        self.logs=tk.Text(frame,height=10,wrap='word',state='disabled');self.logs.grid(row=17,column=0,columnspan=3,sticky='nsew');frame.rowconfigure(17,weight=1)
+        ttk.Label(progress_row,textvariable=self.render_progress_label,style='Muted.TLabel',width=31,anchor='e').pack(side='left',padx=(px(8),0))
+        self.path_label=tk.StringVar()
+        paths=ttk.Label(frame,textvariable=self.path_label,style='Muted.TLabel')
+        paths.grid(row=9,column=0,sticky='ew',pady=(0,px(8)))
+        log_header=ttk.Frame(frame);log_header.grid(row=10,column=0,sticky='ew',pady=(0,px(8)))
+        ttk.Label(log_header,text='运行日志',style='Section.TLabel').pack(side='left')
+        self.gpu_status=tk.StringVar(value='GPU 检测中…')
+        ttk.Label(log_header,textvariable=self.gpu_status,style='Muted.TLabel').pack(side='right')
+        log_panel=ttk.Frame(frame);log_panel.grid(row=11,column=0,sticky='nsew')
+        log_panel.columnconfigure(0,weight=1);log_panel.rowconfigure(0,weight=1)
+        self.logs=tk.Text(log_panel,height=5,wrap='word',state='disabled',font=(self.ui_font,10),
+                          background=COLORS['panel'],foreground=COLORS['text'],relief='flat',borderwidth=0,
+                          highlightthickness=1,highlightbackground=COLORS['line'],highlightcolor='#777777',
+                          padx=px(12),pady=px(8),selectbackground='#EAEAE7',selectforeground=COLORS['text'])
+        self.logs.grid(row=0,column=0,sticky='nsew')
+        log_scroll=ttk.Scrollbar(log_panel,orient='vertical',command=self.logs.yview)
+        log_scroll.grid(row=0,column=1,sticky='ns');self.logs.configure(yscrollcommand=log_scroll.set)
+        status_label.bind('<Configure>',lambda event:status_label.configure(wraplength=max(px(200),event.width)))
         self.refresh();self.refresh_queue();self.tick();root.protocol('WM_DELETE_WINDOW',self.close)
         self.worker(self.detect_gpu,quiet=True)
         # Startup reconciliation also runs after a crash/restart; never repeats upload.
         if not os.environ.get('FINANCE_GUI_SMOKE_REPORT'):
-            self.processing_thread.start()
+            self.start_processing_monitor()
     def _processing_loop(self):
         while not self.processing_stop.is_set():
             with self.task_queue.lock:
@@ -118,66 +168,103 @@ class App:
                     self.emit('log','后台 Processing：'+task_id+' '+result['status'])
             self.processing_stop.wait(30)
     def selector(self,frame,row,label,manage=None):
-        ttk.Label(frame,text=label).grid(row=row,column=0,sticky='w',pady=5)
-        box=ttk.Combobox(frame,state='readonly');box.grid(row=row,column=1,sticky='ew',padx=8)
-        if manage: ttk.Button(frame,text='添加 / 管理',command=manage).grid(row=row,column=2)
+        px=self.px
+        ttk.Label(frame,text=label,style='Panel.TLabel').grid(row=row,column=0,columnspan=2,sticky='w',pady=(px(8) if row else 0,px(4)))
+        box=ttk.Combobox(frame,state='readonly',width=12)
+        box.grid(row=row+1,column=0,sticky='ew')
+        if manage:
+            ttk.Button(frame,text='管理',command=manage).grid(row=row+1,column=1,padx=(px(8),0))
         return box
     def emit(self,kind,value): self.events.put((kind,value))
     def detect_gpu(self):
         from .gpu import detect
         data=detect();self.emit('gpu',data.get('adapter') or data.get('reason'))
+    def start_processing_monitor(self):
+        if self.closing or self.processing_thread and self.processing_thread.is_alive():
+            return
+        self.engine.clear_processing_stop()
+        self.processing_stop.clear()
+        self.processing_thread=threading.Thread(target=self._processing_loop,daemon=True)
+        self.processing_thread.start()
+
+    def action_states(self):
+        state='disabled' if self.busy or self.closing else 'normal'
+        self.start_button.configure(state=state)
+        self.validate_button.configure(state=state)
+        self.purge_mp4_button.configure(state=state)
+        self.emergency_button.configure(state='disabled' if self.emergency_cleanup_pending or self.closing else 'normal')
+
     def tick(self):
-        while True:
+        queue_dirty=False
+        log_lines=[]
+        deadline=time.monotonic()+0.012
+        # Bound each UI turn, coalesce queue notices and insert logs once.
+        for _ in range(200):
+            if time.monotonic()>=deadline:break
             try: kind,value=self.events.get_nowait()
             except queue.Empty: break
-            if kind == 'log':
-                self.logs.configure(state='normal');self.logs.insert('end',value+'\n');self.logs.see('end');self.logs.configure(state='disabled')
-            elif kind == 'status': self.status.set(value)
-            elif kind == 'gpu': self.gpu_status.set(value)
+            if kind == 'log':log_lines.append(value)
+            elif kind == 'status':self.status.set(value)
+            elif kind == 'gpu':self.gpu_status.set(value)
             elif kind == 'render_progress':
                 if value.get('active') is False:
                     self.render_percentage.set(0)
                     self.render_progress_label.set('渲染进度：—')
                 else:
                     pct=max(0,min(100,int(value.get('percent',0))))
-                    frames=int(value.get('frames',0))
-                    total=int(value.get('total',0))
+                    frames=int(value.get('frames',0));total=int(value.get('total',0))
                     self.render_percentage.set(pct)
                     detail=f' · {frames}/{total} 帧' if total > 0 else ''
                     self.render_progress_label.set(f'渲染进度：{pct}%{detail}')
-            elif kind == 'mp4': self.path_label.set('本地 MP4：'+value)
-            elif kind == 'url': self.path_label.set(self.path_label.get()+'\nYouTube：'+value)
+            elif kind in ('mp4','url'):
+                if kind=='mp4':self.latest_mp4=value
+                else:self.latest_url=value
+                self.path_label.set('\n'.join(v for v in (
+                    '本地 MP4：'+self.latest_mp4 if self.latest_mp4 else '',
+                    'YouTube：'+self.latest_url if self.latest_url else '') if v))
             elif kind == 'done':
                 self.busy=False;self.refresh()
-                self.render_percentage.set(0)
-                self.render_progress_label.set('渲染进度：—')
+                self.render_percentage.set(0);self.render_progress_label.set('渲染进度：—')
                 if self.emergency_cleanup_pending:
                     self.emergency_cleanup_pending=False
                     self.begin_emergency_cleanup()
                     continue
-                self.purge_mp4_button.configure(state='normal')
-                if getattr(self,'close_pending',False):
-                    self.processing_stop.set()
-                    self.engine.terminate_processing_process()
-                    self.instance_lock.__exit__(None,None,None)
-                    self.root.destroy()
-                    return
+                self.action_states()
+                if getattr(self,'close_pending',False):self.begin_close()
+            elif kind == 'close_ready':
+                self.instance_lock.__exit__(None,None,None)
+                self.root.destroy()
+                return
+            elif kind == 'close_failed':
+                self.closing=False;self.close_pending=False;self.busy=False
+                self.action_states();self.status.set(value)
+                messagebox.showerror('退出未完成',value,parent=self.root)
+            elif kind == 'processing_restart':self.start_processing_monitor()
+            elif kind == 'paths_reset':
+                self.latest_mp4=self.latest_url='';self.path_label.set('')
             elif kind == 'error':
                 if not self.emergency_cleanup_pending:
                     self.status.set(value);messagebox.showerror('任务未完成',value,parent=self.root)
-            elif kind == 'refresh': self.refresh()
-            elif kind == 'queue':self.refresh_queue()
-        if self.busy and self.started: self.elapsed.set('运行时间：'+str(int(time.monotonic()-self.started))+' 秒')
+            elif kind == 'refresh':self.refresh()
+            elif kind == 'queue':queue_dirty=True
+        if log_lines:
+            self.logs.configure(state='normal')
+            self.logs.insert('end','\n'.join(log_lines)+'\n')
+            count=int(self.logs.index('end-1c').split('.')[0])
+            if count>2000:self.logs.delete('1.0',f'{count-2000}.0')
+            self.logs.see('end');self.logs.configure(state='disabled')
+        if self.busy and self.started:self.elapsed.set('运行时间：'+str(int(time.monotonic()-self.started))+' 秒')
         if self.busy and int(time.time())!=getattr(self,'last_queue_tick',0):
-            self.last_queue_tick=int(time.time());self.refresh_queue()
+            self.last_queue_tick=int(time.time());queue_dirty=True
+        if queue_dirty:self.refresh_queue()
         self.root.after(150,self.tick)
     def worker(self,fn,quiet=False):
-        if self.busy and not quiet: return
+        if self.closing or self.busy and not quiet: return
         if not quiet:
             self.busy=True;self.started=time.monotonic()
             self.render_percentage.set(0)
             self.render_progress_label.set('渲染进度：—')
-            self.purge_mp4_button.configure(state='disabled')
+            self.action_states()
         def run():
             try: fn()
             except Exception as exc:
@@ -207,14 +294,25 @@ class App:
         self.voice['values']=[x['name'] for x in self.voices];self.voice.set('')
         if self.voices: self.voice.current(next((i for i,x in enumerate(self.voices) if x['id']==self.profiles.data['last'].get('voice')),0))
     def refresh_queue(self):
-        selected=self.task_view.selection()
-        for iid in self.task_view.get_children():self.task_view.delete(iid)
+        # Workers mutate dictionaries under the same lock; paint a stable snapshot.
+        with self.task_queue.lock:tasks=[dict(t) for t in self.task_queue.tasks]
+        wanted={t['id'] for t in tasks}
+        for iid in self.task_view.get_children():
+            if iid not in wanted:self.task_view.delete(iid)
         labels={'queued':'排队','running':'制作中','processing':'转码中','blocked':'待对账','failed':'失败','completed':'成功'}
-        for i,t in enumerate(list(self.task_queue.tasks),1):
-            self.task_view.insert('', 'end', iid=t['id'], values=(i,t['title'],labels[t['status']],t['stage'],str(t['elapsed']+(int(time.time()-t['started_at']) if t.get('started_at') and t['status']=='running' else 0))+' 秒',t['url']))
-        for iid in selected:
-            if self.task_view.exists(iid):self.task_view.selection_add(iid)
-        self.bulk_count.set(str(sum(t['status']=='queued' for t in self.task_queue.tasks)))
+        for i,t in enumerate(tasks,1):
+            live=max(0,int(time.time()-t['started_at'])) if t.get('started_at') and t['status']=='running' else 0
+            values=tuple(map(str,(i,t['title'],labels.get(t['status'],t['status']),t['stage'],str(t['elapsed']+live)+' 秒',t['url'])))
+            tags=(t['status'],)
+            if not self.task_view.exists(t['id']):
+                self.task_view.insert('', 'end',iid=t['id'],values=values,tags=tags)
+            elif (tuple(map(str,self.task_view.item(t['id'],'values'))) != values
+                  or tuple(self.task_view.item(t['id'],'tags')) != tags):
+                self.task_view.item(t['id'],values=values,tags=tags)
+        if tuple(self.task_view.get_children()) != tuple(t['id'] for t in tasks):
+            for i,t in enumerate(tasks):self.task_view.move(t['id'],'',i)
+        count=str(sum(t['status']=='queued' for t in tasks))
+        if self.bulk_count.get()!=count:self.bulk_count.set(count)
     def add_zips(self,paths):
         try:self.task_queue.add(list(paths));self.refresh_queue()
         except ValueError as exc:messagebox.showerror('导入失败',str(exc),parent=self.root)
@@ -248,13 +346,14 @@ class App:
         self.emergency_cleanup_pending=True
         self.processing_stop.set()
         self.stop_event.set()
-        self.engine.terminate_processing_process()
+        self.engine.request_processing_stop()
         self.engine.request_abort()
-        self.purge_mp4_button.configure(state='disabled')
+        self.action_states()
         self.status.set('正在紧急停止全部任务；进程退出后将清空缓存和整个队列…')
         if self.busy:
             def terminate():
                 try:
+                    self.engine.terminate_processing_process()
                     self.engine.terminate_running_process()
                 except Exception as exc:
                     self.emit('log','终止任务进程时发生错误：'+type(exc).__name__)
@@ -265,19 +364,21 @@ class App:
 
     def begin_emergency_cleanup(self):
         def do_cleanup():
-            try:
+            self.engine.terminate_running_process()
+            self.engine.terminate_processing_process()
+            if self.processing_thread and self.processing_thread.is_alive():
+                self.processing_thread.join(timeout=125)
                 if self.processing_thread.is_alive():
-                    self.processing_thread.join(timeout=125)
-                    if self.processing_thread.is_alive():
-                        raise ValueError('后台 Processing 核对尚未停止，缓存清理已取消。')
-                from .cache import clean_all_cache
-                result=clean_all_cache(self.directory,self.task_queue,
-                                       lambda msg:self.emit('status',msg))
-                self.emit('queue',None)
-                self.emit('status',f'紧急停止完成：缓存已清空，队列已清除 {result["cleared"]} 条记录。重新制作请导入 ZIP。')
-            finally:
-                self.engine.clear_abort()
+                    raise ValueError('后台 Processing 核对尚未停止，缓存清理已取消。')
+            from .cache import clean_all_cache
+            result=clean_all_cache(self.directory,self.task_queue,lambda msg:self.emit('status',msg))
+            self.engine.clear_abort()
+            self.emit('queue',None)
+            self.emit('paths_reset',None)
+            self.emit('status',f'紧急停止完成：缓存已清空，队列已清除 {result["cleared"]} 条记录。重新制作请导入 ZIP。')
+            self.emit('processing_restart',None)
         self.worker(do_cleanup)
+        self.emergency_button.configure(state='disabled')
 
     def clear_local_mp4(self):
         if self.busy or self.emergency_cleanup_pending:
@@ -319,7 +420,7 @@ class App:
         window.geometry('930x610')
         window.transient(self.root)
         ttk.Label(window,text=f'即刻起算：第 {start_text} 小时至第 {end_text} 小时，共 {len(pending)} 条；按当前 ZIP 顺序均匀排期，含首尾。',wraplength=885).pack(padx=12,pady=(12,5),anchor='w')
-        ttk.Label(window,text='注意：视频逐条制作、逐条上传；如果制作赶不上预约公开时间，YouTube 可能拒绝排期。请给第一条预留足够的制作和上传时间。',wraplength=885).pack(padx=12,pady=5,anchor='w')
+        ttk.Label(window,text='注意：渲染完成即启动下一条，上传保持单槽；如果制作赶不上预约公开时间，YouTube 可能拒绝排期。请给第一条预留足够的制作和上传时间。',wraplength=885).pack(padx=12,pady=5,anchor='w')
         table_frame=ttk.Frame(window);table_frame.pack(fill='both',expand=True,padx=12,pady=6)
         preview=ttk.Treeview(table_frame,columns=('index','name','local'),show='headings')
         for key,title,width in [('index','序号',55),('name','ZIP 视频',430),('local','预约公开时间（多伦多）',365)]:
@@ -352,7 +453,7 @@ class App:
         # Auto is a bounded starting point, not a benchmark result for the user's machine.
         count=min(8,max(1,(os.cpu_count() or 4)//2)) if self.concurrency.get()=='Auto' else int(self.concurrency.get())
         visual_theme={'科技感':'style1','写实感':'style2'}.get(self.visual_theme.get())
-        if visual_theme is None:raise ValueError('请选择有效的 Visual Style。')
+        if visual_theme is None:raise ValueError('请选择有效的视频视觉风格。')
         return copy.deepcopy({'fish':fish,'voice':voice,'channel':channel,'gpu':self.gpu_mode.get(),'visual_theme':visual_theme,'concurrency':count})
     def start(self):
         if self.busy:return
@@ -448,22 +549,38 @@ class App:
         for label,cmd in [('导入已有 OAuth',import_token),('连接 Google',connect_google),('检查授权',check),('更换凭据',lambda:import_token(True)),('断开连接',lambda:self.remove('channels',chosen(),refill))]:
             ttk.Button(bar,text=label,command=cmd).pack(side='left',padx=3)
         ttk.Label(win,text='Google 连接需要 Desktop OAuth Client JSON。导入凭据需 upload + readonly 权限。\n频道由 channels.list(mine=true) 验证；不会根据邮箱猜测。').pack(pady=10);refill()
+    def begin_close(self):
+        if self.closing:return
+        self.closing=True;self.busy=True
+        self.processing_stop.set();self.engine.request_processing_stop()
+        self.action_states();self.status.set('正在停止后台核对，等待进程退出…')
+        def finish():
+            try:
+                self.engine.terminate_processing_process()
+                self.engine.terminate_running_process()
+                if self.processing_thread and self.processing_thread.is_alive():
+                    self.processing_thread.join(timeout=125)
+                    if self.processing_thread.is_alive():
+                        raise ValueError('后台核对尚未退出；窗口和安全锁仍保留，请稍后重试退出。')
+                self.emit('close_ready',None)
+            except Exception as exc:
+                self.emit('close_failed',str(exc) if isinstance(exc,ValueError) else '进程未安全退出：'+type(exc).__name__)
+        threading.Thread(target=finish,daemon=True).start()
+
     def close(self):
+        if self.closing:return
         if self.busy:
             if getattr(self,'close_pending',False):return
-            if not messagebox.askokcancel('退出','停止后续队列，等待当前操作结束后退出？',parent=self.root):return
-            self.close_pending=True
-            self.stop_event.set()
-            self.status.set('等待当前操作结束后退出；后续任务不会启动。')
+            if not messagebox.askokcancel('退出','停止后续队列，等待已启动操作结束后退出？',parent=self.root):return
+            self.close_pending=True;self.stop_event.set()
+            self.status.set('等待已启动操作结束后退出；后续任务不会启动。')
             return
-        self.stop_event.set()
-        self.processing_stop.set()
-        self.engine.terminate_processing_process()
-        self.instance_lock.__exit__(None,None,None)
-        self.root.destroy()
+        self.stop_event.set();self.begin_close()
 
 def main():
     from tkinterdnd2 import TkinterDnD
+    from .theme import enable_windows_dpi
+    enable_windows_dpi()
     root=TkinterDnD.Tk()
     try:app=App(root)
     except Exception as exc:messagebox.showerror('启动失败','启动失败：'+type(exc).__name__+'。请重新解压完整程序文件夹。');root.destroy();raise
@@ -501,7 +618,7 @@ def main():
                 try:app.task_queue.add([paths[0]])
                 except ValueError:rejected=True
                 app.task_queue.data['tasks']=[];app.task_queue.save();app.refresh_queue()
-                Path(smoke_path).write_text(json.dumps({'controls':controls,'visible':bool(root.winfo_viewable()),'batch_rows':batch,'reject_31':rejected,'picker_rows':picker_rows,'drop_rows':drop_rows},ensure_ascii=False),encoding='utf-8')
+                Path(smoke_path).write_text(json.dumps({'controls':controls,'primary_actions':[button.cget('text') for button in (app.start_button,app.emergency_button,app.validate_button)],'visible':bool(root.winfo_viewable()),'batch_rows':batch,'reject_31':rejected,'picker_rows':picker_rows,'drop_rows':drop_rows},ensure_ascii=False),encoding='utf-8')
             root.after(500,snapshot)
         root.mainloop()
 

@@ -11,7 +11,8 @@ def load_input(folder, root, validation_dir):
     if not isinstance(descriptor, dict) or descriptor.get('schema_version') != 2:
         raise Blocked('ZIP_SCHEMA', 'finance_input.json 必须声明 schema_version: 2。')
     def file(name):
-        if not isinstance(name, str) or not name or '\\' in name or ':' in name:
+        if (not isinstance(name, str) or not name or '\\' in name or ':' in name
+                or Path(name).is_absolute() or '..' in Path(name).parts):
             raise Blocked('ZIP_PATH', '素材必须使用 ZIP 内的相对路径。')
         p = (folder/name).resolve()
         if not p.is_relative_to(folder) or not p.is_file():
@@ -38,7 +39,8 @@ def load_input(folder, root, validation_dir):
         if not isinstance(item,dict) or item.get('id') != f'scene-{i:03d}':
             raise Blocked('SCENES', 'Scene ID 必须从 scene-001 连续编号。')
         p=file(item.get('clean_background'));check_image(p)
-        scenes.append({'id':item['id'],'path':str(p),'sha256':digest(p),'clean_background':str(p),'clean_sha256':digest(p)})
+        sha=digest(p)
+        scenes.append({'id':item['id'],'path':str(p),'sha256':sha,'clean_background':str(p),'clean_sha256':sha})
     from .visual_cards import fit_card
     supplied_cards=load_visual_cards(cards,[s['id'] for s in scenes])
     for scene in supplied_cards['scenes']:
@@ -87,6 +89,9 @@ def load_input(folder, root, validation_dir):
     starts=[n for n,line in enumerate(lines) if re.match(r'^(?:#{0,6}\s*)?(?:Slide|Scene)\s*\d+\b',line.strip(),re.I)]
     if len(starts)!=len(scenes):raise Blocked('SCENE_SOURCE','原稿 Slide 数量与 Scene 数量不一致。')
     for i,start in enumerate(starts):
+        number=int(re.match(r'^(?:#{0,6}\s*)?(?:Slide|Scene)\s*(\d+)\b',lines[start].strip(),re.I).group(1))
+        if number != i+1:
+            raise Blocked('SCENE_SOURCE','原稿 Slide 编号必须从 1 连续递增。')
         end=starts[i+1] if i+1<len(starts) else len(lines)
         source='\n'.join(line for n,line in enumerate(lines[start+1:end],start+2) if n not in excluded)
         actual=''.join(s['display_text'] for s in segs if s['scene_id']==scenes[i]['id'])

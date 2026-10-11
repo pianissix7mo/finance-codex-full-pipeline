@@ -1,4 +1,4 @@
-"""Background V2 coordinator; uses frozen profiles and sequential local production."""
+"""Task-isolated V2 controllers and read-only background processing probes."""
 import json
 import os
 from pathlib import Path
@@ -48,7 +48,6 @@ def environment(root, directory, config):
     payload=app_payload()
     bins=[payload/'python',payload/'node',payload/'ffmpeg']
     env.update(FINANCE_DESKTOP='1',FINANCE_GPU_MODE=config['gpu'],
-               FINANCE_OUTPUT_DIR=r'E:\FinanceVideo',
                FINANCE_RENDER_CONCURRENCY=str(config.get('concurrency',8)),
                FINANCE_VISUAL_THEME=theme,
                FINANCE_RESOURCE_LOCK_DIR=str(Path(directory)/'locks'),
@@ -68,6 +67,7 @@ class Engine:
         self._process_guard=threading.RLock()
         self._abort=threading.Event()
         self._processing_guard=threading.RLock()
+        self._processing_abort=threading.Event()
         self.processing_process=None
         self.jobs=self.directory/'tasks';self.jobs.mkdir(parents=True,exist_ok=True)
         self._worker_lock=threading.RLock()
@@ -87,7 +87,9 @@ class Engine:
         return worker
     def release_worker(self, worker):
         with self._worker_lock:
-            self._workers.pop(id(worker),None)
+            # Keep a failed-to-stop child reachable for a later emergency retry.
+            if worker.process is None or worker.process.poll() is not None:
+                self._workers.pop(id(worker),None)
     def _render_update(self, data):
         # Earlier video's QA/upload must not blank newer video's live render bar.
         with self._render_lock:
@@ -121,11 +123,23 @@ class Engine:
             if process and process.poll() is None:
                 terminate_process_tree(process)
     def terminate_processing_process(self):
+        self.request_processing_stop()
         from pipeline.io import terminate_process_tree
         with self._processing_guard:
             process=self.processing_process
         if process and process.poll() is None:
             terminate_process_tree(process)
+
+    def request_processing_stop(self):
+        # Latch before taking the launch guard: a late probe must not start
+        # after shutdown has already inspected the process registry.
+        self._processing_abort.set()
+
+    def clear_processing_stop(self):
+        with self._processing_guard:
+            if self.processing_process and self.processing_process.poll() is None:
+                raise ValueError('后台 Processing 进程尚未退出。')
+            self._processing_abort.clear()
 
     def finalize_processing(self, task_id):
         """One credential-protected read-only probe for a confirmed upload."""
@@ -139,20 +153,21 @@ class Engine:
                  '--run-id',config['run_id'],'--runtime-credentials-stdin']
         creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
         with self._processing_guard:
+            if self._processing_abort.is_set() or self._abort.is_set():
+                raise ValueError('后台 Processing 核对已停止。')
             process=subprocess.Popen(command,cwd=root,env=env,stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
                                      text=True,encoding='utf-8',errors='replace',
                                      creationflags=creationflags)
             self.processing_process=process
         try:
-            try:
-                stdout,_=process.communicate(
-                    json.dumps({'YOUTUBE_FINANCE_TOKEN_JSON':token})+'\n',timeout=120)
-            except subprocess.TimeoutExpired:
-                from pipeline.io import terminate_process_tree
-                terminate_process_tree(process)
-                process.communicate()
-                return {'status':'pending','reason':'PROCESSING_QUERY_TIMEOUT'}
+            from pipeline.io import child_process_job
+            with child_process_job(process):
+                try:
+                    stdout,_=process.communicate(
+                        json.dumps({'YOUTUBE_FINANCE_TOKEN_JSON':token})+'\n',timeout=120)
+                except subprocess.TimeoutExpired:
+                    return {'status':'pending','reason':'PROCESSING_QUERY_TIMEOUT'}
             result_lines=[line.split('PROCESSING_RESULT ',1)[1] for line in stdout.splitlines()
                           if line.startswith('PROCESSING_RESULT ')]
             if not result_lines:
@@ -162,15 +177,16 @@ class Engine:
                 return {'status':'pending','reason':'PROCESSING_QUERY_UNAVAILABLE'}
             return result
         finally:
+            from pipeline.io import terminate_process_tree
+            terminate_process_tree(process)
+            for stream in (process.stdin,process.stdout,process.stderr):
+                if stream and not stream.closed:stream.close()
             with self._processing_guard:
                 if self.processing_process is process:self.processing_process=None
 
     def save(self,path,config):
         path=Path(path);path.parent.mkdir(parents=True,exist_ok=True)
         tmp=path.with_suffix('.tmp');tmp.write_text(json.dumps(config,ensure_ascii=False,indent=2),encoding='utf-8');os.replace(tmp,path)
-    def newest(self):
-        files=list(self.jobs.glob('*.json'))
-        return max(files,key=lambda p:p.stat().st_mtime) if files else None
     def validate(self,root,config,env):
         command=[python_executable(),'-B',str(root/'studio/validate_zip.py'),config['zip'],'--root',str(root)]
         with self._process_guard:
@@ -180,8 +196,14 @@ class Engine:
                                      creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
             self.process=process
         try:
-            stdout,_=process.communicate()
+            from pipeline.io import child_process_job
+            with child_process_job(process):
+                stdout,_=process.communicate()
         finally:
+            from pipeline.io import terminate_process_tree
+            terminate_process_tree(process)
+            for stream in (process.stdout,process.stderr):
+                if stream and not stream.closed:stream.close()
             with self._process_guard:
                 if self.process is process:self.process=None
         self.require_active()
@@ -198,7 +220,7 @@ class Engine:
         if config.get('state') and Path(config['state']).is_file():
             completed=json.loads(Path(config['state']).read_text(encoding='utf-8'))
             if completed.get('completed') and completed.get('cleanup_complete') is True:
-                config['result']=completed['result'];self.save(path,config);self.emit('url',completed['result']['video_url']);return
+                config['result']=completed['result'];self.save(path,config);self.emit('url',completed['result']['video_url']);return config['result']
         config['runtime']=str(root)
         self.save(path,config)
         env=environment(root,self.directory,config)
@@ -277,14 +299,12 @@ class Engine:
                 code=process.wait()
         finally:
             from pipeline.io import terminate_process_tree
-            try:
-                terminate_process_tree(process)
-            finally:
-                for stream in (process.stdin,process.stdout):
-                    if stream and not stream.closed:stream.close()
-                with self._process_guard:
-                    if self.process is process:self.process=None
-                self._render_end()
+            terminate_process_tree(process)
+            for stream in (process.stdin,process.stdout):
+                if stream and not stream.closed:stream.close()
+            with self._process_guard:
+                if self.process is process:self.process=None
+            self._render_end()
         self.require_active()
         retained=root/'work/retained'/((config.get('run_id') or '')+'.json')
         if retained.is_file(): config['mp4']=json.loads(retained.read_text(encoding='utf-8'))['path'];self.save(path,config)

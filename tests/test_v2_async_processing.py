@@ -158,11 +158,13 @@ class DesktopUploadProbeTests(unittest.TestCase):
             session.put.return_value=response
             # Channel/credentials are preflight-only, no processing read.
             with patch.dict(os.environ,{'FINANCE_DESKTOP':'1'}), \
+                 patch('studio.protected.protect',return_value='dpapi:v1:offline-fixture') as protect, \
                  patch.object(upload,'_access_token',return_value='token'), \
                  patch.object(upload,'_verify_finance_channel',return_value='UCtest'), \
                  patch.object(upload,'check_processing_once') as processing:
                 result=upload.upload_direct_to_youtube(session,video,data,None,
                                                         attempt_state=root/'attempt.json',identity=ident)
+            self.assertTrue(protect.called)
             self.assertEqual(result['processing_status'],'PROCESSING_PENDING')
             processing.assert_not_called()
 

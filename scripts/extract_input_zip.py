@@ -28,15 +28,37 @@ def sha256(path: Path) -> str:
 
 
 def safe_member(info: zipfile.ZipInfo) -> bool:
-    name = info.filename
+    name = info.orig_filename
     windows = PureWindowsPath(name)
-    if name.startswith('/') or '\\' in name or windows.drive or ':' in name or any(part.rstrip(' .').upper().split('.')[0] in {'CON','PRN','AUX','NUL',*[f'COM{i}' for i in range(1,10)],*[f'LPT{i}' for i in range(1,10)]} for part in name.split('/')):
+    parts = (name[:-1] if name.endswith('/') else name).split('/')
+    if (name.startswith('/') or '\\' in name or windows.drive
+            or re.search(r'[\x00-\x1f<>:"|?*]',name)
+            or any(part in ('','.','..') or part != part.rstrip(' .') for part in parts)
+            or name.casefold() == '.extracted-ok'
+            or any(part.upper().split('.')[0] in {'CON','PRN','AUX','NUL',*[f'COM{i}' for i in range(1,10)],*[f'LPT{i}' for i in range(1,10)]} for part in parts)):
         return False
     path = Path(name)
     if path.is_absolute() or '..' in path.parts:
         return False
     mode = (info.external_attr >> 16) & 0o170000
     return mode not in {stat.S_IFLNK, stat.S_IFCHR, stat.S_IFBLK, stat.S_IFIFO, stat.S_IFSOCK}
+
+
+def validated_members(archive):
+    """Preflight all entries, including directories, on both cold and warm reads."""
+    entries = archive.infolist()
+    files = [item for item in entries if not item.is_dir()]
+    if not files or len(files) > MAX_FILES or len(entries) > 2 * MAX_FILES:
+        raise ValueError(f'ZIP must contain 1-{MAX_FILES} files and at most {2 * MAX_FILES} total entries')
+    if sum(max(0,item.file_size) for item in files) > MAX_UNCOMPRESSED_BYTES:
+        raise ValueError('ZIP uncompressed size exceeds 2 GiB safety limit')
+    for item in entries:
+        if not safe_member(item):
+            raise ValueError(f'unsafe ZIP member: {item.filename}')
+    names = [item.filename.rstrip('/').casefold() for item in entries]
+    if len(names) != len(set(names)):
+        raise ValueError('ZIP contains duplicate Windows filenames')
+    return files
 
 
 def extract(source: Path, root: Path) -> Path:
@@ -46,13 +68,14 @@ def extract(source: Path, root: Path) -> Path:
     identity = source_sha256[:20]
     target = root / 'work' / 'incoming' / identity
     with exclusive_file_lock(target.parent / f'{identity}.lock', wait=True):
+        if target.is_symlink() or (hasattr(target,'is_junction') and target.is_junction()):
+            raise ValueError('ZIP extraction root cannot be a link or junction')
         marker = target / '.extracted-ok'
         if marker.is_file() and marker.read_text(encoding='utf-8').strip() == source_sha256:
             with zipfile.ZipFile(source) as archive:
-                for item in archive.infolist():
-                    if item.is_dir():continue
+                for item in validated_members(archive):
                     path=target/item.filename
-                    if not safe_member(item) or not path.is_file() or path.is_symlink():
+                    if not path.is_file() or path.is_symlink() or not path.resolve().is_relative_to(target.resolve()):
                         raise ValueError('Cached ZIP extraction is incomplete; preserve existing tasks and inspect inputs')
                     with archive.open(item) as stream:
                         h=hashlib.sha256()
@@ -61,23 +84,11 @@ def extract(source: Path, root: Path) -> Path:
                         raise ValueError('Cached ZIP source bytes changed; refusing silent replacement')
             return target
 
-        if target.exists():
-            shutil.rmtree(target)
-        target.mkdir(parents=True, exist_ok=True)
-
         with zipfile.ZipFile(source) as archive:
-            members = [item for item in archive.infolist() if not item.is_dir()]
-            if not members or len(members) > MAX_FILES:
-                raise ValueError(f'ZIP must contain 1-{MAX_FILES} files')
-            total = sum(max(0, item.file_size) for item in members)
-            if total > MAX_UNCOMPRESSED_BYTES:
-                raise ValueError('ZIP uncompressed size exceeds 2 GiB safety limit')
-            names = [x.filename.casefold() for x in members]
-            if len(names) != len(set(names)):
-                raise ValueError('ZIP contains duplicate Windows filenames')
-            for item in members:
-                if not safe_member(item):
-                    raise ValueError(f'unsafe ZIP member: {item.filename}')
+            validated_members(archive)
+            if target.exists():
+                shutil.rmtree(target)
+            target.mkdir(parents=True, exist_ok=True)
             archive.extractall(target)
 
         marker.write_text(source_sha256, encoding='utf-8')

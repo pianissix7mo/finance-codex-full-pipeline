@@ -18,7 +18,6 @@ from pipeline.youtube_processing import check_processing_once, UNKNOWN
 
 THUMBNAIL_LIMIT = 1_900_000
 _DEFINITE_PRE_POST_TRANSPORT_ERRORS = (
-    requests.exceptions.ProxyError,
     requests.exceptions.ConnectTimeout,
 )
 
@@ -481,8 +480,12 @@ def _verify_finance_channel(session: requests.Session, access_token: str) -> str
 
 def _resume_offset(response: requests.Response) -> int:
     value = response.headers.get("Range", "")
+    if not value:
+        return 0
     match = re.fullmatch(r"bytes=0-(\d+)", value.strip())
-    return int(match.group(1)) + 1 if match else 0
+    if not match:
+        raise RuntimeError("Malformed YouTube resumable Range; reconcile the saved session")
+    return int(match.group(1)) + 1
 
 
 def _query_resumable_offset(
@@ -513,6 +516,14 @@ def _put_resumable_video(session, upload_url, video, access_token, *, resume=Fal
     total = video.stat().st_size
     headers = {"Authorization": f"Bearer {access_token}", "Content-Type": "video/mp4"}
     offset = 0
+    confirmed_floor = 0
+    if attempt_state is not None:
+        saved = json.loads(Path(attempt_state).read_text(encoding="utf-8"))
+        confirmed_floor = saved.get("bytes_confirmed", 0)
+        if type(confirmed_floor) is not int or not 0 <= confirmed_floor <= total:
+            raise RuntimeError("Invalid saved YouTube resumable offset")
+        if saved.get("total_bytes", total) != total:
+            raise RuntimeError("Saved YouTube resumable media size changed")
     if resume:
         # Query only the SAVED session; ambiguous results must never create
         # another videos.insert or reset the source media checkpoint.
@@ -521,6 +532,8 @@ def _put_resumable_video(session, upload_url, video, access_token, *, resume=Fal
         offset, completed = _query_resumable_offset(session, upload_url, headers, total)
         if completed is not None:
             return completed
+        if not confirmed_floor <= offset < total:
+            raise RuntimeError("YouTube resumable offset conflicts with confirmed bytes")
     stalled = 0
     with video.open("rb") as stream:
         while offset < total:
@@ -560,8 +573,8 @@ def _put_resumable_video(session, upload_url, video, access_token, *, resume=Fal
                     continue
             if completed is not None:
                 return completed
-            if not 0 <= new_offset <= total:
-                raise RuntimeError("Invalid YouTube resumable offset")
+            if not offset <= new_offset <= offset + len(chunk):
+                raise RuntimeError("YouTube resumable offset regressed or exceeds submitted bytes")
             if new_offset <= offset:
                 if not had_transport_failure:
                     stalled += 1

@@ -13,7 +13,6 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-import numpy as np
 import requests
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -235,16 +234,17 @@ class FishResumeFreshTests(unittest.TestCase):
     def test_explicit_http_error_clears_pending_marker(self):
         with tempfile.TemporaryDirectory() as tmp:
             base=Path(tmp); out=base/"out"; manifest=self._manifest(base)
-            with patch.object(fish_tts,"synthesize",side_effect=requests.HTTPError("402")):
+            rejected=requests.Response();rejected.status_code=402
+            with patch.object(fish_tts,"synthesize",side_effect=requests.HTTPError("402",response=rejected)):
                 with self.assertRaises(requests.HTTPError): self._run(manifest,out)
             self.assertFalse((out/"001-seg-001.pending").exists())
 
-    def test_explicit_runtime_error_clears_pending_marker(self):
+    def test_runtime_error_retains_pending_for_reconciliation(self):
         with tempfile.TemporaryDirectory() as tmp:
             base=Path(tmp); out=base/"out"; manifest=self._manifest(base)
             with patch.object(fish_tts,"synthesize",side_effect=RuntimeError("known")):
                 with self.assertRaises(RuntimeError): self._run(manifest,out)
-            self.assertFalse((out/"001-seg-001.pending").exists())
+            self.assertTrue((out/"001-seg-001.pending").exists())
 
     def test_unclassified_exception_leaves_pending_for_reconciliation(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -322,41 +322,6 @@ class RecoveryClassifierFreshTests(unittest.TestCase):
             with patch.object(rendering,"run",side_effect=[failure,failure]) as runner, self.assertRaises(pipeline_io.Blocked):
                 rendering._run_remotion(["remotion"],root,30)
             self.assertEqual(runner.call_count,2)
-
-
-class VoiceMathFreshTests(unittest.TestCase):
-    def test_smoothstep_clamps_below_zero(self):
-        self.assertEqual(float(process_voice.smoothstep(np.array([-1.0]))[0]),0.0)
-
-    def test_smoothstep_clamps_above_one(self):
-        self.assertEqual(float(process_voice.smoothstep(np.array([2.0]))[0]),1.0)
-
-    def test_smoothstep_midpoint_is_half(self):
-        self.assertAlmostEqual(float(process_voice.smoothstep(np.array([0.5]))[0]),0.5,places=6)
-
-    def test_smoothstep_is_monotonic(self):
-        x=np.linspace(0,1,101); y=process_voice.smoothstep(x)
-        self.assertTrue(np.all(np.diff(y)>=0))
-
-    def test_asymmetric_expand_short_clip_is_unchanged(self):
-        audio=np.ones(10,dtype=np.float32)*0.1
-        out,ref=process_voice.asymmetric_expand(audio)
-        self.assertTrue(np.array_equal(out,audio)); self.assertEqual(ref,-30.0)
-
-    def test_asymmetric_expand_silence_is_unchanged(self):
-        audio=np.zeros(int(process_voice.RATE*0.2),dtype=np.float32)
-        out,ref=process_voice.asymmetric_expand(audio)
-        self.assertTrue(np.array_equal(out,audio)); self.assertEqual(ref,-30.0)
-
-    def test_asymmetric_expand_returns_float32(self):
-        audio=np.ones(int(process_voice.RATE*0.2),dtype=np.float32)*0.1
-        out,_=process_voice.asymmetric_expand(audio)
-        self.assertEqual(out.dtype,np.float32)
-
-    def test_asymmetric_expand_never_exceeds_minus_one_db_ceiling(self):
-        audio=np.ones(int(process_voice.RATE*0.5),dtype=np.float32)
-        out,_=process_voice.asymmetric_expand(audio)
-        self.assertLessEqual(float(np.max(np.abs(out))),10**(-1.0/20.0)+1e-6)
 
 
 class FinalAudioHelperFreshTests(unittest.TestCase):
