@@ -7,8 +7,7 @@ env:
   PYTHONUTF8: '1'
 permissions:
   contents: write
-# Keep the latest experimental build; avoid many expensive preview artifacts.
-# The production main build is never cancelled by preview updates.
+# Isolated prerelease build: no Actions artifact storage is consumed.
 concurrency:
   group: windows-studio-${{ github.ref }}
   cancel-in-progress: ${{ github.ref_name == 'feature/multichannel-science-themes-20261010' }}
@@ -60,6 +59,20 @@ jobs:
         run: node node_modules/@remotion/cli/remotion-cli.js browser ensure
       - name: Build portable Windows x64 application (no test runs)
         run: python packaging/build_windows.py
+      - name: Verify packaged runtime branch and hash manifest
+        shell: pwsh
+        run: |
+          @'
+          import json
+          from pathlib import Path
+          from studio.bundle import inspect_bundle
+          root = Path('dist/FinanceVideoStudio/payload')
+          manifest = json.loads((root/'studio-build.json').read_text(encoding='utf-8'))
+          assert manifest['branch'] == 'audit-v2-ui-offline-20261011', 'Release branch mismatch'
+          assert inspect_bundle(root) == manifest['commit'], 'Bundle integrity check failed'
+          print('Packaged Windows runtime branch and all source hashes validated')
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { throw 'Packaged runtime verification failed' }
       - name: Archive and verify portable Windows package
         shell: pwsh
         run: |
