@@ -78,8 +78,7 @@ class App:
         links=ttk.Frame(frame);links.grid(row=13,column=0,columnspan=3,sticky='w')
         ttk.Button(links,text='停止队列（当前视频完成后）',command=self.stop_event.set).pack(side='left',padx=4)
         maintenance=ttk.Frame(frame);maintenance.grid(row=14,column=0,columnspan=3,sticky='w',pady=(4,0))
-        ttk.Button(maintenance,text='紧急停止并清空缓存',command=self.emergency_stop_and_clear).pack(side='left',padx=4)
-        ttk.Button(maintenance,text='清空整个队列',command=self.clear_all_queue).pack(side='left',padx=4)
+        ttk.Button(maintenance,text='紧急停止并清空全部',command=self.emergency_stop_and_clear).pack(side='left',padx=4)
         self.purge_mp4_button=ttk.Button(maintenance,text='清空本地 MP4',command=self.clear_local_mp4)
         self.purge_mp4_button.pack(side='left',padx=4)
         ttk.Label(maintenance,text='保留原 ZIP 和账号；MP4 清理仅限空闲时').pack(side='left',padx=10)
@@ -214,42 +213,24 @@ class App:
                 getattr(self.task_queue,method)(selected[0],*args)
             self.refresh_queue()
         except ValueError as exc:messagebox.showerror('队列',str(exc),parent=self.root)
-    def clear_all_queue(self):
-        if self.busy:
-            messagebox.showerror('清空队列','当前正在制作或验证，不能清空队列。',parent=self.root)
-            return
-        if not messagebox.askyesno(
-                '确认清空队列',
-                '删除整个队列的任务记录？\n'
-                '原始 ZIP、Fish 缓存、MP4 和账号授权都不会删除。\n'
-                '清空队列不会删除任何磁盘缓存或本地 MP4。',
-                parent=self.root):
-            return
-        try:
-            self.task_queue.clear_queue()
-            self.refresh_queue()
-            self.status.set('队列已清空；磁盘缓存尚未删除。')
-        except ValueError as exc:
-            messagebox.showerror('清空队列',str(exc),parent=self.root)
-
     def emergency_stop_and_clear(self):
         if self.emergency_cleanup_pending:
             return
         if not messagebox.askyesno(
-                '确认紧急停止并全部重做',
-                '立即强制中止当前制作／上传，不等待本条视频完成，并停止后续全部任务。\n'
-                '退出后删除旧运行缓存、Fish 配音、渲染中间文件、恢复检查点和上传会话。\n'
-                '队列中所有任务（包括已完成的）都用新 ID 重置为待制作，预约公开时间清空。\n'
-                '下次制作将重新调用收费 Fish Audio；中断上传可能导致 YouTube 重复视频。\n'
-                '原始 ZIP、账号授权、已上传视频和 E 盘成品 MP4 不会删除。\n'
-                '此操作不可撤销。确认执行吗？',
+                '确认紧急停止并清空全部',
+                '立即强制中止当前制作／上传，并停止后续所有任务。\n'
+                '待进程完全退出后，删除 Fish 配音缓存、渲染中间文件、恢复检查点和上传会话。\n'
+                '清空整个任务队列（包括已完成记录和列表里的 YouTube 链接）。\n'
+                '下次需要重新导入 ZIP；重新制作会再次调用收费 Fish Audio，未确认上传可能重复。\n'
+                '原始 ZIP、账号授权、YouTube 上的视频和 E 盘本地 MP4 不会删除。\n'
+                '此操作不可撤销，确定继续吗？',
                 parent=self.root):
             return
         self.emergency_cleanup_pending=True
         self.stop_event.set()
         self.engine.request_abort()
         self.purge_mp4_button.configure(state='disabled')
-        self.status.set('正在紧急停止全部任务；待进程完全退出后自动清空缓存…')
+        self.status.set('正在紧急停止全部任务；进程退出后将清空缓存和整个队列…')
         if self.busy:
             def terminate():
                 try:
@@ -266,10 +247,9 @@ class App:
             try:
                 from .cache import clean_all_cache
                 result=clean_all_cache(self.directory,self.task_queue,
-                                       lambda msg:self.emit('status',msg),
-                                       reset_completed=True)
+                                       lambda msg:self.emit('status',msg))
                 self.emit('queue',None)
-                self.emit('status',f'已紧急停止并清空缓存：{result["reset"]} 条任务重置为待制作；请重新排期。')
+                self.emit('status',f'紧急停止完成：缓存已清空，队列已清除 {result["cleared"]} 条记录。重新制作请导入 ZIP。')
             finally:
                 self.engine.clear_abort()
         self.worker(do_cleanup)
