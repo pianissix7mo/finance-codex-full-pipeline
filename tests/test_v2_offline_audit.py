@@ -34,6 +34,31 @@ def response(code=308, range_value=None):
     return r
 
 
+class BundleManifestSafety(unittest.TestCase):
+    def test_audit_release_branch_is_accepted_without_disabling_hash_validation(self):
+        import hashlib
+        from studio.bundle import inspect_bundle
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp)
+            sample=root/'sample.txt'
+            sample.write_text('original',encoding='utf-8')
+            sha=hashlib.sha256(sample.read_bytes()).hexdigest()
+            manifest={'branch':'audit-v2-ui-offline-20261011',
+                      'commit':'audit-sha','files':{'sample.txt':sha}}
+            path=root/'studio-build.json'
+            path.write_text(json.dumps(manifest),encoding='utf-8')
+            self.assertEqual(inspect_bundle(root),'audit-sha')
+            manifest['branch']='untrusted-branch'
+            path.write_text(json.dumps(manifest),encoding='utf-8')
+            with self.assertRaisesRegex(ValueError,'Wrong build branch'):
+                inspect_bundle(root)
+            manifest['branch']='audit-v2-ui-offline-20261011'
+            path.write_text(json.dumps(manifest),encoding='utf-8')
+            sample.write_text('modified',encoding='utf-8')
+            with self.assertRaisesRegex(ValueError,'完整性检查失败'):
+                inspect_bundle(root)
+
+
 class InputAndCacheSafety(unittest.TestCase):
     def test_unsafe_windows_aliases_and_directories_fail_before_extraction(self):
         import zipfile
