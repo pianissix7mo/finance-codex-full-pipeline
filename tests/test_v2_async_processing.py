@@ -128,7 +128,7 @@ class Stage11OverlapTests(unittest.TestCase):
                  'publish_at':None,'input':{'thumbnail':{'path':thumb}}}
             def fake_upload(*args,**kwargs):
                 (job/'long-upload.raw.json').write_text('confirmed session receipt',encoding='utf-8')
-            with patch.dict(os.environ,{'FINANCE_DESKTOP':'1'}), \
+            with patch.dict(os.environ,{'FINANCE_DESKTOP':'1','EXPECTED_FINANCE_CHANNEL_ID':'UCtest'}), \
                  patch('studio.output.check_output_root'), \
                  patch('studio.output.retain_mp4',side_effect=Blocked('MP4_COPY','disk error')), \
                  patch.object(stages,'check_image'),patch.object(stages,'script',side_effect=fake_upload):
