@@ -173,7 +173,7 @@ class App:
     def refresh_queue(self):
         selected=self.task_view.selection()
         for iid in self.task_view.get_children():self.task_view.delete(iid)
-        labels={'queued':'排队','running':'制作中','paused':'待恢复','blocked':'待对账','failed':'失败','completed':'成功'}
+        labels={'queued':'排队','running':'制作中','blocked':'待对账','failed':'失败','completed':'成功'}
         for i,t in enumerate(list(self.task_queue.tasks),1):
             self.task_view.insert('', 'end', iid=t['id'], values=(i,t['title'],labels[t['status']],t['stage'],str(t['elapsed']+(int(time.time()-t['started_at']) if t.get('started_at') and t['status']=='running' else 0))+' 秒',t['url']))
         for iid in selected:
