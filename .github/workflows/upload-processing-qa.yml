@@ -1,0 +1,29 @@
+name: V2 Upload And Processing Safety QA
+on:
+  push:
+    branches: [optimize-save-upload-processing-v2]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  offline-safety:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install focused Python dependencies
+        run: python -m pip install -r requirements-desktop.txt
+      - name: Check Python syntax
+        run: python -m compileall -q studio scripts tests
+      - name: Run async upload and processing regression checks
+        run: python -m unittest discover -s tests -p test_v2_async_processing.py -v
+      - name: Check existing upload, processing and queue behaviors
+        run: |
+          python -m unittest discover -s tests -p test_v2_cache_regression.py -v
+          python -m unittest discover -s tests -p test_youtube_preflight_retry.py -v
+          python -m unittest discover -s tests -p test_youtube_upload_diagnostics.py -v
+          python -m unittest discover -s tests -p test_youtube_processing.py -v
+          python -m unittest discover -s tests -p test_v2.py -v
