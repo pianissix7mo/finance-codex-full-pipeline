@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import uuid
+import threading
 from .bundle import inspect_bundle
 
 
@@ -64,7 +65,23 @@ def python_executable():
 class Engine:
     def __init__(self,directory,profiles,emit):
         self.directory=Path(directory);self.profiles=profiles;self.emit=emit;self.process=None
+        self._process_guard=threading.RLock()
+        self._abort=threading.Event()
         self.jobs=self.directory/'tasks';self.jobs.mkdir(parents=True,exist_ok=True)
+    def request_abort(self):
+        self._abort.set()
+    def clear_abort(self):
+        self._abort.clear()
+    def require_active(self):
+        if self._abort.is_set():
+            raise ValueError('任务已由紧急停止按钮中止。')
+    def terminate_running_process(self):
+        # Called off the Tk UI thread; never kill unrelated Python or FFmpeg processes.
+        from pipeline.io import terminate_process_tree
+        with self._process_guard:
+            process=self.process
+        if process and process.poll() is None:
+            terminate_process_tree(process)
     def save(self,path,config):
         path=Path(path);path.parent.mkdir(parents=True,exist_ok=True)
         tmp=path.with_suffix('.tmp');tmp.write_text(json.dumps(config,ensure_ascii=False,indent=2),encoding='utf-8');os.replace(tmp,path)
@@ -72,11 +89,23 @@ class Engine:
         files=list(self.jobs.glob('*.json'))
         return max(files,key=lambda p:p.stat().st_mtime) if files else None
     def validate(self,root,config,env):
-        result=subprocess.run([python_executable(),'-B',str(root/'studio/validate_zip.py'),config['zip'],'--root',str(root)],cwd=root,env=env,capture_output=True,text=True,encoding='utf-8',errors='replace',
-            creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
-        if result.returncode: raise ValueError(result.stdout.strip() or 'ZIP 验证失败')
-        data=json.loads(result.stdout.splitlines()[-1]);self.emit('title',data['title']);return data['input_dir']
+        command=[python_executable(),'-B',str(root/'studio/validate_zip.py'),config['zip'],'--root',str(root)]
+        with self._process_guard:
+            self.require_active()
+            process=subprocess.Popen(command,cwd=root,env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
+                                     text=True,encoding='utf-8',errors='replace',
+                                     creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
+            self.process=process
+        try:
+            stdout,_=process.communicate()
+        finally:
+            with self._process_guard:
+                if self.process is process:self.process=None
+        self.require_active()
+        if process.returncode:raise ValueError(stdout.strip() or 'ZIP 验证失败')
+        data=json.loads(stdout.splitlines()[-1]);self.emit('title',data['title']);return data['input_dir']
     def run(self,config=None,resume=None):
+        self.require_active()
         path=Path(resume) if resume else self.jobs/(uuid.uuid4().hex+'.json')
         if resume: config=json.loads(path.read_text(encoding='utf-8'))
         config.pop('result',None)
@@ -101,6 +130,7 @@ class Engine:
         token=json.loads(self.profiles.vault.get(config['channel']['secret']))
         from .accounts import verify_channel
         verify_channel(token,config['channel']['channel_id'])
+        self.require_active()
         credentials={'FISH_AUDIO_API_KEY':self.profiles.vault.get(config['fish']['secret']),
                      'FISH_AUDIO_REFERENCE_ID':config['voice']['reference'],
                      'YOUTUBE_FINANCE_TOKEN_JSON':json.dumps(token)}
@@ -115,9 +145,11 @@ class Engine:
             command += ['--input-dir',input_dir,'--desktop-run-id',config['run_id']]
             if config.get('publish_at'): command += ['--publish-at',config['publish_at']]
         self.save(path,config)
-        self.process=subprocess.Popen(command,cwd=root,env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,encoding='utf-8',errors='replace',bufsize=1,
-            creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
-        process=self.process
+        with self._process_guard:
+            self.require_active()
+            self.process=subprocess.Popen(command,cwd=root,env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,encoding='utf-8',errors='replace',bufsize=1,
+                creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
+            process=self.process
         from pipeline.io import child_process_job
         try:
             with child_process_job(process):
@@ -147,7 +179,9 @@ class Engine:
             finally:
                 for stream in (process.stdin,process.stdout):
                     if stream and not stream.closed:stream.close()
-                self.process=None
+                with self._process_guard:
+                    if self.process is process:self.process=None
+        self.require_active()
         retained=root/'work/retained'/((config.get('run_id') or '')+'.json')
         if retained.is_file(): config['mp4']=json.loads(retained.read_text(encoding='utf-8'))['path'];self.save(path,config)
         if config.get('mp4'): self.emit('mp4',config['mp4'])
