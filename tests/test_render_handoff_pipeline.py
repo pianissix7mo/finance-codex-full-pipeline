@@ -98,7 +98,12 @@ class RenderHandoffTests(unittest.TestCase):
             root=Path(folder);queue=self.make_queue(root,2)
             engine=SyntheticPipeline(root,lambda i,done:(done(),None)[1])
             queue.run_all(engine,{},lambda *args:None,threading.Event())
-            self.assertEqual([x['status'] for x in queue.tasks],['failed','queued'])
+            # B can start at the render checkpoint even if A fails later.
+            # Neither a missing upload receipt nor an upload failure is success.
+            statuses=[x['status'] for x in queue.tasks]
+            self.assertEqual(statuses[0],'failed')
+            self.assertNotIn('completed',statuses)
+            self.assertNotIn('processing',statuses)
 
     def test_max_three_inflight_controllers_even_when_render_finishes_fast(self):
         with tempfile.TemporaryDirectory() as folder:
