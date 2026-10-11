@@ -157,9 +157,9 @@ class DesktopUploadProbeTests(unittest.TestCase):
             session.post.return_value.headers['Location']='https://www.googleapis.com/upload/youtube/v3/videos?upload_id=test'
             session.put.return_value=response
             # Channel/credentials are preflight-only, no processing read.
-            with patch.dict(os.environ,{'FINANCE_DESKTOP':'1'}), \\
-                 patch.object(upload,'_access_token',return_value='token'), \\
-                 patch.object(upload,'_verify_finance_channel',return_value='UCtest'), \\
+            with patch.dict(os.environ,{'FINANCE_DESKTOP':'1'}), \
+                 patch.object(upload,'_access_token',return_value='token'), \
+                 patch.object(upload,'_verify_finance_channel',return_value='UCtest'), \
                  patch.object(upload,'check_processing_once') as processing:
                 result=upload.upload_direct_to_youtube(session,video,data,None,
                                                         attempt_state=root/'attempt.json',identity=ident)
