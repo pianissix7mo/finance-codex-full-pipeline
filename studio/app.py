@@ -215,11 +215,11 @@ class App:
             return
         if not messagebox.askyesno(
                 '确认紧急停止并全部重做',
-                '立即强制中止当前制作／上传，不等待本条视频完成，并停止后续全部任务。\\n'
-                '退出后删除旧运行缓存、Fish 配音、渲染中间文件、恢复检查点和上传会话。\\n'
-                '队列中所有任务（包括已完成的）都用新 ID 重置为待制作，预约公开时间清空。\\n'
-                '下次制作将重新调用收费 Fish Audio；中断上传可能导致 YouTube 重复视频。\\n'
-                '原始 ZIP、账号授权、已上传视频和 E 盘成品 MP4 不会删除。\\n'
+                '立即强制中止当前制作／上传，不等待本条视频完成，并停止后续全部任务。\n'
+                '退出后删除旧运行缓存、Fish 配音、渲染中间文件、恢复检查点和上传会话。\n'
+                '队列中所有任务（包括已完成的）都用新 ID 重置为待制作，预约公开时间清空。\n'
+                '下次制作将重新调用收费 Fish Audio；中断上传可能导致 YouTube 重复视频。\n'
+                '原始 ZIP、账号授权、已上传视频和 E 盘成品 MP4 不会删除。\n'
                 '此操作不可撤销。确认执行吗？',
                 parent=self.root):
             return
@@ -257,8 +257,8 @@ class App:
             return
         if not messagebox.askyesno(
                 '确认清空本地 MP4',
-                '将永久删除 E:\\\\FinanceVideo 及其子文件夹下所有本地 .mp4 文件。\\n'
-                '只删除 MP4 文件并清理空文件夹，保留原始 ZIP、稿件、账号授权与 YouTube 视频。\\n'
+                '将永久删除 E:\\FinanceVideo 及其子文件夹下所有本地 .mp4 文件。\n'
+                '只删除 MP4 文件并清理空文件夹，保留原始 ZIP、稿件、账号授权与 YouTube 视频。\n'
                 '无法从软件中恢复这些本地 MP4。确定继续吗？',
                 parent=self.root):
             return
@@ -353,13 +353,12 @@ class App:
     def validate_zip(self):
         paths=[t['zip'] for t in self.task_queue.tasks if t['status']=='queued']
         def run():
-            from .engine import prepare_runtime,python_executable
-            import subprocess
+            from .engine import prepare_runtime
             root=prepare_runtime(self.directory)
             for path in paths:
-                result=subprocess.run([python_executable(),'-B',str(root/'studio/validate_zip.py'),path,'--root',str(root)],capture_output=True,text=True,encoding='utf-8',errors='replace',creationflags=subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0)
-                if result.returncode:raise ValueError(result.stdout)
-                data=json.loads(result.stdout.splitlines()[-1]);self.emit('log',data['title']+'：完整输入验证通过')
+                self.engine.require_active()
+                self.engine.validate(root,{'zip':path},os.environ.copy())
+                self.emit('log',Path(path).stem+'：完整输入验证通过')
             self.emit('status','全部 ZIP 已验证；未调用 Fish 或 YouTube。')
         self.worker(run)
     def resume(self):
