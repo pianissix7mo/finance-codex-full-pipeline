@@ -34,7 +34,7 @@ def retain_mp4(ctx, expected_media_sha256=None):
     elif expected_media_sha256 != expected:
         raise Blocked('MP4_IDENTITY', '上传前校验的 MP4 与最终 QA 不一致')
     source = Path(ctx['input']['narration']).read_text(encoding='utf-8')
-    title = next((re.sub(r'^#+\\s*','',line.strip()) for line in source.splitlines() if line.strip()), 'Finance Video')
+    title = next((re.sub(r'^#+\s*','',line.strip()) for line in source.splitlines() if line.strip()), 'Finance Video')
     base = check_output_root(video.stat().st_size)
     destination = base/safe_title(title)/ctx['run_id']
     destination.mkdir(parents=True,exist_ok=True)

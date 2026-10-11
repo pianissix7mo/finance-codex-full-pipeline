@@ -111,7 +111,7 @@ class Engine:
         try:
             try:
                 stdout,_=process.communicate(
-                    json.dumps({'YOUTUBE_FINANCE_TOKEN_JSON':token})+'\\n',timeout=120)
+                    json.dumps({'YOUTUBE_FINANCE_TOKEN_JSON':token})+'\n',timeout=120)
             except subprocess.TimeoutExpired:
                 from pipeline.io import terminate_process_tree
                 terminate_process_tree(process)

@@ -15,7 +15,7 @@ from pipeline.stages import upload_receipt
 from run_pipeline import cleanup_completed
 
 ROOT = Path(__file__).resolve().parents[1]
-VALID_RUN_ID = re.compile(r'[A-Za-z0-9_-]{1,80}\\Z')
+VALID_RUN_ID = re.compile(r'[A-Za-z0-9_-]{1,80}\Z')
 
 
 def finalize_run(run_id):

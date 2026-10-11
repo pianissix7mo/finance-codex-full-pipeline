@@ -9,7 +9,21 @@ class TaskQueue:
         self.data=json.loads(self.path.read_text(encoding='utf-8')) if self.path.exists() else {'version':2,'tasks':[]}
         for task in self.tasks:
             if task['status'] in ('running','paused'):
-                task['status']='blocked';task['stage']='软件中断；请核对外部请求后清空任务，不能在软件中恢复'
+                # An already-confirmed upload gets read-only status checks only.
+                path=self.directory/'tasks'/(task['id']+'.json')
+                try:
+                    config=json.loads(path.read_text(encoding='utf-8'))
+                    state_path=Path(config['state'])
+                    state=json.loads(state_path.read_text(encoding='utf-8'))
+                    confirmed=(config.get('result',{}).get('status')=='uploaded_pending'
+                               and state.get('stages',{}).get('11',{}).get('status')=='completed'
+                               and state.get('run_id')==config.get('run_id'))
+                except (KeyError,TypeError,ValueError,OSError):
+                    confirmed=False
+                if confirmed:
+                    task['status']='processing';task['stage']='上传已确认；重启后只核对 Processing'
+                else:
+                    task['status']='blocked';task['stage']='软件中断；需核对外部请求，禁止自动重传'
         self.save()
     @property
     def tasks(self):return self.data['tasks']
