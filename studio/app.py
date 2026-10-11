@@ -13,7 +13,6 @@ import time
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox, simpledialog
 import uuid
-import webbrowser
 from .store import Profiles, Vault
 from .schedule import resolve_local, evenly_spaced_publish_times
 from .engine import Engine, data_directory
@@ -21,7 +20,7 @@ from .engine import Engine, data_directory
 class App:
     def __init__(self, root, directory=None, vault=None):
         self.root=root;root.title('Finance Video Studio V2');root.geometry(f'{min(1120,root.winfo_screenwidth()-40)}x{min(950,root.winfo_screenheight()-80)}');root.minsize(900,650)
-        self.events=queue.Queue();self.busy=False;self.started=None;self.url='';self.mp4=''
+        self.events=queue.Queue();self.busy=False;self.started=None;self.emergency_cleanup_pending=False
         self.directory=directory or data_directory();self.profiles=Profiles(self.directory,vault or Vault())
         self.engine=Engine(self.directory,self.profiles,self.emit)
         from .task_queue import TaskQueue
@@ -38,12 +37,12 @@ class App:
         self.account.bind('<<ComboboxSelected>>',lambda e:self.refresh_voices())
         self.mode=self.selector(frame,4,'Publish Mode');self.mode['values']=['Unlisted','Schedule Public'];self.mode.set('Unlisted')
         self.mode.bind('<<ComboboxSelected>>',lambda e:self.schedule_state())
-        # One renderer, two card skins. Backgrounds and ZIP structure stay untouched.
+        # Named card skins: keep stable internal style IDs for saved jobs and future expansion.
         style_row=ttk.Frame(frame);style_row.grid(row=4,column=2,sticky='e',padx=6)
-        ttk.Label(style_row,text='Visual Style').pack(side='left',padx=(0,4))
-        self.visual_theme=ttk.Combobox(style_row,state='readonly',width=9,values=['Style 1','Style 2'])
+        ttk.Label(style_row,text='视觉风格').pack(side='left',padx=(0,4))
+        self.visual_theme=ttk.Combobox(style_row,state='readonly',width=9,values=['科技感','写实感'])
         self.visual_theme.pack(side='left')
-        self.visual_theme.set('Style 2' if self.profiles.data['last'].get('visual_theme')=='style2' else 'Style 1')
+        self.visual_theme.set('写实感' if self.profiles.data['last'].get('visual_theme')=='style2' else '科技感')
         self.date=tk.StringVar(value=(datetime.now()+timedelta(days=1)).strftime('%Y-%m-%d'))
         self.clock=tk.StringVar(value='09:00');self.zone=tk.StringVar(value='America/Toronto');self.fold=tk.StringVar(value='自动检查')
         panel=ttk.Frame(frame);panel.grid(row=5,column=0,columnspan=3,sticky='ew',pady=8)
@@ -78,13 +77,12 @@ class App:
             ttk.Button(bar,text=label,command=command).pack(side='left',padx=2)
         links=ttk.Frame(frame);links.grid(row=13,column=0,columnspan=3,sticky='w')
         ttk.Button(links,text='停止队列（当前视频完成后）',command=self.stop_event.set).pack(side='left',padx=4)
-        ttk.Button(links,text='设置所选任务公开时间',command=self.task_schedule).pack(side='left',padx=4)
-        ttk.Button(links,text='打开本地 MP4',command=self.open_mp4).pack(side='left',padx=4)
-        ttk.Button(links,text='打开所选 YouTube',command=self.open_url).pack(side='left',padx=4)
         maintenance=ttk.Frame(frame);maintenance.grid(row=14,column=0,columnspan=3,sticky='w',pady=(4,0))
-        ttk.Button(maintenance,text='一键清理缓存',command=self.clear_cache).pack(side='left',padx=4)
+        ttk.Button(maintenance,text='紧急停止并清空缓存',command=self.emergency_stop_and_clear).pack(side='left',padx=4)
         ttk.Button(maintenance,text='清空整个队列',command=self.clear_all_queue).pack(side='left',padx=4)
-        ttk.Label(maintenance,text='缓存清理保留 ZIP、账号和 E 盘 MP4').pack(side='left',padx=10)
+        self.purge_mp4_button=ttk.Button(maintenance,text='清空本地 MP4',command=self.clear_local_mp4)
+        self.purge_mp4_button.pack(side='left',padx=4)
+        ttk.Label(maintenance,text='保留原 ZIP 和账号；MP4 清理仅限空闲时').pack(side='left',padx=10)
         self.status=tk.StringVar(value='请选择账号、声音、频道和 ZIP。开始制作将调用 Fish 配音并上传 YouTube。')
         ttk.Label(frame,textvariable=self.status,wraplength=930).grid(row=15,column=0,columnspan=3,sticky='w',pady=8)
         self.elapsed=tk.StringVar(value='运行时间：0 秒');ttk.Label(frame,textvariable=self.elapsed).grid(row=16,column=0,columnspan=3,sticky='w')
@@ -110,15 +108,22 @@ class App:
                 self.logs.configure(state='normal');self.logs.insert('end',value+'\n');self.logs.see('end');self.logs.configure(state='disabled')
             elif kind == 'status': self.status.set(value)
             elif kind == 'gpu': self.gpu_status.set(value)
-            elif kind == 'mp4': self.mp4=value;self.path_label.set('本地 MP4：'+value)
-            elif kind == 'url': self.url=value;self.path_label.set(self.path_label.get()+'\nYouTube：'+value)
+            elif kind == 'mp4': self.path_label.set('本地 MP4：'+value)
+            elif kind == 'url': self.path_label.set(self.path_label.get()+'\nYouTube：'+value)
             elif kind == 'done':
                 self.busy=False;self.progress.stop();self.refresh()
+                if self.emergency_cleanup_pending:
+                    self.emergency_cleanup_pending=False
+                    self.begin_emergency_cleanup()
+                    continue
+                self.purge_mp4_button.configure(state='normal')
                 if getattr(self,'close_pending',False):
                     self.instance_lock.__exit__(None,None,None)
                     self.root.destroy()
                     return
-            elif kind == 'error': self.status.set(value);messagebox.showerror('任务未完成',value,parent=self.root)
+            elif kind == 'error':
+                if not self.emergency_cleanup_pending:
+                    self.status.set(value);messagebox.showerror('任务未完成',value,parent=self.root)
             elif kind == 'refresh': self.refresh()
             elif kind == 'queue':self.refresh_queue()
         if self.busy and self.started: self.elapsed.set('运行时间：'+str(int(time.monotonic()-self.started))+' 秒')
@@ -127,7 +132,9 @@ class App:
         self.root.after(150,self.tick)
     def worker(self,fn,quiet=False):
         if self.busy and not quiet: return
-        if not quiet: self.busy=True;self.started=time.monotonic();self.progress.start()
+        if not quiet:
+            self.busy=True;self.started=time.monotonic();self.progress.start()
+            self.purge_mp4_button.configure(state='disabled')
         def run():
             try: fn()
             except Exception as exc:
@@ -203,28 +210,64 @@ class App:
         except ValueError as exc:
             messagebox.showerror('清空队列',str(exc),parent=self.root)
 
-    def clear_cache(self):
-        if self.busy:
-            messagebox.showerror('清理缓存','当前正在制作或验证，不能清理。',parent=self.root)
+    def emergency_stop_and_clear(self):
+        if self.emergency_cleanup_pending:
             return
         if not messagebox.askyesno(
-                '确认一键清理缓存',
-                '将删除本地旧版本运行缓存、Fish 配音、渲染中间文件、恢复检查点和上传会话。\n'
-                '已完成任务及 YouTube 链接保留；其他任务重置为排队、原预约时间清除。\n'
-                '原始 ZIP、API/YouTube 授权及 E:\\FinanceVideo 成品 MP4 不会删除。\n'
-                '未确认上传可能会重复上传，重新制作也可能重新调用 Fish Audio。\n'
-                '清理不可撤销，确认继续吗？',
+                '确认紧急停止并全部重做',
+                '立即强制中止当前制作／上传，不等待本条视频完成，并停止后续全部任务。\\n'
+                '退出后删除旧运行缓存、Fish 配音、渲染中间文件、恢复检查点和上传会话。\\n'
+                '队列中所有任务（包括已完成的）都用新 ID 重置为待制作，预约公开时间清空。\\n'
+                '下次制作将重新调用收费 Fish Audio；中断上传可能导致 YouTube 重复视频。\\n'
+                '原始 ZIP、账号授权、已上传视频和 E 盘成品 MP4 不会删除。\\n'
+                '此操作不可撤销。确认执行吗？',
                 parent=self.root):
             return
+        self.emergency_cleanup_pending=True
+        self.stop_event.set()
+        self.engine.request_abort()
+        self.purge_mp4_button.configure(state='disabled')
+        self.status.set('正在紧急停止全部任务；待进程完全退出后自动清空缓存…')
+        if self.busy:
+            def terminate():
+                try:
+                    self.engine.terminate_running_process()
+                except Exception as exc:
+                    self.emit('log','终止任务进程时发生错误：'+type(exc).__name__)
+            threading.Thread(target=terminate,daemon=True).start()
+        else:
+            self.emergency_cleanup_pending=False
+            self.begin_emergency_cleanup()
+
+    def begin_emergency_cleanup(self):
         def do_cleanup():
-            from .cache import clean_all_cache
-            result=clean_all_cache(self.directory,self.task_queue,
-                                   lambda msg:self.emit('status',msg))
-            self.emit('queue',None)
-            self.emit('status',
-                      f'缓存清理完成：{result["reset"]} 条需要重新验证和排期，'
-                      f'{result["completed"]} 条已完成任务保留。')
+            try:
+                from .cache import clean_all_cache
+                result=clean_all_cache(self.directory,self.task_queue,
+                                       lambda msg:self.emit('status',msg),
+                                       reset_completed=True)
+                self.emit('queue',None)
+                self.emit('status',f'已紧急停止并清空缓存：{result["reset"]} 条任务重置为待制作；请重新排期。')
+            finally:
+                self.engine.clear_abort()
         self.worker(do_cleanup)
+
+    def clear_local_mp4(self):
+        if self.busy or self.emergency_cleanup_pending:
+            return
+        if not messagebox.askyesno(
+                '确认清空本地 MP4',
+                '将永久删除 E:\\\\FinanceVideo 及其子文件夹下所有本地 .mp4 文件。\\n'
+                '只删除 MP4 文件并清理空文件夹，保留原始 ZIP、稿件、账号授权与 YouTube 视频。\\n'
+                '无法从软件中恢复这些本地 MP4。确定继续吗？',
+                parent=self.root):
+            return
+        def do_delete():
+            from .output import purge_local_mp4
+            result=purge_local_mp4(self.directory,self.task_queue,
+                                   lambda msg:self.emit('status',msg))
+            self.emit('status',f'本地 MP4 清理完成：删除 {result["deleted"]} 个，释放 {result["bytes"] / (1024**3):.2f} GB。')
+        self.worker(do_delete)
 
     def bulk_schedule(self):
         if self.busy:
@@ -277,16 +320,6 @@ class App:
         ttk.Button(actions,text='取消',command=window.destroy).pack(side='left',padx=12)
         ttk.Button(actions,text='确认并应用所有预约时间',command=apply).pack(side='left',padx=12)
         window.grab_set()
-    def task_schedule(self):
-        selected=self.task_view.selection()
-        if not selected or self.busy:return
-        task=next(t for t in self.task_queue.tasks if t['id']==selected[0])
-        if task['status']!='queued':messagebox.showerror('公开时间','已开始任务的发布设置已冻结。');return
-        try:
-            fold={'自动检查':None,'重复时间：第一次':0,'重复时间：第二次':1}[self.fold.get()]
-            task['publish_at']=resolve_local(self.date.get(),self.clock.get(),'America/Toronto',fold=fold) if self.mode.get()=='Schedule Public' else None
-            task['stage']='公开时间：'+str(task['publish_at'] or 'Unlisted');self.task_queue.save();self.refresh_queue()
-        except ValueError as exc:messagebox.showerror('公开时间',str(exc))
     def config(self):
         fish=self.selection('fish',self.account);channel=self.selection('channels',self.channel)
         if self.voice.current()<0:raise ValueError('请选择声音。')
@@ -298,15 +331,21 @@ class App:
         target=resolve_local(self.date.get(),self.clock.get(),'America/Toronto',fold=fold) if self.mode.get()=='Schedule Public' and needs_shared_time else None
         # Auto is a bounded starting point, not a benchmark result for the user's machine.
         count=min(8,max(1,(os.cpu_count() or 4)//2)) if self.concurrency.get()=='Auto' else int(self.concurrency.get())
-        visual_theme={'Style 1':'style1','Style 2':'style2'}.get(self.visual_theme.get())
+        visual_theme={'科技感':'style1','写实感':'style2'}.get(self.visual_theme.get())
         if visual_theme is None:raise ValueError('请选择有效的 Visual Style。')
         return copy.deepcopy({'fish':fish,'voice':voice,'channel':channel,'gpu':self.gpu_mode.get(),'visual_theme':visual_theme,'concurrency':count,'publish_at':target,'timezone':'America/Toronto','local_time':self.date.get()+' '+self.clock.get()})
     def start(self):
         if self.busy:return
         if not self.task_queue.tasks:messagebox.showerror('队列','请导入 1–30 个 ZIP。');return
         if self.mode.get()=='Unlisted' and any(t.get('publish_at') for t in self.task_queue.tasks if t['status']=='queued'):
-            messagebox.showerror('发布模式','队列中已有预约公开时间，请切回 Schedule Public；或逐条清除原有的预约公开时间。',parent=self.root)
-            return
+            if not messagebox.askyesno('清除批量排期','队列中有先前设置的预约时间。是否清除所有未开始任务的预约，改为 Unlisted 上传？',parent=self.root):
+                return
+            for task in self.task_queue.tasks:
+                if task['status']=='queued':
+                    task.pop('publish_at',None)
+                    task['stage']='等待验证'
+            self.task_queue.save()
+            self.refresh_queue()
         try:config=self.config()
         except ValueError as exc:messagebox.showerror('配置未完成',str(exc));return
         self.profiles.data['last']={'fish':config['fish']['id'],'channels':config['channel']['id'],'voice':config['voice']['id'],'gpu':config['gpu'],'visual_theme':config['visual_theme']};self.profiles.save()
@@ -329,13 +368,6 @@ class App:
         if not selected:return
         try:self.task_queue.retry(selected[0]);self.refresh_queue();self.start()
         except ValueError as exc:messagebox.showerror('恢复',str(exc))
-    def open_url(self):
-        selected=self.task_view.selection()
-        url=next((t['url'] for t in self.task_queue.tasks if selected and t['id']==selected[0]),self.url)
-        if url:webbrowser.open(url)
-    def open_mp4(self):
-        if self.mp4 and Path(self.mp4).exists():os.startfile(self.mp4)
-        elif Path(r'E:\FinanceVideo').is_dir():os.startfile(r'E:\FinanceVideo')
     def manager(self,title,kind):
         win=tk.Toplevel(self.root);win.title(title);win.geometry('760x450')
         box=tk.Listbox(win);box.pack(fill='both',expand=True,padx=12,pady=12)
