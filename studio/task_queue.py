@@ -70,7 +70,7 @@ class TaskQueue:
         # Hold one production lifetime lock while any render/QA/upload worker
         # is alive. Emergency cleanup must never remove an active job.
         with exclusive_file_lock(self.directory/'locks/v2-production.lock',wait=False), keep_awake():
-            if callable(getattr(engine,'spawn',None)):
+            if callable(getattr(type(engine),'spawn',None)):
                 return self._run_pipelined(engine,defaults,emit,stop_event)
             # Lightweight mock engines in legacy tests remain sequential.
             return self._run_all(engine,defaults,emit,stop_event)
