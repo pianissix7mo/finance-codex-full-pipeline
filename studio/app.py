@@ -86,7 +86,14 @@ class App:
         self.status=tk.StringVar(value='请选择账号、声音、频道和 ZIP。开始制作将调用 Fish 配音并上传 YouTube。')
         ttk.Label(frame,textvariable=self.status,wraplength=930).grid(row=15,column=0,columnspan=3,sticky='w',pady=8)
         self.elapsed=tk.StringVar(value='运行时间：0 秒');ttk.Label(frame,textvariable=self.elapsed).grid(row=16,column=0,columnspan=3,sticky='w')
-        self.progress=ttk.Progressbar(frame,mode='indeterminate');self.progress.grid(row=17,column=0,columnspan=3,sticky='ew',pady=8)
+        self.render_percentage=tk.IntVar(value=0)
+        self.render_progress_label=tk.StringVar(value='渲染进度：—')
+        progress_row=ttk.Frame(frame);progress_row.grid(row=17,column=0,columnspan=3,sticky='ew',pady=8)
+        self.progress=ttk.Progressbar(progress_row,mode='determinate',maximum=100,
+                                      variable=self.render_percentage)
+        self.progress.pack(side='left',fill='x',expand=True)
+        ttk.Label(progress_row,textvariable=self.render_progress_label,width=31,
+                  anchor='e').pack(side='left',padx=(8,0))
         self.path_label=tk.StringVar();ttk.Label(frame,textvariable=self.path_label,wraplength=930).grid(row=18,column=0,columnspan=3,sticky='w')
         self.logs=tk.Text(frame,height=10,wrap='word',state='disabled');self.logs.grid(row=19,column=0,columnspan=3,sticky='nsew');frame.rowconfigure(19,weight=1)
         self.refresh();self.refresh_queue();self.schedule_state();self.tick();root.protocol('WM_DELETE_WINDOW',self.close)
@@ -108,10 +115,23 @@ class App:
                 self.logs.configure(state='normal');self.logs.insert('end',value+'\n');self.logs.see('end');self.logs.configure(state='disabled')
             elif kind == 'status': self.status.set(value)
             elif kind == 'gpu': self.gpu_status.set(value)
+            elif kind == 'render_progress':
+                if value.get('active') is False:
+                    self.render_percentage.set(0)
+                    self.render_progress_label.set('渲染进度：—')
+                else:
+                    pct=max(0,min(100,int(value.get('percent',0))))
+                    frames=int(value.get('frames',0))
+                    total=int(value.get('total',0))
+                    self.render_percentage.set(pct)
+                    detail=f' · {frames}/{total} 帧' if total > 0 else ''
+                    self.render_progress_label.set(f'渲染进度：{pct}%{detail}')
             elif kind == 'mp4': self.path_label.set('本地 MP4：'+value)
             elif kind == 'url': self.path_label.set(self.path_label.get()+'\nYouTube：'+value)
             elif kind == 'done':
-                self.busy=False;self.progress.stop();self.refresh()
+                self.busy=False;self.refresh()
+                self.render_percentage.set(0)
+                self.render_progress_label.set('渲染进度：—')
                 if self.emergency_cleanup_pending:
                     self.emergency_cleanup_pending=False
                     self.begin_emergency_cleanup()
@@ -133,7 +153,9 @@ class App:
     def worker(self,fn,quiet=False):
         if self.busy and not quiet: return
         if not quiet:
-            self.busy=True;self.started=time.monotonic();self.progress.start()
+            self.busy=True;self.started=time.monotonic()
+            self.render_percentage.set(0)
+            self.render_progress_label.set('渲染进度：—')
             self.purge_mp4_button.configure(state='disabled')
         def run():
             try: fn()
