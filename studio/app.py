@@ -3,7 +3,6 @@ import copy
 import sys
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
-from datetime import datetime, timedelta
 import json
 import os
 from pathlib import Path
@@ -14,7 +13,7 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox, simpledialog
 import uuid
 from .store import Profiles, Vault
-from .schedule import resolve_local, evenly_spaced_publish_times
+from .schedule import evenly_spaced_publish_times
 from .engine import Engine, data_directory
 
 class App:
@@ -35,67 +34,54 @@ class App:
         self.voice=self.selector(frame,2,'Fish Voice',self.manage_voice)
         self.channel=self.selector(frame,3,'YouTube Channel',self.manage_youtube)
         self.account.bind('<<ComboboxSelected>>',lambda e:self.refresh_voices())
-        self.mode=self.selector(frame,4,'Publish Mode');self.mode['values']=['Unlisted','Schedule Public'];self.mode.set('Unlisted')
-        self.mode.bind('<<ComboboxSelected>>',lambda e:self.schedule_state())
-        # Named card skins: keep stable internal style IDs for saved jobs and future expansion.
-        style_row=ttk.Frame(frame);style_row.grid(row=4,column=2,sticky='e',padx=6)
-        ttk.Label(style_row,text='视觉风格').pack(side='left',padx=(0,4))
-        self.visual_theme=ttk.Combobox(style_row,state='readonly',width=9,values=['科技感','写实感'])
-        self.visual_theme.pack(side='left')
+        # Keep stable internal card-skin IDs in saved jobs.
+        self.visual_theme=self.selector(frame,4,'视觉风格')
+        self.visual_theme['values']=['科技感','写实感']
         self.visual_theme.set('写实感' if self.profiles.data['last'].get('visual_theme')=='style2' else '科技感')
-        self.date=tk.StringVar(value=(datetime.now()+timedelta(days=1)).strftime('%Y-%m-%d'))
-        self.clock=tk.StringVar(value='09:00');self.zone=tk.StringVar(value='America/Toronto');self.fold=tk.StringVar(value='自动检查')
-        panel=ttk.Frame(frame);panel.grid(row=5,column=0,columnspan=3,sticky='ew',pady=8)
-        self.schedule_widgets=[]
-        for label,var,width in [('公开日期 YYYY-MM-DD',self.date,13),('时间 HH:MM',self.clock,8),('时区',self.zone,22)]:
-            ttk.Label(panel,text=label).pack(side='left',padx=3)
-            entry=ttk.Entry(panel,textvariable=var,width=width);entry.pack(side='left',padx=3);self.schedule_widgets.append(entry)
-        self.fold_box=ttk.Combobox(panel,textvariable=self.fold,values=['自动检查','重复时间：第一次','重复时间：第二次'],state='readonly',width=18);self.fold_box.pack(side='left');self.schedule_widgets.append(self.fold_box)
         self.bulk_start=tk.StringVar(value='1')
         self.bulk_end=tk.StringVar(value='30')
         self.bulk_count=tk.StringVar(value='0')
-        bulk=ttk.Frame(frame);bulk.grid(row=6,column=0,columnspan=3,sticky='w',pady=(0,8))
+        bulk=ttk.Frame(frame);bulk.grid(row=5,column=0,columnspan=3,sticky='w',pady=(0,8))
         for caption,var,readonly in [('从几小时后',self.bulk_start,False),('到几小时后',self.bulk_end,False),('ZIP 数量（自动）',self.bulk_count,True)]:
             ttk.Label(bulk,text=caption).pack(side='left',padx=(0,4))
             ttk.Entry(bulk,textvariable=var,width=7,state='readonly' if readonly else 'normal').pack(side='left',padx=(0,12))
         ttk.Button(bulk,text='预览并应用批量排期',command=self.bulk_schedule).pack(side='left')
-        self.gpu_mode=self.selector(frame,7,'GPU Acceleration');self.gpu_mode['values']=['Auto','GPU Preferred','CPU Only'];self.gpu_mode.set('Auto')
-        self.gpu_status=tk.StringVar(value='GPU 检测中…');ttk.Label(frame,textvariable=self.gpu_status).grid(row=8,column=0,columnspan=3,sticky='w')
-        self.concurrency=self.selector(frame,9,'Render Concurrency');self.concurrency['values']=['Auto','4','6','8'];self.concurrency.set('Auto')
-        ttk.Label(frame,text='ZIP File — 顺序队列（1–30 条）').grid(row=10,column=0,columnspan=3,sticky='w')
+        self.gpu_mode=self.selector(frame,6,'GPU Acceleration');self.gpu_mode['values']=['Auto','GPU Preferred','CPU Only'];self.gpu_mode.set('Auto')
+        self.gpu_status=tk.StringVar(value='GPU 检测中…');ttk.Label(frame,textvariable=self.gpu_status).grid(row=7,column=0,columnspan=3,sticky='w')
+        self.concurrency=self.selector(frame,8,'Render Concurrency');self.concurrency['values']=['Auto','4','6','8'];self.concurrency.set('Auto')
+        ttk.Label(frame,text='ZIP File — 顺序队列（1–30 条）').grid(row=9,column=0,columnspan=3,sticky='w')
         self.zip_var=tk.StringVar()
         self.task_view=ttk.Treeview(frame,columns=('order','title','status','stage','elapsed','url'),show='headings',height=6)
         for name,label,width in [('order','序号',45),('title','视频标题',210),('status','状态',85),('stage','当前阶段 / 结果',270),('elapsed','耗时',65),('url','YouTube URL',230)]:
             self.task_view.heading(name,text=label);self.task_view.column(name,width=width)
-        self.task_view.grid(row=11,column=0,columnspan=3,sticky='ew')
+        self.task_view.grid(row=10,column=0,columnspan=3,sticky='ew')
         try:
             from tkinterdnd2 import DND_FILES
             self.task_view.drop_target_register(DND_FILES);self.task_view.dnd_bind('<<Drop>>',self.drop_zips)
         except (ImportError,AttributeError,tk.TclError):pass
-        bar=ttk.Frame(frame);bar.grid(row=12,column=0,columnspan=3,sticky='w',pady=10)
-        for label,command in [('导入 ZIP',self.choose_zip),('删除未开始',lambda:self.queue_action('remove')),('上移',lambda:self.queue_action('move',-1)),('下移',lambda:self.queue_action('move',1)),('清除已结束',lambda:self.queue_action('clear_finished')),('开始全部制作',self.start),('恢复所选任务',self.resume),('验证全部 ZIP（免费）',self.validate_zip)]:
+        bar=ttk.Frame(frame);bar.grid(row=11,column=0,columnspan=3,sticky='w',pady=10)
+        for label,command in [('导入 ZIP',self.choose_zip),('删除未开始',lambda:self.queue_action('remove')),('上移',lambda:self.queue_action('move',-1)),('下移',lambda:self.queue_action('move',1)),('清除已结束',lambda:self.queue_action('clear_finished')),('开始全部制作',self.start),('验证全部 ZIP（免费）',self.validate_zip)]:
             ttk.Button(bar,text=label,command=command).pack(side='left',padx=2)
-        links=ttk.Frame(frame);links.grid(row=13,column=0,columnspan=3,sticky='w')
-        ttk.Button(links,text='停止队列（当前视频完成后）',command=self.stop_event.set).pack(side='left',padx=4)
-        maintenance=ttk.Frame(frame);maintenance.grid(row=14,column=0,columnspan=3,sticky='w',pady=(4,0))
-        ttk.Button(maintenance,text='紧急停止并清空全部',command=self.emergency_stop_and_clear).pack(side='left',padx=4)
-        self.purge_mp4_button=ttk.Button(maintenance,text='清空本地 MP4',command=self.clear_local_mp4)
+        controls=ttk.Frame(frame);controls.grid(row=12,column=0,columnspan=3,sticky='w',pady=(4,0))
+        ttk.Button(controls,text='停止队列（当前视频完成后）',command=self.stop_event.set).pack(side='left',padx=4)
+        ttk.Button(controls,text='紧急停止并清空全部',command=self.emergency_stop_and_clear).pack(side='left',padx=4)
+        self.purge_mp4_button=ttk.Button(controls,text='清空本地 MP4',command=self.clear_local_mp4)
         self.purge_mp4_button.pack(side='left',padx=4)
-        ttk.Label(maintenance,text='保留原 ZIP 和账号；MP4 清理仅限空闲时').pack(side='left',padx=10)
+        ttk.Label(controls,text='保留原 ZIP 和账号；MP4 清理仅限空闲时').pack(side='left',padx=10)
         self.status=tk.StringVar(value='请选择账号、声音、频道和 ZIP。开始制作将调用 Fish 配音并上传 YouTube。')
-        ttk.Label(frame,textvariable=self.status,wraplength=930).grid(row=15,column=0,columnspan=3,sticky='w',pady=8)
-        self.elapsed=tk.StringVar(value='运行时间：0 秒');ttk.Label(frame,textvariable=self.elapsed).grid(row=16,column=0,columnspan=3,sticky='w')
+        ttk.Label(frame,textvariable=self.status,wraplength=930).grid(row=13,column=0,columnspan=3,sticky='w',pady=8)
+        self.elapsed=tk.StringVar(value='运行时间：0 秒');ttk.Label(frame,textvariable=self.elapsed).grid(row=14,column=0,columnspan=3,sticky='w')
         self.render_percentage=tk.IntVar(value=0)
         self.render_progress_label=tk.StringVar(value='渲染进度：—')
-        progress_row=ttk.Frame(frame);progress_row.grid(row=17,column=0,columnspan=3,sticky='ew',pady=8)
+        progress_row=ttk.Frame(frame);progress_row.grid(row=15,column=0,columnspan=3,sticky='ew',pady=8)
         self.progress=ttk.Progressbar(progress_row,mode='determinate',maximum=100,
                                       variable=self.render_percentage)
         self.progress.pack(side='left',fill='x',expand=True)
         ttk.Label(progress_row,textvariable=self.render_progress_label,width=31,
                   anchor='e').pack(side='left',padx=(8,0))
-        self.path_label=tk.StringVar();ttk.Label(frame,textvariable=self.path_label,wraplength=930).grid(row=18,column=0,columnspan=3,sticky='w')
-        self.logs=tk.Text(frame,height=10,wrap='word',state='disabled');self.logs.grid(row=19,column=0,columnspan=3,sticky='nsew');frame.rowconfigure(19,weight=1)
-        self.refresh();self.refresh_queue();self.schedule_state();self.tick();root.protocol('WM_DELETE_WINDOW',self.close)
+        self.path_label=tk.StringVar();ttk.Label(frame,textvariable=self.path_label,wraplength=930).grid(row=16,column=0,columnspan=3,sticky='w')
+        self.logs=tk.Text(frame,height=10,wrap='word',state='disabled');self.logs.grid(row=17,column=0,columnspan=3,sticky='nsew');frame.rowconfigure(17,weight=1)
+        self.refresh();self.refresh_queue();self.tick();root.protocol('WM_DELETE_WINDOW',self.close)
         self.worker(self.detect_gpu,quiet=True)
     def selector(self,frame,row,label,manage=None):
         ttk.Label(frame,text=label).grid(row=row,column=0,sticky='w',pady=5)
@@ -184,9 +170,6 @@ class App:
         self.voices=[x for x in self.profiles.data['voices'] if x['account']==account['id']]
         self.voice['values']=[x['name'] for x in self.voices];self.voice.set('')
         if self.voices: self.voice.current(next((i for i,x in enumerate(self.voices) if x['id']==self.profiles.data['last'].get('voice')),0))
-    def schedule_state(self):
-        state='normal' if self.mode.get()=='Schedule Public' else 'disabled'
-        for widget in self.schedule_widgets: widget.configure(state='readonly' if widget==self.fold_box and state=='normal' else state)
     def refresh_queue(self):
         selected=self.task_view.selection()
         for iid in self.task_view.get_children():self.task_view.delete(iid)
@@ -314,10 +297,8 @@ class App:
             except ValueError as exc:
                 messagebox.showerror('批量排期',str(exc),parent=window)
                 return
-            self.mode.set('Schedule Public')
-            self.schedule_state()
             self.refresh_queue()
-            self.status.set(f'已为 {len(pending)} 个 ZIP 设置批量预约公开时间。')
+            self.status.set(f'已应用 Scheduled 排期：{len(pending)} 个 ZIP；未排期的任务保持 Unlisted。')
             window.destroy()
         ttk.Button(actions,text='取消',command=window.destroy).pack(side='left',padx=12)
         ttk.Button(actions,text='确认并应用所有预约时间',command=apply).pack(side='left',padx=12)
@@ -326,28 +307,14 @@ class App:
         fish=self.selection('fish',self.account);channel=self.selection('channels',self.channel)
         if self.voice.current()<0:raise ValueError('请选择声音。')
         voice=self.voices[self.voice.current()]
-        fold={'自动检查':None,'重复时间：第一次':0,'重复时间：第二次':1}[self.fold.get()]
-        pending=[task for task in self.task_queue.tasks if task['status']=='queued']
-        needs_shared_time=any('publish_at' not in task for task in pending)
-        # Fully assigned batches use their saved per-task UTC slots, not an obsolete date field.
-        target=resolve_local(self.date.get(),self.clock.get(),'America/Toronto',fold=fold) if self.mode.get()=='Schedule Public' and needs_shared_time else None
         # Auto is a bounded starting point, not a benchmark result for the user's machine.
         count=min(8,max(1,(os.cpu_count() or 4)//2)) if self.concurrency.get()=='Auto' else int(self.concurrency.get())
         visual_theme={'科技感':'style1','写实感':'style2'}.get(self.visual_theme.get())
         if visual_theme is None:raise ValueError('请选择有效的 Visual Style。')
-        return copy.deepcopy({'fish':fish,'voice':voice,'channel':channel,'gpu':self.gpu_mode.get(),'visual_theme':visual_theme,'concurrency':count,'publish_at':target,'timezone':'America/Toronto','local_time':self.date.get()+' '+self.clock.get()})
+        return copy.deepcopy({'fish':fish,'voice':voice,'channel':channel,'gpu':self.gpu_mode.get(),'visual_theme':visual_theme,'concurrency':count})
     def start(self):
         if self.busy:return
         if not self.task_queue.tasks:messagebox.showerror('队列','请导入 1–30 个 ZIP。');return
-        if self.mode.get()=='Unlisted' and any(t.get('publish_at') for t in self.task_queue.tasks if t['status']=='queued'):
-            if not messagebox.askyesno('清除批量排期','队列中有先前设置的预约时间。是否清除所有未开始任务的预约，改为 Unlisted 上传？',parent=self.root):
-                return
-            for task in self.task_queue.tasks:
-                if task['status']=='queued':
-                    task.pop('publish_at',None)
-                    task['stage']='等待验证'
-            self.task_queue.save()
-            self.refresh_queue()
         try:config=self.config()
         except ValueError as exc:messagebox.showerror('配置未完成',str(exc));return
         self.profiles.data['last']={'fish':config['fish']['id'],'channels':config['channel']['id'],'voice':config['voice']['id'],'gpu':config['gpu'],'visual_theme':config['visual_theme']};self.profiles.save()
@@ -363,12 +330,6 @@ class App:
                 self.emit('log',Path(path).stem+'：完整输入验证通过')
             self.emit('status','全部 ZIP 已验证；未调用 Fish 或 YouTube。')
         self.worker(run)
-    def resume(self):
-        if self.busy:return
-        selected=self.task_view.selection()
-        if not selected:return
-        try:self.task_queue.retry(selected[0]);self.refresh_queue();self.start()
-        except ValueError as exc:messagebox.showerror('恢复',str(exc))
     def manager(self,title,kind):
         win=tk.Toplevel(self.root);win.title(title);win.geometry('760x450')
         box=tk.Listbox(win);box.pack(fill='both',expand=True,padx=12,pady=12)

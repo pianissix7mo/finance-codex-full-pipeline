@@ -1,5 +1,6 @@
 import argparse,copy,json,os,sys,tempfile,threading,unittest
 from pathlib import Path
+from datetime import datetime, timezone
 from unittest.mock import patch,Mock
 ROOT=Path(__file__).resolve().parents[1]
 sys.path[:0]=[str(ROOT),str(ROOT/'scripts')]
@@ -7,7 +8,7 @@ from PIL import Image
 from pipeline.io import digest,write_json,Blocked,read_json
 from pipeline.contract import load_input,verify_snapshot
 from studio.task_queue import TaskQueue
-from studio.schedule import resolve_local
+from studio.schedule import evenly_spaced_publish_times
 import process_voice
 import run_pipeline
 
@@ -68,8 +69,8 @@ class QueueTests(unittest.TestCase):
             root=Path(temp);p=root/'中文.zip';p.write_bytes(b'x');q=TaskQueue(root);q.add([p]*30)
             with self.assertRaises(ValueError):q.add([p])
             ident=q.tasks[1]['id'];q.move(ident,-1);self.assertEqual(q.tasks[0]['id'],ident);q.remove(ident)
-            q.tasks[0]['status']='running';q.save();self.assertEqual(TaskQueue(root).tasks[0]['status'],'paused')
-    def test_uncertain_fish_blocks_queue_but_ordinary_failure_continues(self):
+            q.tasks[0]['status']='running';q.save();self.assertEqual(TaskQueue(root).tasks[0]['status'],'blocked');self.assertFalse(hasattr(q,'retry'))
+    def test_every_failure_stops_before_next_paid_job(self):
         for uncertain in (False,True):
             with tempfile.TemporaryDirectory() as temp:
                 root=Path(temp);p=root/'input.zip';p.write_bytes(b'x');q=TaskQueue(root);q.add([p,p]);engine=Mock();engine.jobs=root/'tasks';engine.jobs.mkdir();engine.emit=lambda *a:None;engine.save.side_effect=lambda p,c:write_json(p,c)
@@ -81,14 +82,24 @@ class QueueTests(unittest.TestCase):
                             job=root/'work/jobs'/config['run_id']/'tts';job.mkdir(parents=True);(job/'seg.pending').write_text('')
                         raise ValueError('test failure')
                 engine.run.side_effect=run;q.run_all(engine,{},lambda *a:None,threading.Event())
-                self.assertEqual(len(calls),1 if uncertain else 2)
-    def test_frozen_defaults_on_resume(self):
+                self.assertEqual(len(calls),1)
+                self.assertEqual([t['status'] for t in q.tasks],['blocked' if uncertain else 'failed','queued'])
+    def test_only_applied_queue_slots_schedule_uploads(self):
         with tempfile.TemporaryDirectory() as temp:
-            root=Path(temp);p=root/'x.zip';p.write_bytes(b'x');q=TaskQueue(root);q.add([p]);q.tasks[0]['status']='paused'
+            root=Path(temp);p=root/'x.zip';p.write_bytes(b'x');q=TaskQueue(root);q.add([p,p])
+            ids=[task['id'] for task in q.tasks]
+            slots=['2027-01-02T13:00:00Z','2027-01-02T14:00:00Z']
+            q.set_bulk_schedule(ids,slots)
             engine=Mock();engine.jobs=root/'tasks';engine.jobs.mkdir();engine.emit=lambda *a:None
-            path=engine.jobs/(q.tasks[0]['id']+'.json');write_json(path,{'channel':'original','gpu':'CPU Only'})
-            engine.run.side_effect=lambda resume:self.assertEqual(read_json(resume)['channel'],'original')
-            q.run_all(engine,{'channel':'new'},lambda *a:None,threading.Event());engine.save.assert_not_called()
+            saved=[]
+            def save(path,config):
+                saved.append(copy.deepcopy(config));write_json(path,config)
+            engine.save.side_effect=save
+            q.run_all(engine,{'visual_theme':'style1'},lambda *a:None,threading.Event())
+            self.assertEqual([config.get('publish_at') for config in saved],slots)
+            q.add([p])
+            q.run_all(engine,{'visual_theme':'style1'},lambda *a:None,threading.Event())
+            self.assertNotIn('publish_at',saved[-1])
 
 class SpeedScheduleTests(unittest.TestCase):
     def test_speed_current_and_frozen_legacy(self):
@@ -97,10 +108,13 @@ class SpeedScheduleTests(unittest.TestCase):
             self.assertTrue(1.100<=speed<=1.120);self.assertEqual(speed,round(speed,3));self.assertEqual(process_voice.resolve_voice_speed(path)[0],speed)
             write_json(state,{'version':1,'speed':1.085,'speed_range':[1.08,1.11],'mode':'per-video-fixed'});old=state.read_bytes()
             self.assertEqual(process_voice.resolve_voice_speed(path)[0],1.085);self.assertEqual(old,state.read_bytes())
-    def test_toronto_dst(self):
-        self.assertEqual(resolve_local('2027-07-01','09:00','America/Toronto'),'2027-07-01T13:00:00Z')
-        self.assertEqual(resolve_local('2027-01-01','09:00','America/Toronto'),'2027-01-01T14:00:00Z')
-        with self.assertRaises(ValueError):resolve_local('2027-03-14','02:30','America/Toronto')
+    def test_bulk_schedule_respects_real_utc_hours_across_dst(self):
+        now=datetime(2027,3,14,5,0,tzinfo=timezone.utc)
+        slots=evenly_spaced_publish_times(1,3,3,now=now)
+        self.assertEqual([s['utc'] for s in slots],[
+            '2027-03-14T06:00:00Z','2027-03-14T07:00:00Z','2027-03-14T08:00:00Z'])
+        self.assertIn('EST',slots[0]['local'])
+        self.assertIn('EDT',slots[1]['local'])
     def test_completed_controller_no_external_replay(self):
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp);path=root/'work/jobs/test/pipeline_state.json'

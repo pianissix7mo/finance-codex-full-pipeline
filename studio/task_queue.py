@@ -1,4 +1,4 @@
-"""Atomic local queue, one worker, explicit safe recovery and immutable job configs."""
+"""Atomic local queue, one worker, immutable job configs and safe failure stops."""
 import copy,json,os,time,uuid,threading
 from pathlib import Path
 
@@ -8,7 +8,8 @@ class TaskQueue:
         self.path=self.directory/'queue-v2.json';self.lock=threading.RLock()
         self.data=json.loads(self.path.read_text(encoding='utf-8')) if self.path.exists() else {'version':2,'tasks':[]}
         for task in self.tasks:
-            if task['status']=='running':task['status']='paused';task['stage']='软件中断；恢复原任务'
+            if task['status'] in ('running','paused'):
+                task['status']='blocked';task['stage']='软件中断；请核对外部请求后清空任务，不能在软件中恢复'
         self.save()
     @property
     def tasks(self):return self.data['tasks']
@@ -56,15 +57,16 @@ class TaskQueue:
         for task in list(self.tasks):
             if stop_event.is_set():return
             if task['status']=='completed':continue
-            if task['status']=='blocked':return
-            if task['status']=='failed':continue
-            if task['status'] not in ('queued','paused'):continue
+            if task['status'] in ('blocked','failed'):
+                emit('status','队列有未处理的失败／待对账任务。请先核对日志，必要时清理后重新导入 ZIP。')
+                return
+            if task['status']!='queued':continue
             path=engine.jobs/(task['id']+'.json')
             if not path.exists():
                 config=copy.deepcopy(defaults);config['zip']=task['zip'];config['run_id']='desktop-'+task['id']
                 if 'publish_at' in task:config['publish_at']=task['publish_at']
                 engine.save(path,config)
-            start=time.monotonic();task.update(status='running',stage='验证与恢复',started_at=time.time());self.save();emit('queue',None)
+            start=time.monotonic();task.update(status='running',stage='验证与制作',started_at=time.time());self.save();emit('queue',None)
             original=engine.emit
             def update(kind,value):
                 if kind=='status':task['stage']=value
@@ -97,14 +99,12 @@ class TaskQueue:
                         uncertain=uncertain or checkpoint.get('stages',{}).get('4',{}).get('status')=='running'
                 task['status']='blocked' if uncertain else 'failed'
                 emit('log','任务 '+task['title']+'：'+task['stage'])
-                if uncertain:emit('status','队列已暂停：保留不确定请求结果；恢复会核对原任务。')
+                if uncertain:emit('status','队列已停止：保留外部请求结果与检查点；请先核对 Fish／YouTube，避免重复收费或上传。')
             finally:
                 engine.emit=original;task['elapsed']+=int(time.monotonic()-start);task.pop('elapsed_live',None);task.pop('started_at',None);self.save();emit('queue',None)
             if task['status'] in ('blocked','failed'):
-                emit('status','队列已停止：上一条视频失败，后续 ZIP 不再启动 Fish Audio。请检查日志并手动恢复。')
+                emit('status','队列已停止：上一条视频失败，后续 ZIP 不再启动 Fish Audio。请核对日志，重做需清理后重新导入 ZIP。')
                 return
-    def retry(self,ident):
-        task=next(x for x in self.tasks if x['id']==ident)
-        if task['status'] not in ('blocked','failed','paused'):raise ValueError('请选择未完成的任务。')
-        task['status']='paused';self.save()
+
+
 

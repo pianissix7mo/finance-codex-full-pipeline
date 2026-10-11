@@ -206,5 +206,5 @@ class Engine:
             label='已确认公开' if publication == 'public_confirmed' else ('已预约公开 '+str(config['publish_at']) if publication == 'scheduled_confirmed' else 'Unlisted 已确认' if publication == 'unlisted_confirmed' else '公开状态尚未确认')
             self.emit('status','上传完成；Processing 完成；'+label)
         else:
-            raise ValueError('任务暂停，可恢复同一任务。'+str(result.get('reason','请查看下方日志。')))
+            raise ValueError('任务未完成；请核对日志与外部请求状态，避免重复收费或上传。'+str(result.get('reason','请查看下方日志。')))
 
