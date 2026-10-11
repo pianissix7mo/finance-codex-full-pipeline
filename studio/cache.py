@@ -6,12 +6,13 @@ from pathlib import Path
 from pipeline.concurrency import exclusive_file_lock
 
 
-def clean_all_cache(directory, queue, progress=None):
+def clean_all_cache(directory, queue, progress=None, *, reset_completed=False):
     """Discard all cached runtimes/unfinished job checkpoints, reset unfinished queue items.
 
-    Completed records remain completed with YouTube links. Other tasks become fresh
-    queued jobs, with new IDs and no old publish schedule, preventing accidental reuse
-    of invalid frozen controllers or obsolete upload sessions.
+    Normal cleanup preserves completed records and YouTube links. Emergency cleanup
+    may reset completed records too (reset_completed=True), ensuring every ZIP is
+    rerun from a fresh task ID without stale checkpoints or publish schedules.
+    Source ZIPs, account credentials, uploaded videos and E-drive MP4s are untouched.
     """
     directory = Path(directory)
     if directory.is_symlink():
@@ -33,7 +34,7 @@ def clean_all_cache(directory, queue, progress=None):
                         shutil.rmtree(target)
                 preserved = reset = 0
                 for task in queue.tasks:
-                    if task['status'] == 'completed':
+                    if task['status'] == 'completed' and not reset_completed:
                         preserved += 1
                     else:
                         old_zip, old_title = task['zip'], task['title']
