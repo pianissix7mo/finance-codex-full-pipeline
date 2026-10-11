@@ -10,5 +10,5 @@ Windows 10 / Windows 11 x64 本地 Finance Long-only 视频批量制作工具。
 - [V2 ZIP 制作契约](docs/V2_ZIP_SCHEMA.md)
 - [架构审计与测试状态](docs/V2_AUDIT_AND_TESTS.md)
 
-`main` 正式版界面风格选项为 **科技感**（内部 `style1`，Finance/AI 深色科技卡片）与 **写实感**（内部 `style2`，浅色研究卡片）；仅 Visual Cards 皮肤改变，不生成新背景或论文，ZIP 格式不变。为精简桌面端，已删除单任务预约修改、本地 MP4 打开及 YouTube 页面打开三个按钮及其处理方法。新增「紧急停止并清空缓存」（当前进程终止后所有队列任务从头重做，可能重新收费/重复上传）与「清空本地 MP4」（只在空闲状态可用，只清理 `E:\\FinanceVideo` 内的 `.mp4`）。此前静态审查见 [静态审查记录](docs/PIPELINE_STATIC_AUDIT_2026-10-09.md)。
+`main` 正式版界面风格选项为 **科技感**（内部 `style1`，Finance/AI 深色科技卡片）与 **写实感**（内部 `style2`，浅色研究卡片）；仅 Visual Cards 皮肤改变，不生成新背景或论文，ZIP 格式不变。为精简桌面端，已删除单任务预约修改、本地 MP4 打开及 YouTube 页面打开三个按钮及其处理方法。新增唯一的「紧急停止并清空全部」（进程结束后一次删除运行缓存与整个任务队列；下次需要重新导入 ZIP，若中断上传可能重新收费/重复上传）以及单独的「清空本地 MP4」（仅空闲时可用，只清理 `E:\\FinanceVideo` 内的 `.mp4`）。此前静态审查见 [静态审查记录](docs/PIPELINE_STATIC_AUDIT_2026-10-09.md)。
 
