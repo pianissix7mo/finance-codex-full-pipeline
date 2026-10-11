@@ -170,7 +170,7 @@ class Engine:
                     if 'STAGE_8_RENDER_START' in line:
                         self.emit('render_progress', {'percent':0, 'frames':0, 'total':0})
                     if 'STAGE_9_MEDIA_QA_START' in line or 'PIPELINE_FINAL_STATUS ' in line:
-                        self.emit('render_progress', {'percent':0, 'frames':0, 'total':0})
+                        self.emit('render_progress', {'percent':0, 'frames':0, 'total':0, 'active':False})
                     self.emit('log',line.rstrip())
                     if 'JOB_LOCK_ACQUIRED ' in line:
                         detail=json.loads(line.split('JOB_LOCK_ACQUIRED ',1)[1]);config['state']=detail['state'];config['run_id']=detail['run_id'];self.save(path,config)
