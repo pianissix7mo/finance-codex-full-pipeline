@@ -17,7 +17,8 @@ def clean_all_cache(directory, queue, progress=None):
     if directory.is_symlink():
         raise ValueError('软件数据根目录不能是符号链接。')
     try:
-        with exclusive_file_lock(directory / 'locks' / 'v2-production.lock', wait=False):
+        with exclusive_file_lock(directory / 'locks' / 'v2-production.lock', wait=False), \\
+             exclusive_file_lock(directory / 'locks' / 'v2-processing.lock', wait=False):
             with queue.lock:
                 if any(task['status'] == 'running' for task in queue.tasks):
                     raise ValueError('有正在执行的任务，请先完全停止制作再清理。')

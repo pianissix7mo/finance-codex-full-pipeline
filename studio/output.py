@@ -90,7 +90,7 @@ def purge_local_mp4(directory, queue, progress=None):
     try:
         with exclusive_file_lock(directory / 'locks' / 'v2-production.lock', wait=False):
             with queue.lock:
-                if any(task['status'] == 'running' for task in queue.tasks):
+                if any(task['status'] in ('running','processing') for task in queue.tasks):
                     raise ValueError('有任务正在制作或上传，禁止删除本地 MP4。')
                 if not base.exists():
                     return {'deleted': 0, 'bytes': 0}

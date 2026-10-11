@@ -28,6 +28,9 @@ class App:
         try:self.instance_lock.__enter__()
         except BlockingIOError:raise ValueError('V2 软件已经打开，请使用原窗口。')
         self.task_queue=TaskQueue(self.directory);self.stop_event=threading.Event()
+        self.processing_stop=threading.Event()
+        self.processing_thread=threading.Thread(target=self._processing_loop,daemon=True)
+
         frame=ttk.Frame(root,padding=12);frame.pack(fill='both',expand=True);frame.columnconfigure(1,weight=1)
         ttk.Label(frame,text='Finance Video Studio',font=('Segoe UI',22,'bold')).grid(row=0,column=0,columnspan=3,sticky='w',pady=(0,15))
         self.account=self.selector(frame,1,'Fish Audio Account',self.manage_fish)
@@ -83,6 +86,37 @@ class App:
         self.logs=tk.Text(frame,height=10,wrap='word',state='disabled');self.logs.grid(row=17,column=0,columnspan=3,sticky='nsew');frame.rowconfigure(17,weight=1)
         self.refresh();self.refresh_queue();self.tick();root.protocol('WM_DELETE_WINDOW',self.close)
         self.worker(self.detect_gpu,quiet=True)
+        # Startup reconciliation also runs after a crash/restart; never repeats upload.
+        if not os.environ.get('FINANCE_GUI_SMOKE_REPORT'):
+            self.processing_thread.start()
+    def _processing_loop(self):
+        while not self.processing_stop.is_set():
+            with self.task_queue.lock:
+                pending=[task['id'] for task in self.task_queue.tasks
+                         if task['status']=='processing']
+            for task_id in pending:
+                if self.processing_stop.is_set():return
+                try:
+                    result=self.engine.finalize_processing(task_id)
+                except Exception as exc:
+                    result={'status':'pending','reason':type(exc).__name__}
+                if self.processing_stop.is_set():return
+                with self.task_queue.lock:
+                    task=next((t for t in self.task_queue.tasks if t['id']==task_id),None)
+                    if task is None or task['status']!='processing':continue
+                    if result['status']=='completed':
+                        task['status']='completed'
+                        task['stage']='Processing 完成；本地缓存已清理'
+                    elif result['status']=='blocked':
+                        task['status']='blocked'
+                        task['stage']='Processing 待对账：'+str(result.get('reason','UNKNOWN'))
+                    elif not task.get('stage','').startswith('YouTube Processing 等待'):
+                        task['stage']='YouTube Processing 等待确认'
+                    self.task_queue.save()
+                self.emit('queue',None)
+                if result['status'] in ('completed','blocked'):
+                    self.emit('log','后台 Processing：'+task_id+' '+result['status'])
+            self.processing_stop.wait(30)
     def selector(self,frame,row,label,manage=None):
         ttk.Label(frame,text=label).grid(row=row,column=0,sticky='w',pady=5)
         box=ttk.Combobox(frame,state='readonly');box.grid(row=row,column=1,sticky='ew',padx=8)
@@ -123,6 +157,8 @@ class App:
                     continue
                 self.purge_mp4_button.configure(state='normal')
                 if getattr(self,'close_pending',False):
+                    self.processing_stop.set()
+                    self.engine.terminate_processing_process()
                     self.instance_lock.__exit__(None,None,None)
                     self.root.destroy()
                     return
@@ -173,7 +209,7 @@ class App:
     def refresh_queue(self):
         selected=self.task_view.selection()
         for iid in self.task_view.get_children():self.task_view.delete(iid)
-        labels={'queued':'排队','running':'制作中','blocked':'待对账','failed':'失败','completed':'成功'}
+        labels={'queued':'排队','running':'制作中','processing':'转码中','blocked':'待对账','failed':'失败','completed':'成功'}
         for i,t in enumerate(list(self.task_queue.tasks),1):
             self.task_view.insert('', 'end', iid=t['id'], values=(i,t['title'],labels[t['status']],t['stage'],str(t['elapsed']+(int(time.time()-t['started_at']) if t.get('started_at') and t['status']=='running' else 0))+' 秒',t['url']))
         for iid in selected:
@@ -210,7 +246,9 @@ class App:
                 parent=self.root):
             return
         self.emergency_cleanup_pending=True
+        self.processing_stop.set()
         self.stop_event.set()
+        self.engine.terminate_processing_process()
         self.engine.request_abort()
         self.purge_mp4_button.configure(state='disabled')
         self.status.set('正在紧急停止全部任务；进程退出后将清空缓存和整个队列…')
@@ -228,6 +266,10 @@ class App:
     def begin_emergency_cleanup(self):
         def do_cleanup():
             try:
+                if self.processing_thread.is_alive():
+                    self.processing_thread.join(timeout=125)
+                    if self.processing_thread.is_alive():
+                        raise ValueError('后台 Processing 核对尚未停止，缓存清理已取消。')
                 from .cache import clean_all_cache
                 result=clean_all_cache(self.directory,self.task_queue,
                                        lambda msg:self.emit('status',msg))
@@ -415,6 +457,8 @@ class App:
             self.status.set('等待当前操作结束后退出；后续任务不会启动。')
             return
         self.stop_event.set()
+        self.processing_stop.set()
+        self.engine.terminate_processing_process()
         self.instance_lock.__exit__(None,None,None)
         self.root.destroy()
 

@@ -56,7 +56,10 @@ class TaskQueue:
     def _run_all(self,engine,defaults,emit,stop_event):
         for task in list(self.tasks):
             if stop_event.is_set():return
-            if task['status']=='completed':continue
+            if any(item['status']=='blocked' for item in self.tasks):
+                emit('status','后台 Processing 存在待对账任务；后续制作暂停以保护上传。')
+                return
+            if task['status'] in ('completed','processing'):continue
             if task['status'] in ('blocked','failed'):
                 emit('status','队列有未处理的失败／待对账任务。请先核对日志，必要时清理后重新导入 ZIP。')
                 return
@@ -76,7 +79,11 @@ class TaskQueue:
                 self.save();emit('queue',None);original(kind,value)
             engine.emit=update
             try:
-                engine.run(resume=path);task.update(status='completed',stage='Processing 完成')
+                result=engine.run(resume=path)
+                if isinstance(result,dict) and result.get('status')=='uploaded_pending':
+                    task.update(status='processing',stage='已上传；后台核对 Processing',url=result['video_url'])
+                else:
+                    task.update(status='completed',stage='Processing 完成')
             except Exception as exc:
                 config=json.loads(path.read_text(encoding='utf-8'))
                 result=config.get('result',{});task['stage']=str(result.get('reason',str(exc) if isinstance(exc,ValueError) else '操作失败：'+type(exc).__name__))

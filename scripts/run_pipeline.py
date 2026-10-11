@@ -83,6 +83,15 @@ def execute(args):
             state['stages'][str(number)]={'status':'completed','outputs':[{'path':str(p),'sha256':digest(p)} for p in outputs],'elapsed_seconds':round(time.time()-start,3)};write_json(state_path,state)
             emit(f'STAGE_{number}_{name}_OK',elapsed_seconds=round(time.time()-start,3))
         uploaded=read_json(job/'long-upload.json')
+        if os.getenv('FINANCE_DESKTOP') == '1':
+            # Durable upload/thumbnail receipt exists. Only the read-only background
+            # checker may mark this video completed and delete intermediate media.
+            state['processing_pending']=True
+            state['result']={'status':'uploaded_pending','run_id':run_id,'video_url':uploaded['url'],
+                             'processing':'pending','publish_at':state['publish_at']}
+            write_json(state_path,state)
+            emit('PIPELINE_FINAL_STATUS',**state['result'])
+            return 0
         emit('PROCESSING_WAIT',video_url=uploaded['url'])
         require_processing_complete(ROOT,run_id,uploaded['video_id'],wait_seconds=3600)
         state['completed']=True;state['result']={'status':'completed','run_id':run_id,'video_url':uploaded['url'],'processing':'completed','publish_at':state['publish_at']}

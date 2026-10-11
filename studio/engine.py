@@ -67,6 +67,8 @@ class Engine:
         self.directory=Path(directory);self.profiles=profiles;self.emit=emit;self.process=None
         self._process_guard=threading.RLock()
         self._abort=threading.Event()
+        self._processing_guard=threading.RLock()
+        self.processing_process=None
         self.jobs=self.directory/'tasks';self.jobs.mkdir(parents=True,exist_ok=True)
     def request_abort(self):
         self._abort.set()
@@ -82,6 +84,51 @@ class Engine:
             process=self.process
         if process and process.poll() is None:
             terminate_process_tree(process)
+    def terminate_processing_process(self):
+        from pipeline.io import terminate_process_tree
+        with self._processing_guard:
+            process=self.processing_process
+        if process and process.poll() is None:
+            terminate_process_tree(process)
+
+    def finalize_processing(self, task_id):
+        """One credential-protected read-only probe for a confirmed upload."""
+        config_path=self.jobs/(task_id+'.json')
+        config=json.loads(config_path.read_text(encoding='utf-8'))
+        root=Path(config['runtime'])
+        inspect_bundle(root)
+        token=self.profiles.vault.get(config['channel']['secret'])
+        env=environment(root,self.directory,config)
+        command=[python_executable(),'-B',str(root/'scripts/finalize_processing.py'),
+                 '--run-id',config['run_id'],'--runtime-credentials-stdin']
+        creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
+        with self._processing_guard:
+            process=subprocess.Popen(command,cwd=root,env=env,stdin=subprocess.PIPE,
+                                     stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
+                                     text=True,encoding='utf-8',errors='replace',
+                                     creationflags=creationflags)
+            self.processing_process=process
+        try:
+            try:
+                stdout,_=process.communicate(
+                    json.dumps({'YOUTUBE_FINANCE_TOKEN_JSON':token})+'\\n',timeout=120)
+            except subprocess.TimeoutExpired:
+                from pipeline.io import terminate_process_tree
+                terminate_process_tree(process)
+                process.communicate()
+                return {'status':'pending','reason':'PROCESSING_QUERY_TIMEOUT'}
+            result_lines=[line.split('PROCESSING_RESULT ',1)[1] for line in stdout.splitlines()
+                          if line.startswith('PROCESSING_RESULT ')]
+            if not result_lines:
+                return {'status':'pending','reason':'PROCESSING_QUERY_UNAVAILABLE'}
+            result=json.loads(result_lines[-1])
+            if result.get('status') not in ('pending','blocked','completed'):
+                return {'status':'pending','reason':'PROCESSING_QUERY_UNAVAILABLE'}
+            return result
+        finally:
+            with self._processing_guard:
+                if self.processing_process is process:self.processing_process=None
+
     def save(self,path,config):
         path=Path(path);path.parent.mkdir(parents=True,exist_ok=True)
         tmp=path.with_suffix('.tmp');tmp.write_text(json.dumps(config,ensure_ascii=False,indent=2),encoding='utf-8');os.replace(tmp,path)
@@ -199,12 +246,17 @@ class Engine:
         if retained.is_file(): config['mp4']=json.loads(retained.read_text(encoding='utf-8'))['path'];self.save(path,config)
         if config.get('mp4'): self.emit('mp4',config['mp4'])
         result=config.get('result',{})
+        if code == 0 and result.get('status') == 'uploaded_pending':
+            self.emit('url',result['video_url'])
+            self.emit('status','上传与本地保存成功；YouTube Processing 后台确认中')
+            return result
         if code == 0 and result.get('status') == 'completed':
             self.emit('url',result.get('video_url',''))
             snapshot=root/'work/upload_events'/config['run_id']/'processing.json'
             publication=json.loads(snapshot.read_text(encoding='utf-8')).get('publication_state') if snapshot.exists() else None
             label='已确认公开' if publication == 'public_confirmed' else ('已预约公开 '+str(config['publish_at']) if publication == 'scheduled_confirmed' else 'Unlisted 已确认' if publication == 'unlisted_confirmed' else '公开状态尚未确认')
             self.emit('status','上传完成；Processing 完成；'+label)
+            return result
         else:
             raise ValueError('任务未完成；请核对日志与外部请求状态，避免重复收费或上传。'+str(result.get('reason','请查看下方日志。')))
 
