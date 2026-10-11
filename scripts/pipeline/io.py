@@ -172,6 +172,73 @@ def run(cmd, root, timeout=120, env=None):
     return result.stdout
 
 
+
+def run_streamed(cmd, root, timeout=120, env=None, on_line=None):
+    """Run a subprocess with live newline-delimited stdout (Remotion verbose progress).
+
+    Other pipeline commands keep using run() unchanged. The child still has a
+    timeout, process-tree termination and a bounded diagnostic log.
+    """
+    import threading
+    rendered = [str(x) for x in cmd]
+    child_env = {
+        **os.environ,
+        'PYTHONDONTWRITEBYTECODE': '1',
+        'PYTHONUNBUFFERED': '1',
+        'GIT_TERMINAL_PROMPT': '0',
+        **(env or {}),
+    }
+    lines = []
+    errors = []
+    try:
+        process = subprocess.Popen(
+            rendered, cwd=root, env=child_env, text=True, encoding='utf-8',
+            errors='replace', stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            bufsize=1, creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0,
+        )
+    except OSError as exc:
+        raise Blocked('COMMAND_UNAVAILABLE', 'Cannot start command',
+                      executable=Path(rendered[0]).name, command=rendered,
+                      detail=str(exc)) from exc
+
+    def read_output():
+        try:
+            for line in process.stdout:
+                lines.append(line)
+                if on_line:
+                    on_line(line)
+        except Exception as exc:
+            errors.append(exc)
+
+    reader = threading.Thread(target=read_output, daemon=True)
+    reader.start()
+    try:
+        try:
+            code = process.wait(timeout=timeout)
+        except subprocess.TimeoutExpired as exc:
+            terminate_process_tree(process)
+            reader.join(timeout=5)
+            raise Blocked('COMMAND_TIMEOUT', f'Command exceeded {timeout}s',
+                          executable=Path(rendered[0]).name, command=rendered,
+                          stdout=_bounded(''.join(lines)), stderr='') from exc
+    except BaseException:
+        terminate_process_tree(process)
+        raise
+    finally:
+        reader.join(timeout=10)
+        if process.stdout:
+            process.stdout.close()
+    output = ''.join(lines)
+    if errors:
+        raise Blocked('COMMAND_OUTPUT_READ_FAILED', 'Could not read render output',
+                      detail=type(errors[0]).__name__, stdout=_bounded(output))
+    if code:
+        raise Blocked('COMMAND_FAILED', 'Command returned a nonzero status',
+                      executable=Path(rendered[0]).name, command=rendered,
+                      exit_code=code, stdout=_bounded(output), stderr=_bounded(output))
+    return output
+
+
 def script(root, name, *args, timeout=120, env=None):
     return run([sys.executable, '-B', root / 'scripts' / name, *args], root, timeout, env)
 
