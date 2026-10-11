@@ -98,15 +98,18 @@ class TaskQueue:
                 emit('queue',None)
                 emit(kind,value)
 
-            worker=engine.spawn(forward)
+            worker=None
             try:
+                worker=engine.spawn(forward)
                 result=worker.run(resume=path,on_render_confirmed=render_done.set)
                 with self.lock:
-                    if isinstance(result,dict) and result.get('status')=='uploaded_pending':
+                    if isinstance(result,dict) and result.get('status')=='uploaded_pending' and result.get('video_url'):
                         task.update(status='processing',stage='已上传；后台核对 Processing',
                                     url=result['video_url'])
-                    else:
+                    elif isinstance(result,dict) and result.get('status')=='completed':
                         task.update(status='completed',stage='Processing 完成')
+                    else:
+                        raise ValueError('视频控制器没有返回已确认的上传回执')
             except Exception as exc:
                 # Never blindly retry Fish or YouTube after ambiguous paid calls.
                 try:
@@ -139,7 +142,8 @@ class TaskQueue:
                 emit('status','有视频失败或待对账；不再启动新的 Fish 请求。已启动的其它视频会先安全结束。')
             finally:
                 render_done.set()
-                engine.release_worker(worker)
+                if worker is not None:
+                    engine.release_worker(worker)
                 with self.lock:
                     task['elapsed']+=int(time.monotonic()-started)
                     task.pop('elapsed_live',None)
