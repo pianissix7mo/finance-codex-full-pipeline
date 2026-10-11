@@ -10,5 +10,5 @@ Windows 10 / Windows 11 x64 本地 Finance Long-only 视频批量制作工具。
 - [V2 ZIP 制作契约](docs/V2_ZIP_SCHEMA.md)
 - [架构审计与测试状态](docs/V2_AUDIT_AND_TESTS.md)
 
-正式版仍只在 `main` 构建；实验分支 `feature/multichannel-science-themes-20261010` 可单独构建 `FinanceVideoStudio-Windows-x64-SCIENCE-PREVIEW`，不影响正式版本。预览版 ZIP 格式不变，桌面端在 Publish Mode 同行选择 **Style 1**（Finance / AI 科技原样）或 **Style 2**（心理学 + 食品／运动／健康共享的浅色研究卡片）；一批任务共用一个 Style，默认 Style 1。只有 Visual Cards 皮肤改变。Clean 背景仍由原 ZIP 提供，软件不生成写实图或论文。见 [多频道科普视觉试验](docs/MULTICHANNEL_SCIENCE_PREVIEW.md)。此前静态审查的记录见 [静态审查记录](docs/PIPELINE_STATIC_AUDIT_2026-10-09.md)。
+`main` 正式版界面风格选项为 **科技感**（内部 `style1`，Finance/AI 深色科技卡片）与 **写实感**（内部 `style2`，浅色研究卡片）；仅 Visual Cards 皮肤改变，不生成新背景或论文，ZIP 格式不变。为精简桌面端，已删除单任务预约修改、本地 MP4 打开及 YouTube 页面打开三个按钮及其处理方法。新增「紧急停止并清空缓存」（当前进程终止后所有队列任务从头重做，可能重新收费/重复上传）与「清空本地 MP4」（只在空闲状态可用，只清理 `E:\\FinanceVideo` 内的 `.mp4`）。此前静态审查见 [静态审查记录](docs/PIPELINE_STATIC_AUDIT_2026-10-09.md)。
 
