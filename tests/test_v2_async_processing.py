@@ -39,7 +39,7 @@ class LocalRetentionTests(unittest.TestCase):
             root=Path(temp);job=root/'work/jobs/run';job.mkdir(parents=True)
             (job/'final.mp4').write_bytes(b'source')
             write_json(job/'audio-validation.json',{'ok':True,'sha256':hashlib.sha256(b'source').hexdigest()})
-            narration=root/'narration.txt';narration.write_text('标题')
+            narration=root/'narration.txt';narration.write_text('标题',encoding='utf-8')
             with self.assertRaises(Blocked),patch('studio.output.check_output_root') as check:
                 retain_mp4({'root':root,'job':job,'run_id':'run','input':{'narration':narration}},'0'*64)
             check.assert_not_called()

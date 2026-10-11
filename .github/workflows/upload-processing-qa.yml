@@ -3,6 +3,8 @@ on:
   push:
     branches: [optimize-save-upload-processing-v2]
   workflow_dispatch:
+env:
+  PYTHONUTF8: '1'
 permissions:
   contents: read
 jobs:
