@@ -139,6 +139,34 @@ class Stage11OverlapTests(unittest.TestCase):
             self.assertTrue((job/'long-upload.raw.json').exists())
 
 
+class DesktopUploadProbeTests(unittest.TestCase):
+    def test_desktop_skips_duplicate_processing_probe_after_upload(self):
+        import os
+        import publish_finance as upload
+        from unittest.mock import Mock
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp);video=root/'final.mp4';video.write_bytes(b'test')
+            data={'title':'t','description':'d','privacy':'unlisted','category_id':'22','channel':'finance'}
+            ident=upload.upload_identity(video,data,'desktop-test',11)
+            session=Mock()
+            from requests import Response
+            response=Response();response.status_code=200
+            response._content=json.dumps({'id':'Abc12345678'}).encode('utf-8')
+            session.post.return_value=Response()
+            session.post.return_value.status_code=200
+            session.post.return_value.headers['Location']='https://www.googleapis.com/upload/youtube/v3/videos?upload_id=test'
+            session.put.return_value=response
+            # Channel/credentials are preflight-only, no processing read.
+            with patch.dict(os.environ,{'FINANCE_DESKTOP':'1'}), \\
+                 patch.object(upload,'_access_token',return_value='token'), \\
+                 patch.object(upload,'_verify_finance_channel',return_value='UCtest'), \\
+                 patch.object(upload,'check_processing_once') as processing:
+                result=upload.upload_direct_to_youtube(session,video,data,None,
+                                                        attempt_state=root/'attempt.json',identity=ident)
+            self.assertEqual(result['processing_status'],'PROCESSING_PENDING')
+            processing.assert_not_called()
+
+
 class ReadOnlyFinalizerTests(unittest.TestCase):
     def fixture(self,root):
         run_id='desktop-verified';job=root/'work/jobs'/run_id;job.mkdir(parents=True)

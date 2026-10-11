@@ -764,8 +764,14 @@ def _upload_direct_to_youtube(session, video, data, thumbnail, *, attempt_state,
         result["scheduled"] = True
     if thumbnail_ok is not None:
         result.update(thumbnail_uploaded=thumbnail_ok, thumbnail_failed=not thumbnail_ok)
-    # Read-only and bounded. Do not change the confirmed upload to a failure
-    # just because YouTube is still transcoding or videos.list is unavailable.
+    # Desktop processing is independently monitored. Do not delay the next
+    # video with a redundant synchronous videos.list request here.
+    if os.getenv('FINANCE_DESKTOP') == '1':
+        result.update(video_id=video_id, processing_status='PROCESSING_PENDING',
+                      processing_reason='DEFERRED_TO_MONITOR', checked_at=time.time())
+        return result
+    # Other callers preserve the existing synchronous informational probe.
+    # Read-only and bounded; pending does not turn upload success into failure.
     try:
         processing = check_processing_once(
             session, getattr(session, "_finance_access_token", access_token),
