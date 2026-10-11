@@ -23,50 +23,46 @@ class FishDisplayContract(unittest.TestCase):
             exact_display_text({'display_text':'   \n'})
 
 class CacheAndQueue(unittest.TestCase):
-    def test_one_click_cache_preserves_zip_and_resets_failed_task(self):
+    def test_emergency_cleanup_clears_cache_and_entire_queue(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
-            zip_path=root/'video.zip';zip_path.write_bytes(b'source ZIP')
+            first,second=root/'first.zip',root/'second.zip'
+            first.write_bytes(b'original ZIP 1')
+            second.write_bytes(b'original ZIP 2')
             directory=root/'app'
             queue=TaskQueue(directory)
-            queue.add([zip_path])
-            old_id=queue.tasks[0]['id']
+            queue.add([first,second])
             queue.tasks[0].update(status='failed',publish_at='2026-10-09T12:00:00Z')
+            queue.tasks[1].update(status='completed',url='https://www.youtube.com/watch?v=completed')
             queue.save()
             (directory/'runtime'/'commit'/'work').mkdir(parents=True)
             (directory/'runtime'/'commit'/'work'/'tts.mp3').write_bytes(b'cache')
             (directory/'tasks').mkdir()
-            (directory/'tasks'/'x.json').write_text('{}',encoding='utf8')
+            (directory/'tasks'/'x.json').write_text('{}',encoding='utf-8')
             result=clean_all_cache(directory,queue)
-            self.assertEqual(result,{'reset':1,'completed':0})
+            self.assertEqual(result,{'cleared':2})
             self.assertFalse((directory/'runtime').exists())
             self.assertFalse((directory/'tasks').exists())
-            self.assertEqual(zip_path.read_bytes(),b'source ZIP')
-            current=queue.tasks[0]
-            self.assertNotEqual(current['id'],old_id)
-            self.assertEqual(current['status'],'queued')
-            self.assertEqual(current['zip'],str(zip_path.resolve()))
-            self.assertNotIn('publish_at',current)
-            self.assertEqual(TaskQueue(directory).tasks[0]['id'],current['id'])
-
-    def test_completed_record_remains_completed(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path=Path(tmp)/'movie.zip';path.write_bytes(b'zip')
-            queue=TaskQueue(Path(tmp)/'app');queue.add([path])
-            queue.tasks[0].update(status='completed',url='https://www.youtube.com/watch?v=completed',title='Done')
-            queue.save()
-            clean_all_cache(Path(tmp)/'app',queue)
-            self.assertEqual(queue.tasks[0]['status'],'completed')
-            self.assertEqual(queue.tasks[0]['url'],'https://www.youtube.com/watch?v=completed')
-
-    def test_clear_queue_does_not_delete_cache(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path=Path(tmp)/'movie.zip';path.write_bytes(b'zip')
-            queue=TaskQueue(Path(tmp)/'app');queue.add([path])
-            (Path(tmp)/'app'/'runtime').mkdir()
-            queue.clear_queue()
             self.assertEqual(queue.tasks,[])
-            self.assertTrue((Path(tmp)/'app'/'runtime').is_dir())
+            self.assertEqual(TaskQueue(directory).tasks,[])
+            self.assertEqual(first.read_bytes(),b'original ZIP 1')
+            self.assertEqual(second.read_bytes(),b'original ZIP 2')
+
+    def test_emergency_cleanup_refuses_active_task(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            source=root/'video.zip';source.write_bytes(b'zip')
+            directory=root/'app'
+            queue=TaskQueue(directory)
+            queue.add([source])
+            queue.tasks[0]['status']='running'
+            queue.save()
+            (directory/'runtime').mkdir()
+            with self.assertRaises(ValueError):
+                clean_all_cache(directory,queue)
+            self.assertTrue((directory/'runtime').exists())
+            self.assertEqual(len(queue.tasks),1)
+            self.assertTrue(source.is_file())
 
     def test_any_failure_stops_batch_before_next_paid_fish(self):
         class FakeEngine:
