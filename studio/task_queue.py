@@ -28,13 +28,6 @@ class TaskQueue:
             task=next(x for x in self.tasks if x['id']==ident)
             if task['status']!='queued':raise ValueError('只能删除尚未开始的任务。')
             self.tasks.remove(task);self.save()
-    def clear_queue(self):
-        """Delete visible queue records only; preserve disk cache and source files."""
-        with self.lock:
-            if any(t['status']=='running' for t in self.tasks):
-                raise ValueError('制作进行时不能清空队列。')
-            self.data['tasks']=[]
-            self.save()
     def clear_finished(self):
         with self.lock:self.data['tasks']=[x for x in self.tasks if x['status'] not in ('completed','failed')];self.save()
     def move(self,ident,offset):
