@@ -12,23 +12,49 @@ def safe_title(title):
     return title or 'Finance Video'
 
 
-def retain_mp4(ctx):
+def retain_mp4(ctx, expected_media_sha256=None):
+    """Save a verified local copy, optionally alongside immutable-source upload.
+
+    The input was SHA256-verified before the two readers started. Hash the
+    destination while streaming bytes instead of rereading a large MP4.
+    """
+    import hashlib
+    import time
+
+    started = time.monotonic()
     video = ctx['job']/'final.mp4'
     qa = read_json(ctx['job']/'audio-validation.json')
-    if qa.get('sha256') != digest(video):
-        raise Blocked('MP4_IDENTITY', '本地 MP4 必须对应最终 QA')
+    expected = qa.get('sha256')
+    if qa.get('ok') is not True or not isinstance(expected, str) or not re.fullmatch(r'[0-9a-f]{64}', expected):
+        raise Blocked('MP4_IDENTITY', '最终 MP4 QA 回执无效')
+    if expected_media_sha256 is None:
+        # Direct standalone use still verifies the authoritative source.
+        if digest(video) != expected:
+            raise Blocked('MP4_IDENTITY', '本地 MP4 必须对应最终 QA')
+    elif expected_media_sha256 != expected:
+        raise Blocked('MP4_IDENTITY', '上传前校验的 MP4 与最终 QA 不一致')
     source = Path(ctx['input']['narration']).read_text(encoding='utf-8')
-    title = next((re.sub(r'^#+\s*','',line.strip()) for line in source.splitlines() if line.strip()), 'Finance Video')
+    title = next((re.sub(r'^#+\\s*','',line.strip()) for line in source.splitlines() if line.strip()), 'Finance Video')
     base = check_output_root(video.stat().st_size)
     destination = base/safe_title(title)/ctx['run_id']
     destination.mkdir(parents=True,exist_ok=True)
     output = destination/(safe_title(title)+'.mp4')
-    if not output.exists() or digest(output) != qa['sha256']:
-        temp = output.with_suffix('.mp4.tmp'); shutil.copyfile(video,temp)
-        if digest(temp) != qa['sha256']: raise Blocked('MP4_COPY', '本地 MP4 复制验证失败')
-        os.replace(temp,output)
-    write_json(ctx['root']/'work'/'retained'/(ctx['run_id']+'.json'), {'run_id':ctx['run_id'],'path':str(output),'sha256':qa['sha256']})
+    if not output.exists() or digest(output) != expected:
+        temp = output.with_suffix('.mp4.tmp')
+        hasher = hashlib.sha256()
+        try:
+            with video.open('rb') as src, temp.open('wb') as dst:
+                while chunk := src.read(4*1024*1024):
+                    dst.write(chunk)
+                    hasher.update(chunk)
+            if hasher.hexdigest() != expected:
+                raise Blocked('MP4_COPY', '本地 MP4 复制校验失败')
+            os.replace(temp,output)
+        finally:
+            temp.unlink(missing_ok=True)
+    write_json(ctx['root']/'work'/'retained'/(ctx['run_id']+'.json'), {'run_id':ctx['run_id'],'path':str(output),'sha256':expected})
     print('LOCAL_MP4_SAVED '+str(output),flush=True)
+    print('LOCAL_SAVE_SECONDS '+str(round(time.monotonic()-started,3)),flush=True)
     return output
 
 

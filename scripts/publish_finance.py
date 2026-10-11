@@ -48,11 +48,11 @@ def write_json_atomic(path: Path, data: dict) -> None:
     os.replace(tmp, path)
 
 
-def upload_identity(video: Path, data: dict, run_id: str, stage: int) -> dict:
+def upload_identity(video: Path, data: dict, run_id: str, stage: int, media_sha256=None) -> dict:
     return {
         "run_id": str(run_id),
         "stage": int(stage),
-        "media_sha256": sha256(video),
+        "media_sha256": media_sha256 if media_sha256 is not None else sha256(video),
         "metadata": data,
         "metadata_sha256": metadata_sha256(data),
     }
@@ -120,7 +120,7 @@ def rollback_pre_post_attempt(path: Path | None, identity: dict, exc: Exception)
     write_json_atomic(path, data)
 
 
-def validate_before_upload(video: Path, timing: Path, validation_receipt: Path | None) -> None:
+def validate_before_upload(video: Path, timing: Path, validation_receipt: Path | None) -> str:
     """Reuse the final video/audio validation only for the same media and timing bytes."""
     if validation_receipt is not None:
         if not validation_receipt.is_file():
@@ -133,17 +133,19 @@ def validate_before_upload(video: Path, timing: Path, validation_receipt: Path |
             raise RuntimeError("final media receipt is missing video/audio validation")
         if data.get("timing_sha256") != sha256(timing):
             raise RuntimeError("validation receipt does not match current timing bytes")
-        if data.get("sha256") != sha256(video):
+        media_hash = sha256(video)
+        if data.get("sha256") != media_hash:
             raise RuntimeError("audio validation receipt does not match current video bytes")
         if data.get("errors") != []:
             raise RuntimeError("audio validation receipt contains errors")
-        return
+        return media_hash
 
     validator = Path(__file__).with_name("validate_final.py")
     subprocess.run(
         [sys.executable, str(validator), str(video), "--timing", str(timing)],
         check=True,
     )
+    return sha256(video)
 
 
 def _ca_bundle() -> str | None:
@@ -828,6 +830,7 @@ def main() -> int:
     parser.add_argument("video", help="Path to final.mp4")
     parser.add_argument("--timing", required=True)
     parser.add_argument("--validation-receipt", help="Saved audio-validation.json for the exact video bytes")
+    parser.add_argument("--expected-media-sha256", help="Stage 11 preverified final MP4 identity")
     parser.add_argument("--title", required=True)
     parser.add_argument("--description", default="")
     parser.add_argument("--privacy", default=os.getenv("YOUTUBE_PRIVACY", "unlisted"))
@@ -859,7 +862,12 @@ def main() -> int:
     if not timing.is_file():
         raise FileNotFoundError(timing)
 
-    validate_before_upload(video, timing, receipt)
+    verified_media_sha = validate_before_upload(video, timing, receipt)
+    # Mocks/legacy call sites that return None still take the safe hashing path.
+    if not isinstance(verified_media_sha, str) or not re.fullmatch(r'[0-9a-f]{64}', verified_media_sha):
+        verified_media_sha = sha256(video)
+    if args.expected_media_sha256 and args.expected_media_sha256 != verified_media_sha:
+        raise RuntimeError("Stage 11 preverified media identity changed before upload")
 
     data = {
         "title": args.title,
@@ -874,7 +882,7 @@ def main() -> int:
         data["publish_at"] = publish_at
     if (args.run_id is None) != (args.stage is None):
         raise ValueError("--run-id and --stage must be supplied together")
-    identity = upload_identity(video, data, args.run_id, args.stage) if args.run_id is not None else {}
+    identity = upload_identity(video, data, args.run_id, args.stage, verified_media_sha) if args.run_id is not None else {}
     attempt_state = Path(args.attempt_state) if args.attempt_state else None
     if attempt_state is not None and not identity:
         raise ValueError("--attempt-state requires --run-id and --stage")

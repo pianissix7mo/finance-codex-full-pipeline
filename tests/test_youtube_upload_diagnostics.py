@@ -95,8 +95,8 @@ class UploadDiagnosticsTests(unittest.TestCase):
         self.assertEqual(self.saved()['attempt_count'], 5)
         self.assertEqual([c.args[0] for c in sleep.call_args_list], [1, 2, 4, 8])
 
-    def test_network_chunk_size_is_eight_mebibytes(self):
-        self.assertEqual(upload.DIRECT_UPLOAD_CHUNK_BYTES, 8 * 1024 * 1024)
+    def test_network_chunk_size_is_thirty_two_mebibytes(self):
+        self.assertEqual(upload.DIRECT_UPLOAD_CHUNK_BYTES, 32 * 1024 * 1024)
 
     def test_repeated_failed_chunk_probes_only_count_once_per_cycle(self):
         self.session.put.side_effect = [

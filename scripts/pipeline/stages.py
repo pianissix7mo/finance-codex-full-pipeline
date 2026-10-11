@@ -2,6 +2,8 @@
 import json
 from pathlib import Path
 import shutil
+from concurrent.futures import ThreadPoolExecutor
+import time
 import re
 from .io import Blocked, check_image, digest, object_digest, read_json, script, write_json
 from .visual_cards import load_visual_cards, bind_cards
@@ -112,7 +114,7 @@ def upload_receipt(raw, privacy, expected_identity=None):
     return result
 
 
-def _upload_identity(ctx, stage, video, metadata):
+def _upload_identity(ctx, stage, video, metadata, media_sha256=None):
     payload = {
         'title': metadata['title'],
         'description': metadata.get('description', ''),
@@ -127,7 +129,7 @@ def _upload_identity(ctx, stage, video, metadata):
     return {
         'run_id': ctx['run_id'],
         'stage': stage,
-        'media_sha256': digest(video),
+        'media_sha256': media_sha256 if media_sha256 is not None else digest(video),
         'metadata': payload,
         'metadata_sha256': object_digest(payload),
     }
@@ -174,19 +176,27 @@ def execute_stage(number, ctx):
     if number == 10:
         return metadata(ctx)
     if number == 11:
-        if __import__('os').environ.get('FINANCE_DESKTOP') == '1':
-            from studio.output import retain_mp4
-            retain_mp4(ctx)
         meta = read_json(job/'long-metadata.json')
         thumbnail = Path(ctx['input']['thumbnail']['path'])
         check_image(thumbnail)
         video = job/'final.mp4'
+        qa = read_json(job/'audio-validation.json')
+        # Authenticate source once before upload and local copy read the immutable file.
+        source_sha = digest(video)
+        if qa.get('ok') is not True or qa.get('sha256') != source_sha:
+            raise Blocked('MP4_IDENTITY', '最终 MP4 已更改；停止上传')
+        identity = _upload_identity(ctx, 11, video, meta, source_sha)
+        desktop = __import__('os').environ.get('FINANCE_DESKTOP') == '1'
+        if desktop:
+            # Fail before any external request if E drive cannot hold this video.
+            from studio.output import check_output_root, retain_mp4
+            check_output_root(video.stat().st_size)
         target = job/'long-upload.json'
         raw_target = job/'long-upload.raw.json'
-        identity = _upload_identity(ctx, 11, video, meta)
         upload_args = [
             video, '--timing', job/'final-timing.json',
             '--validation-receipt', job/'audio-validation.json',
+            '--expected-media-sha256', source_sha,
             '--title', meta['title'], '--description', meta['description'],
             '--privacy', ctx['privacy'], '--category-id', '22',
             '--thumbnail', thumbnail, '--result', raw_target,
@@ -195,7 +205,29 @@ def execute_stage(number, ctx):
         ]
         if ctx.get('publish_at'):
             upload_args.extend(['--publish-at', ctx['publish_at']])
-        script(root, 'publish_finance.py', *upload_args, timeout=5400)
+        started = time.monotonic()
+        if desktop:
+            # The validated final.mp4 is never modified during these two readers.
+            # Wait for BOTH results; a failed local save must not be marked complete.
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                save_future = pool.submit(retain_mp4, ctx, source_sha)
+                upload_error = None
+                try:
+                    script(root, 'publish_finance.py', *upload_args, timeout=5400)
+                except Exception as exc:
+                    upload_error = exc
+                save_error = None
+                try:
+                    save_future.result()
+                except Exception as exc:
+                    save_error = exc
+            if upload_error is not None:
+                raise upload_error
+            if save_error is not None:
+                raise save_error
+        else:
+            script(root, 'publish_finance.py', *upload_args, timeout=5400)
+        print('SAVE_UPLOAD_SECONDS '+str(round(time.monotonic()-started,3)),flush=True)
         receipt = upload_receipt(raw_target.read_text(),ctx['privacy'],identity)
         write_json(target,receipt,compact=True)
         return [target]
