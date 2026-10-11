@@ -229,11 +229,13 @@ const CardStackBlock: React.FC<{block: InfoBlock; index: number; theme: VisualTh
     ? STYLE_2_THEME.palette[index % STYLE_2_THEME.palette.length]
     : null;
   const panel = CARD_STACK_STYLES[index % CARD_STACK_STYLES.length];
-  // Style 1 only: a wide, diffused light pool drifts around the card
-  // perimeter while its Fish beat is spoken. Style 2 remains unchanged.
+  // Style 1 only: a dim, wide light pool makes a gentle elliptical sweep
+  // well inside the card. Keeping its center away from the clipped top/bottom
+  // edges prevents the bright horizontal stripe seen in actual renders.
+  // Style 2 retains its unchanged still paper border.
   const glowAngle = (Math.max(0, frame - textStart) / (30 * 10)) * Math.PI * 2 - Math.PI / 2;
-  const glowX = 50 + 46 * Math.cos(glowAngle);
-  const glowY = 50 + 46 * Math.sin(glowAngle);
+  const glowX = 50 + 34 * Math.cos(glowAngle);
+  const glowY = 50 + 16 * Math.sin(glowAngle);
   const lines = block.text.split('\n').map((line) => formatCardNumbers(line.trim())).filter(Boolean);
   const visibleLines = lines.length ? lines : [formatCardNumbers(block.text)];
   const visibleEmphasisTerms = (block.emphasisTerms ?? []).map((term) => {
@@ -311,8 +313,8 @@ const CardStackBlock: React.FC<{block: InfoBlock; index: number; theme: VisualTh
           opacity: focus,
           mixBlendMode: 'screen',
           background: [
-            `radial-gradient(ellipse 205px 92px at ${glowX.toFixed(2)}% ${glowY.toFixed(2)}%, ${panel.accent}44 0%, ${panel.accent}20 42%, transparent 82%)`,
-            `radial-gradient(ellipse 300px 130px at ${glowX.toFixed(2)}% ${glowY.toFixed(2)}%, rgba(218,233,255,0.085) 0%, transparent 84%)`,
+            `radial-gradient(ellipse 255px 115px at ${glowX.toFixed(2)}% ${glowY.toFixed(2)}%, ${panel.accent}1b 0%, ${panel.accent}0e 40%, transparent 100%)`,
+            `radial-gradient(ellipse 330px 140px at ${glowX.toFixed(2)}% ${glowY.toFixed(2)}%, rgba(218,233,255,0.032) 0%, transparent 100%)`,
           ].join(', '),
         }}
       />}
@@ -323,8 +325,8 @@ const CardStackBlock: React.FC<{block: InfoBlock; index: number; theme: VisualTh
           zIndex: 1,
           clipPath: `inset(0 ${revealRight}% 0 0)`,
           opacity: textOpacity,
-          filter: `brightness(${(1 + (paper ? 0.09 : 0.23) * focus).toFixed(3)})`,
-          textShadow: paper ? 'none' : `0 2px 10px rgba(0,0,0,0.58), 0 0 ${Math.round(9 * focus)}px rgba(255,255,255,${(0.50 * focus).toFixed(3)})`,
+          filter: `brightness(${(1 + (paper ? 0.09 : 0.08) * focus).toFixed(3)})`,
+          textShadow: paper ? 'none' : `0 2px 10px rgba(0,0,0,0.58), 0 0 ${Math.round(5 * focus)}px rgba(255,255,255,${(0.12 * focus).toFixed(3)})`,
         }}
       >
       {visibleLines.map((line, lineIndex) => {
