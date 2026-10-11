@@ -158,6 +158,19 @@ class Engine:
                 for line in self.process.stdout:
                     for secret in secrets:
                         if secret: line=line.replace(secret,'[REDACTED]')
+                    # Frame updates are emitted live by Remotion, not estimated from time.
+                    # Avoid filling the GUI log with an entry for every 1% increment.
+                    if 'REMOTION_RENDER_RESET' in line:
+                        self.emit('render_progress', {'percent':0, 'frames':0, 'total':0})
+                        continue
+                    if 'REMOTION_RENDER_PROGRESS ' in line:
+                        detail=json.loads(line.split('REMOTION_RENDER_PROGRESS ',1)[1])
+                        self.emit('render_progress', detail)
+                        continue
+                    if 'STAGE_8_RENDER_START' in line:
+                        self.emit('render_progress', {'percent':0, 'frames':0, 'total':0})
+                    if 'STAGE_9_MEDIA_QA_START' in line or 'PIPELINE_FINAL_STATUS ' in line:
+                        self.emit('render_progress', {'percent':0, 'frames':0, 'total':0})
                     self.emit('log',line.rstrip())
                     if 'JOB_LOCK_ACQUIRED ' in line:
                         detail=json.loads(line.split('JOB_LOCK_ACQUIRED ',1)[1]);config['state']=detail['state'];config['run_id']=detail['run_id'];self.save(path,config)
