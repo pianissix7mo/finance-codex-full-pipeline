@@ -45,3 +45,62 @@ def check_output_root(required_bytes=0):
     except OSError as exc:
         raise Blocked('OUTPUT_NOT_WRITABLE', 'E:\\FinanceVideo 无法写入。') from exc
     return base
+
+
+def purge_local_mp4(directory, queue, progress=None):
+    """Remove only finished local .mp4 copies under E:\\FinanceVideo, when idle.
+
+    Never remove source ZIPs, narration, credentials, uploaded videos, other file
+    formats or directories containing other user files. Refuse reparse points so
+    a linked directory cannot redirect deletion outside this output folder.
+    """
+    from pipeline.concurrency import exclusive_file_lock
+
+    directory = Path(directory)
+    base = Path(r'E:\\FinanceVideo')
+    def redirected(path):
+        return path.is_symlink() or (hasattr(path, 'is_junction') and path.is_junction())
+
+    try:
+        with exclusive_file_lock(directory / 'locks' / 'v2-production.lock', wait=False):
+            with queue.lock:
+                if any(task['status'] == 'running' for task in queue.tasks):
+                    raise ValueError('有任务正在制作或上传，禁止删除本地 MP4。')
+                if not base.exists():
+                    return {'deleted': 0, 'bytes': 0}
+                if redirected(base) or not base.is_dir():
+                    raise ValueError('E:\\\\FinanceVideo 不是安全的普通目录，操作取消。')
+                # Scan before deleting anything. os.walk must never follow links.
+                matches = []
+                visited = []
+                for parent, folders, files in os.walk(base, topdown=True, followlinks=False):
+                    here = Path(parent)
+                    visited.append(here)
+                    for name in folders:
+                        if redirected(here / name):
+                            raise ValueError('输出目录含有链接或联接点，取消删除：' + name)
+                    for name in files:
+                        file = here / name
+                        if redirected(file):
+                            raise ValueError('输出目录含有链接文件，取消删除：' + name)
+                        if file.suffix.lower() == '.mp4':
+                            matches.append(file)
+                count = total = 0
+                for file in matches:
+                    size = file.stat().st_size
+                    file.unlink()
+                    count += 1
+                    total += size
+                    if progress and count % 10 == 0:
+                        progress(f'已删除 {count} 个本地 MP4…')
+                # Remove empty title/run folders only; never delete other files.
+                for folder in reversed(visited):
+                    if folder == base:
+                        continue
+                    try:
+                        folder.rmdir()
+                    except OSError:
+                        pass
+                return {'deleted': count, 'bytes': total}
+    except BlockingIOError as exc:
+        raise ValueError('仍有其他制作进程，必须完全停止后才能删除本地 MP4。') from exc
