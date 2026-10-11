@@ -57,7 +57,7 @@ def purge_local_mp4(directory, queue, progress=None):
     from pipeline.concurrency import exclusive_file_lock
 
     directory = Path(directory)
-    base = Path(r'E:\\FinanceVideo')
+    base = Path(r'E:\FinanceVideo')
     def redirected(path):
         return path.is_symlink() or (hasattr(path, 'is_junction') and path.is_junction())
 
@@ -69,7 +69,7 @@ def purge_local_mp4(directory, queue, progress=None):
                 if not base.exists():
                     return {'deleted': 0, 'bytes': 0}
                 if redirected(base) or not base.is_dir():
-                    raise ValueError('E:\\\\FinanceVideo 不是安全的普通目录，操作取消。')
+                    raise ValueError('E:\\FinanceVideo 不是安全的普通目录，操作取消。')
                 # Scan before deleting anything. os.walk must never follow links.
                 matches = []
                 visited = []
