@@ -43,6 +43,12 @@ class InputAndCacheSafety(unittest.TestCase):
                 root=Path(temp);source=root/'中文.zip'
                 with zipfile.ZipFile(source,'w') as z:
                     z.writestr('original.txt','original');z.writestr(name,'bad')
+                if name == 'a\\b':
+                    # Windows ZipInfo normalizes backslashes when creating ZIPs.
+                    # Modify both raw ZIP header names to test real hostile input.
+                    raw=source.read_bytes()
+                    self.assertEqual(raw.count(b'a/b'),2)
+                    source.write_bytes(raw.replace(b'a/b',b'a\\b'))
                 with self.assertRaises(ValueError):extract(source,root)
                 self.assertFalse(any((root/'work/incoming').glob('*/original.txt')))
                 self.assertTrue(source.is_file())
