@@ -189,7 +189,8 @@ DIRECT_REFRESH_ENV = "YOUTUBE_REFRESH_TOKEN_FINANCE"
 YOUTUBE_TOKEN_URI = "https://oauth2.googleapis.com/token"
 YOUTUBE_API_BASE = "https://www.googleapis.com/youtube/v3"
 YOUTUBE_UPLOAD_BASE = "https://www.googleapis.com/upload/youtube/v3"
-DIRECT_UPLOAD_CHUNK_BYTES = 8 * 1024 * 1024
+# 32 MiB is aligned to the 256 KiB YouTube resumable upload chunk granularity.
+DIRECT_UPLOAD_CHUNK_BYTES = 32 * 1024 * 1024
 _PREFLIGHT_RETRY_STATUS = {429, 500, 502, 503, 504}
 _PREFLIGHT_ATTEMPTS = 5
 _UPLOAD_INITIATION_ATTEMPTS = 5

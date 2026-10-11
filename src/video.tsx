@@ -272,7 +272,9 @@ const CardStackBlock: React.FC<{block: InfoBlock; index: number; theme: VisualTh
         borderRadius: paper ? STYLE_2_THEME.cornerRadius : 22,
         background: paper
           ? `linear-gradient(110deg, ${paper.tint} 0%, ${paper.surface} 38%, ${paper.surface} 100%)`
-          : `linear-gradient(90deg, ${panel.tint} 0%, rgba(${Math.round(3 + 18 * focus)},${Math.round(16 + 25 * focus)},${Math.round(36 + 30 * focus)},0.96) 22%, rgba(${Math.round(1 + 16 * focus)},${Math.round(8 + 22 * focus)},${Math.round(20 + 28 * focus)},0.97) 100%)`,
+          // Deep blue-gray remains opaque over white Clean images so white labels stay readable.
+          // The four accents still appear in the edge rail, key figures and subtle light wash.
+          : `linear-gradient(112deg, rgba(32,53,72,0.97) 0%, rgba(18,37,56,0.98) 45%, rgba(7,19,35,0.99) 100%)`,
         boxShadow: paper
           ? `0 9px 24px rgba(33,39,44,0.12), inset 0 1px 0 rgba(255,255,255,0.94), 0 0 ${Math.round(13 * focus)}px ${paper.tint}`
           : `0 12px 30px rgba(0,0,0,0.30), inset 0 1px 0 rgba(255,255,255,${(0.028 + 0.16 * focus).toFixed(3)}), 0 0 ${Math.round(17 * focus)}px rgba(130,190,255,${(0.24 * focus).toFixed(3)})`,

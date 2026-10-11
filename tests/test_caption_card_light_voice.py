@@ -41,6 +41,12 @@ class CardDisplayTests(unittest.TestCase):
         self.assertEqual(_format_card_numbers("1,234,567.89"), "1,234,567.89")
         self.assertEqual(_format_card_numbers("1234567,下一句"), "1,234,567,下一句")
 
+    def test_tech_card_left_edge_stays_dark_on_white_backgrounds(self):
+        # Do not reintroduce the near-transparent accent gradient below white text.
+        source = (ROOT / 'src' / 'video.tsx').read_text(encoding='utf-8')
+        self.assertIn('linear-gradient(112deg, rgba(32,53,72,0.97) 0%, rgba(18,37,56,0.98) 45%, rgba(7,19,35,0.99) 100%)', source)
+        self.assertIn('paper.tint} 0%, ${paper.surface} 38%', source)
+
     def test_fixed_position_keeps_right_edge_inside_clean_space(self):
         self.assertEqual(EXPECTED_CARD_GEOMETRY, tuple((60, y, 684, 148) for y in (224, 392, 560, 728)))
         self.assertLessEqual(60 + 684, 768)

@@ -40,6 +40,11 @@ class YouTubePreflightRetryTests(unittest.TestCase):
     def channel(self):
         return upload._verify_finance_channel(self.session, "private-access-token")
 
+    def test_resumable_chunks_are_32_mib_and_256_kib_aligned(self):
+        # Server-confirmed offsets and the original resumable session remain authoritative.
+        self.assertEqual(upload.DIRECT_UPLOAD_CHUNK_BYTES, 32 * 1024 * 1024)
+        self.assertEqual(upload.DIRECT_UPLOAD_CHUNK_BYTES % (256 * 1024), 0)
+
     def test_oauth_429_then_success_retries_only_token_endpoint(self):
         self.session.post.side_effect = [
             response(429, {"error": "rate_limit_exceeded"}),
