@@ -1,5 +1,6 @@
 """Atomic local queue, one worker, immutable job configs and safe failure stops."""
 import copy,json,os,time,uuid,threading
+from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 from pathlib import Path
 
 class TaskQueue:
@@ -65,8 +66,127 @@ class TaskQueue:
             self.save()
     def run_all(self,engine,defaults,emit,stop_event):
         from pipeline.power import keep_awake
-        with keep_awake():
+        from pipeline.concurrency import exclusive_file_lock
+        # Hold one production lifetime lock while any render/QA/upload worker
+        # is alive. Emergency cleanup must never remove an active job.
+        with exclusive_file_lock(self.directory/'locks/v2-production.lock',wait=False), keep_awake():
+            if callable(getattr(engine,'spawn',None)):
+                return self._run_pipelined(engine,defaults,emit,stop_event)
+            # Lightweight mock engines in legacy tests remain sequential.
             return self._run_all(engine,defaults,emit,stop_event)
+
+    def _run_pipelined(self, engine, defaults, emit, stop_event):
+        """Start B on A's durable Stage 8 receipt, NOT after upload or Processing.
+
+        Up to three independent per-video controllers may coexist (one rendering,
+        older videos doing QA/upload). Upload requests remain single-slot. All
+        workers finish before this queue releases the production lock.
+        """
+        failed=threading.Event()
+        futures=[]
+        max_active=3
+        previous_render=None
+
+        def process_task(task, path, render_done, started):
+            def forward(kind, value):
+                with self.lock:
+                    if kind=='status':task['stage']=value
+                    if kind=='url':task['url']=value
+                    if kind=='title':task['title']=value
+                    task['elapsed_live']=int(time.monotonic()-started)
+                    self.save()
+                emit('queue',None)
+                emit(kind,value)
+
+            worker=engine.spawn(forward)
+            try:
+                result=worker.run(resume=path,on_render_confirmed=render_done.set)
+                with self.lock:
+                    if isinstance(result,dict) and result.get('status')=='uploaded_pending':
+                        task.update(status='processing',stage='已上传；后台核对 Processing',
+                                    url=result['video_url'])
+                    else:
+                        task.update(status='completed',stage='Processing 完成')
+            except Exception as exc:
+                # Never blindly retry Fish or YouTube after ambiguous paid calls.
+                try:
+                    config=json.loads(path.read_text(encoding='utf-8'))
+                    status=str(config.get('result',{}).get('reason') or
+                               (str(exc) if isinstance(exc,ValueError) else type(exc).__name__))
+                    root=Path(config['runtime']) if config.get('runtime') else None
+                    job=root/'work/jobs'/config['run_id'] if root else None
+                    uncertain=False
+                    if job:
+                        uncertain=any((job/'tts').glob('*.pending'))
+                        attempt=job/'stage_11.external-attempt.json'
+                        if attempt.exists():
+                            record=json.loads(attempt.read_text(encoding='utf-8'))
+                            uncertain=uncertain or record.get('status') not in ('transport_not_sent','request_rejected')
+                        uncertain=uncertain or (job/'long-upload.json').exists()
+                        uncertain=uncertain or config.get('result',{}).get('reason')=='UNEXPECTED_ERROR'
+                        state=job/'pipeline_state.json'
+                        if state.exists():
+                            checkpoint=json.loads(state.read_text(encoding='utf-8'))
+                            uncertain=uncertain or checkpoint.get('stages',{}).get('4',{}).get('status')=='running'
+                except (OSError,KeyError,ValueError,TypeError):
+                    status='任务状态无法确认；保留所有回执，需人工核对'
+                    uncertain=True
+                with self.lock:
+                    task['status']='blocked' if uncertain else 'failed'
+                    task['stage']=status
+                failed.set()
+                emit('log','任务 '+task['title']+'：'+status)
+                emit('status','有视频失败或待对账；不再启动新的 Fish 请求。已启动的其它视频会先安全结束。')
+            finally:
+                render_done.set()
+                engine.release_worker(worker)
+                with self.lock:
+                    task['elapsed']+=int(time.monotonic()-started)
+                    task.pop('elapsed_live',None)
+                    task.pop('started_at',None)
+                    self.save()
+                emit('queue',None)
+
+        with ThreadPoolExecutor(max_workers=max_active,thread_name_prefix='v2-video') as pool:
+            for task in list(self.tasks):
+                if previous_render is not None:
+                    # Not time-based: wait for stage-8 completion or failure.
+                    while not previous_render.wait(0.1):
+                        if stop_event.is_set() or failed.is_set():break
+                if stop_event.is_set() or failed.is_set():break
+                with self.lock:
+                    if any(t['status'] in ('blocked','failed') for t in self.tasks):
+                        break
+                    if task['status'] in ('completed','processing'):continue
+                    if task['status']!='queued':break
+                # Bound unfinished post-render jobs to avoid disk/network buildup.
+                while sum(not future.done() for future in futures)>=max_active:
+                    if stop_event.is_set() or failed.is_set():break
+                    wait(futures,timeout=0.15,return_when=FIRST_COMPLETED)
+                if stop_event.is_set() or failed.is_set():break
+                with self.lock:
+                    if any(t['status'] in ('blocked','failed') for t in self.tasks):
+                        break
+                    path=engine.jobs/(task['id']+'.json')
+                    if not path.exists():
+                        config=copy.deepcopy(defaults)
+                        config.update(zip=task['zip'],run_id='desktop-'+task['id'])
+                        if 'publish_at' in task:config['publish_at']=task['publish_at']
+                        engine.save(path,config)
+                    started=time.monotonic()
+                    task.update(status='running',stage='验证与制作',
+                                started_at=time.time())
+                    self.save()
+                emit('queue',None)
+                render_done=threading.Event()
+                futures.append(pool.submit(process_task,task,path,render_done,started))
+                previous_render=render_done
+            # Pool lifetime joins ALL active uploads before releasing safety lock.
+            for future in futures:
+                future.result()
+        if failed.is_set():
+            emit('status','队列停止：请核对失败视频的日志和上传回执。')
+
     def _run_all(self,engine,defaults,emit,stop_event):
         for task in list(self.tasks):
             if stop_event.is_set():return

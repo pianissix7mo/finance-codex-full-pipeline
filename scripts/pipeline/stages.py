@@ -135,47 +135,9 @@ def _upload_identity(ctx, stage, video, metadata, media_sha256=None):
     }
 
 
-def execute_stage(number, ctx):
-    root, job = ctx['root'], ctx['job']
-    if number == 4:
-        manifest_path = job/'manifest.json'
-        receipt_path = job/'manifest-validation.json'
-        if not receipt_path.is_file():
-            raise Blocked('MANIFEST_VALIDATION_REQUIRED', 'Fish requires the successful Stage 3 validation receipt')
-        receipt = read_json(receipt_path)
-        if receipt.get('ok') is not True or receipt.get('manifest_sha256') != digest(manifest_path):
-            raise Blocked('MANIFEST_VALIDATION_REQUIRED', 'Stage 3 receipt must match the current manifest before Fish')
-        script(root, 'fish_tts.py', job/'manifest.json', '--out', job/'tts', '--resume', timeout=7200)
-        target = job / 'tts/rendered_segments.json'
-        return [target, *[Path(s['file']) for s in read_json(target)['segments']]]
-    if number == 5:
-        audio, timing = ctx['public']/'final-voice.m4a', job/'final-timing.json'
-        speed_state = job/'voice-speed.json'
-        script(root, 'process_voice.py', job/'tts/rendered_segments.json', '--out-audio', audio, '--out-timing', timing, timeout=7200)
-        if not speed_state.is_file():
-            raise Blocked('VOICE_SPEED_STATE_MISSING', 'Stage 5 must persist the per-video voice speed before downstream timing/render work')
-        state_speed = float(read_json(speed_state).get('speed', 0.0) or 0.0)
-        timing_speed = float(read_json(timing).get('speed', 0.0) or 0.0)
-        if state_speed != timing_speed or not float(read_json(speed_state)['speed_range'][0]) <= timing_speed <= float(read_json(speed_state)['speed_range'][1]):
-            raise Blocked('VOICE_SPEED_STATE_MISMATCH', 'Final timing must use the exact persisted per-video speed in its frozen speed range')
-        return [audio,timing,speed_state]
-    if number == 6:
-        return bind_visual_cards(ctx)
-    if number == 7:
-        return prepare_remotion(ctx)
-    if number == 8:
-        return render(ctx)
-    if number == 9:
-        target = job / 'audio-validation.json'
-        video = job/'final.mp4'
-        result = json.loads(script(root, 'validate_final.py', video, '--timing', job/'final-timing.json', timeout=1800))
-        result['sha256'] = digest(video)
-        result['timing_sha256'] = digest(job/'final-timing.json')
-        write_json(target,result,compact=True)
-        return [target]
-    if number == 10:
-        return metadata(ctx)
-    if number == 11:
+def save_and_upload(ctx):
+    """Only the upload slot is serialized; previous video render has finished."""
+    root,job=ctx['root'],ctx['job']
         meta = read_json(job/'long-metadata.json')
         thumbnail = Path(ctx['input']['thumbnail']['path'])
         check_image(thumbnail)
@@ -231,5 +193,51 @@ def execute_stage(number, ctx):
         receipt = upload_receipt(raw_target.read_text(),ctx['privacy'],identity)
         write_json(target,receipt,compact=True)
         return [target]
+
+
+def execute_stage(number, ctx):
+    root, job = ctx['root'], ctx['job']
+    if number == 4:
+        manifest_path = job/'manifest.json'
+        receipt_path = job/'manifest-validation.json'
+        if not receipt_path.is_file():
+            raise Blocked('MANIFEST_VALIDATION_REQUIRED', 'Fish requires the successful Stage 3 validation receipt')
+        receipt = read_json(receipt_path)
+        if receipt.get('ok') is not True or receipt.get('manifest_sha256') != digest(manifest_path):
+            raise Blocked('MANIFEST_VALIDATION_REQUIRED', 'Stage 3 receipt must match the current manifest before Fish')
+        script(root, 'fish_tts.py', job/'manifest.json', '--out', job/'tts', '--resume', timeout=7200)
+        target = job / 'tts/rendered_segments.json'
+        return [target, *[Path(s['file']) for s in read_json(target)['segments']]]
+    if number == 5:
+        audio, timing = ctx['public']/'final-voice.m4a', job/'final-timing.json'
+        speed_state = job/'voice-speed.json'
+        script(root, 'process_voice.py', job/'tts/rendered_segments.json', '--out-audio', audio, '--out-timing', timing, timeout=7200)
+        if not speed_state.is_file():
+            raise Blocked('VOICE_SPEED_STATE_MISSING', 'Stage 5 must persist the per-video voice speed before downstream timing/render work')
+        state_speed = float(read_json(speed_state).get('speed', 0.0) or 0.0)
+        timing_speed = float(read_json(timing).get('speed', 0.0) or 0.0)
+        if state_speed != timing_speed or not float(read_json(speed_state)['speed_range'][0]) <= timing_speed <= float(read_json(speed_state)['speed_range'][1]):
+            raise Blocked('VOICE_SPEED_STATE_MISMATCH', 'Final timing must use the exact persisted per-video speed in its frozen speed range')
+        return [audio,timing,speed_state]
+    if number == 6:
+        return bind_visual_cards(ctx)
+    if number == 7:
+        return prepare_remotion(ctx)
+    if number == 8:
+        return render(ctx)
+    if number == 9:
+        target = job / 'audio-validation.json'
+        video = job/'final.mp4'
+        result = json.loads(script(root, 'validate_final.py', video, '--timing', job/'final-timing.json', timeout=1800))
+        result['sha256'] = digest(video)
+        result['timing_sha256'] = digest(job/'final-timing.json')
+        write_json(target,result,compact=True)
+        return [target]
+    if number == 10:
+        return metadata(ctx)
+    if number == 11:
+        from .concurrency import upload_slot
+        with upload_slot(root):
+            return save_and_upload(ctx)
     raise Blocked('UNKNOWN_STAGE', 'Unknown stage number')
 

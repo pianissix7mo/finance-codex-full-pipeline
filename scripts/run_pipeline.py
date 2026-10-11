@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""V2 local sequential production. Final manifest is input; no planning stage."""
+"""V2 job-isolated controller; render handoff enables overlapping video jobs."""
 import argparse,json,os,sys,time
+from contextlib import nullcontext
 from pathlib import Path
 from pipeline.io import Blocked,digest,read_json,write_json
 from pipeline.contract import load_input,verify_snapshot
@@ -107,7 +108,12 @@ def main():
         if a.runtime_credentials_stdin: hydrate_credentials(sys.stdin)
         locks=Path(os.environ['FINANCE_RESOURCE_LOCK_DIR'])
         from pipeline.power import keep_awake
-        with exclusive_file_lock(locks/'v2-production.lock',wait=False), keep_awake():
+        # The desktop queue owns the lifetime-wide production lock. Individual
+        # desktop controllers use run_id locks so video B can start immediately
+        # after A has durably completed the Remotion render (stage 8).
+        production_lock = (nullcontext() if os.getenv('FINANCE_DESKTOP') == '1'
+                           else exclusive_file_lock(locks/'v2-production.lock',wait=False))
+        with production_lock, keep_awake():
             return execute(a)
     except Exception as exc:
         data=exc.data if isinstance(exc,Blocked) else {'code':'UNEXPECTED_ERROR','message':type(exc).__name__}

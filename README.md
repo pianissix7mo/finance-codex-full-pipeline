@@ -2,7 +2,7 @@
 
 Windows 10 / Windows 11 x64 本地 Finance Long-only 视频批量制作工具。基于成功 V1 提交 `689c435c7787211c12869c146809cc5ae56380e3`；唯一生产与构建分支为 `main`，旧开发分支已删除。
 
-流程：最终 ZIP 验证 → 预制四段 Fish Manifest → 配音缓存 → 清理与固定随机语速 → 四卡绑定 → Remotion → 完整媒体 QA → E 盘保存与 YouTube resumable 上传并行 → 上传确认后开始下一条；上一条 YouTube Processing 与公开状态在后台只读核对，确认后清理。
+流程：最终 ZIP 验证 → 预制四段 Fish Manifest → 配音缓存 → 清理与固定随机语速 → 四卡绑定 → Remotion → **渲染完成即启动下一条 ZIP 的 Fish/制作**；上一条仍在后台执行媒体 QA → E 盘保存与 YouTube resumable 上传并行 → YouTube Processing 独立只读核对，确认后清理。三个视频控制器的并发上限、单次一条 YouTube 上传、每任务单独状态及中断安全检查均保留。
 
 没有模型规划、模型 fallback、内容重写、Metadata 补充或云端 CPU credits。队列最多 30 条，顺序执行，保留底层防重复上传／扣费检查点，不再提供 GUI 手动恢复。凭据沿用 Windows Credential Manager，upload session 使用 DPAPI。
 

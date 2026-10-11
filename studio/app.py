@@ -52,7 +52,7 @@ class App:
         self.gpu_mode=self.selector(frame,6,'GPU Acceleration');self.gpu_mode['values']=['Auto','GPU Preferred','CPU Only'];self.gpu_mode.set('Auto')
         self.gpu_status=tk.StringVar(value='GPU 检测中…');ttk.Label(frame,textvariable=self.gpu_status).grid(row=7,column=0,columnspan=3,sticky='w')
         self.concurrency=self.selector(frame,8,'Render Concurrency');self.concurrency['values']=['Auto','4','6','8'];self.concurrency.set('Auto')
-        ttk.Label(frame,text='ZIP File — 顺序队列（1–30 条）').grid(row=9,column=0,columnspan=3,sticky='w')
+        ttk.Label(frame,text='ZIP File — 渲染完成即启动下一条（1–30 条）').grid(row=9,column=0,columnspan=3,sticky='w')
         self.zip_var=tk.StringVar()
         self.task_view=ttk.Treeview(frame,columns=('order','title','status','stage','elapsed','url'),show='headings',height=6)
         for name,label,width in [('order','序号',45),('title','视频标题',210),('status','状态',85),('stage','当前阶段 / 结果',270),('elapsed','耗时',65),('url','YouTube URL',230)]:
@@ -66,7 +66,7 @@ class App:
         for label,command in [('导入 ZIP',self.choose_zip),('删除未开始',lambda:self.queue_action('remove')),('上移',lambda:self.queue_action('move',-1)),('下移',lambda:self.queue_action('move',1)),('清除已结束',lambda:self.queue_action('clear_finished')),('开始全部制作',self.start),('验证全部 ZIP（免费）',self.validate_zip)]:
             ttk.Button(bar,text=label,command=command).pack(side='left',padx=2)
         controls=ttk.Frame(frame);controls.grid(row=12,column=0,columnspan=3,sticky='w',pady=(4,0))
-        ttk.Button(controls,text='停止队列（当前视频完成后）',command=self.stop_event.set).pack(side='left',padx=4)
+        ttk.Button(controls,text='停止队列（已启动任务完成后）',command=self.stop_event.set).pack(side='left',padx=4)
         ttk.Button(controls,text='紧急停止并清空全部',command=self.emergency_stop_and_clear).pack(side='left',padx=4)
         self.purge_mp4_button=ttk.Button(controls,text='清空本地 MP4',command=self.clear_local_mp4)
         self.purge_mp4_button.pack(side='left',padx=4)

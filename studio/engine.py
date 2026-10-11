@@ -70,6 +70,38 @@ class Engine:
         self._processing_guard=threading.RLock()
         self.processing_process=None
         self.jobs=self.directory/'tasks';self.jobs.mkdir(parents=True,exist_ok=True)
+        self._worker_lock=threading.RLock()
+        self._workers={id(self):self}
+        self._render_lock=threading.RLock()
+        self._render_owner={'worker':None}
+    def spawn(self, emitter):
+        """Task-isolated controller with shared abort, process registry and render UI."""
+        worker=Engine(self.directory,self.profiles,emitter)
+        worker._abort=self._abort
+        worker._worker_lock=self._worker_lock
+        worker._workers=self._workers
+        worker._render_lock=self._render_lock
+        worker._render_owner=self._render_owner
+        with self._worker_lock:
+            self._workers[id(worker)]=worker
+        return worker
+    def release_worker(self, worker):
+        with self._worker_lock:
+            self._workers.pop(id(worker),None)
+    def _render_update(self, data):
+        # Earlier video's QA/upload must not blank newer video's live render bar.
+        with self._render_lock:
+            if self._render_owner['worker'] is self:
+                self.emit('render_progress',data)
+    def _render_begin(self):
+        with self._render_lock:
+            self._render_owner['worker']=self
+            self.emit('render_progress',{'percent':0,'frames':0,'total':0})
+    def _render_end(self):
+        with self._render_lock:
+            if self._render_owner['worker'] is self:
+                self.emit('render_progress',{'percent':0,'frames':0,'total':0,'active':False})
+                self._render_owner['worker']=None
     def request_abort(self):
         self._abort.set()
     def clear_abort(self):
@@ -80,10 +112,14 @@ class Engine:
     def terminate_running_process(self):
         # Called off the Tk UI thread; never kill unrelated Python or FFmpeg processes.
         from pipeline.io import terminate_process_tree
-        with self._process_guard:
-            process=self.process
-        if process and process.poll() is None:
-            terminate_process_tree(process)
+        # Emergency stop must terminate ALL concurrent video controllers.
+        with self._worker_lock:
+            workers=list(self._workers.values())
+        for worker in workers:
+            with worker._process_guard:
+                process=worker.process
+            if process and process.poll() is None:
+                terminate_process_tree(process)
     def terminate_processing_process(self):
         from pipeline.io import terminate_process_tree
         with self._processing_guard:
@@ -151,7 +187,7 @@ class Engine:
         self.require_active()
         if process.returncode:raise ValueError(stdout.strip() or 'ZIP 验证失败')
         data=json.loads(stdout.splitlines()[-1]);self.emit('title',data['title']);return data['input_dir']
-    def run(self,config=None,resume=None):
+    def run(self,config=None,resume=None,on_render_confirmed=None):
         self.require_active()
         path=Path(resume) if resume else self.jobs/(uuid.uuid4().hex+'.json')
         if resume: config=json.loads(path.read_text(encoding='utf-8'))
@@ -202,22 +238,29 @@ class Engine:
             with child_process_job(process):
                 self.process.stdin.write(json.dumps(credentials)+'\n');self.process.stdin.close()
                 secrets=[credentials['FISH_AUDIO_API_KEY'],* [str(token.get(k,'')) for k in ('token','refresh_token','client_secret')]]
-                for line in self.process.stdout:
+                render_confirmed=False
+                for line in process.stdout:
                     for secret in secrets:
                         if secret: line=line.replace(secret,'[REDACTED]')
                     # Frame updates are emitted live by Remotion, not estimated from time.
                     # Avoid filling the GUI log with an entry for every 1% increment.
                     if 'REMOTION_RENDER_RESET' in line:
-                        self.emit('render_progress', {'percent':0, 'frames':0, 'total':0})
+                        self._render_update({'percent':0,'frames':0,'total':0})
                         continue
                     if 'REMOTION_RENDER_PROGRESS ' in line:
                         detail=json.loads(line.split('REMOTION_RENDER_PROGRESS ',1)[1])
-                        self.emit('render_progress', detail)
+                        self._render_update(detail)
                         continue
-                    if 'STAGE_8_RENDER_START' in line:
-                        self.emit('render_progress', {'percent':0, 'frames':0, 'total':0})
-                    if 'STAGE_9_MEDIA_QA_START' in line or 'PIPELINE_FINAL_STATUS ' in line:
-                        self.emit('render_progress', {'percent':0, 'frames':0, 'total':0, 'active':False})
+                    if '[PIPELINE] STAGE_8_RENDER_START ' in line:
+                        self._render_begin()
+                    if '[PIPELINE] STAGE_8_RENDER_OK ' in line:
+                        # Render output and SHA are committed in pipeline_state.json.
+                        # No new Fish request starts until this durable marker is seen.
+                        if on_render_confirmed is not None and not render_confirmed:
+                            render_confirmed=True
+                            on_render_confirmed()
+                    if '[PIPELINE] STAGE_9_MEDIA_QA_START ' in line or 'PIPELINE_FINAL_STATUS ' in line:
+                        self._render_end()
                     self.emit('log',line.rstrip())
                     if 'JOB_LOCK_ACQUIRED ' in line:
                         detail=json.loads(line.split('JOB_LOCK_ACQUIRED ',1)[1]);config['state']=detail['state'];config['run_id']=detail['run_id'];self.save(path,config)
@@ -231,7 +274,7 @@ class Engine:
                         detail=json.loads(line.split('YOUTUBE_PROCESSING_CHECK ',1)[1]);self.emit('status','YouTube Processing：'+detail['processing_status'])
                     if 'PIPELINE_FINAL_STATUS ' in line:
                         detail=json.loads(line.split('PIPELINE_FINAL_STATUS ',1)[1]);config['result']=detail;self.save(path,config)
-                code=self.process.wait()
+                code=process.wait()
         finally:
             from pipeline.io import terminate_process_tree
             try:
@@ -241,6 +284,7 @@ class Engine:
                     if stream and not stream.closed:stream.close()
                 with self._process_guard:
                     if self.process is process:self.process=None
+                self._render_end()
         self.require_active()
         retained=root/'work/retained'/((config.get('run_id') or '')+'.json')
         if retained.is_file(): config['mp4']=json.loads(retained.read_text(encoding='utf-8'))['path'];self.save(path,config)
