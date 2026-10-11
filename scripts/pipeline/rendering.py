@@ -2,9 +2,11 @@
 import math
 import time
 import os
+import re
+import json
 from pathlib import Path
 import shutil
-from .io import Blocked, digest, read_json, run, write_json
+from .io import Blocked, digest, read_json, run, run_streamed, write_json
 from .display import _normalize_display_text
 from .concurrency import RENDER_CONCURRENCY
 
@@ -200,11 +202,15 @@ def _known_network_sandbox_failure(exc):
     )
 
 
-def _run_remotion(cmd, root, timeout):
+def _run_remotion(cmd, root, timeout, on_line=None):
     if os.name == 'nt' and os.getenv('FINANCE_DESKTOP') == '1':
         cmd = [__import__('shutil').which('node'), Path(root)/'node_modules/@remotion/cli/remotion-cli.js', *cmd[1:]]
+    def invoke(extra_env=None):
+        if on_line is None:
+            return run(cmd, root, timeout=timeout, env=extra_env)
+        return run_streamed(cmd, root, timeout=timeout, env=extra_env, on_line=on_line)
     try:
-        return run(cmd, root, timeout=timeout)
+        return invoke()
     except Blocked as exc:
         if not _known_network_sandbox_failure(exc):
             raise
@@ -220,7 +226,7 @@ def _run_remotion(cmd, root, timeout):
         node_options = current if preload in current.split() else ' '.join(
             part for part in (current, preload) if part
         )
-        return run(cmd, root, timeout=timeout, env={'NODE_OPTIONS': node_options})
+        return invoke({'NODE_OPTIONS': node_options})
 
 
 def _prepare_remotion_browser(ctx, cli):
@@ -260,18 +266,54 @@ def _desktop_render(command, ctx, output):
     flags = gpu_flags if use_gpu else cpu_flags
     if use_gpu and os.getenv('FINANCE_GPU_GL') == 'angle': flags = [*flags, '--gl=angle']
     started=time.monotonic()
+    # Remotion's non-interactive verbose logger reports actual "Rendered N/TOTAL"
+    # frame counts. Stream only these counts to the desktop UI, never an ETA.
+    frame_pattern = re.compile(r'\bRendered\s+(\d+)\s*/\s*(\d+)\b')
+    last_percent = -1
+    last_frames = 0
+    last_total = 0
+
+    def reset_progress():
+        nonlocal last_percent, last_frames, last_total
+        last_percent, last_frames, last_total = -1, 0, 0
+        print('REMOTION_RENDER_RESET', flush=True)
+
+    def render_line(line):
+        nonlocal last_percent, last_frames, last_total
+        match = frame_pattern.search(line)
+        if not match:
+            return
+        frames, total = int(match.group(1)), int(match.group(2))
+        if not (total > 0 and 0 <= frames <= total):
+            return
+        # 100% is reserved for the successful final MP4, not frame completion
+        # before mux/encode. Report at most one UI update per whole percent.
+        percent = min(99, frames * 100 // total)
+        if percent == last_percent:
+            return
+        last_percent, last_frames, last_total = percent, frames, total
+        print('REMOTION_RENDER_PROGRESS '+json.dumps(
+            {'percent':percent, 'frames':frames, 'total':total}), flush=True)
+
+    reset_progress()
     with Monitor() as monitor:
         fallback = None
         try:
-            logs = _run_remotion([*command,*flags], ctx['root'], timeout=7200)
+            logs = _run_remotion([*command,*flags], ctx['root'], timeout=7200,
+                                on_line=render_line)
         except Blocked as exc:
             evidence = ' '.join(str(exc.data.get(k,'')) for k in ('stdout','stderr','message')).lower()
             if not use_gpu or not any(k in evidence for k in ('hardware','nvenc','cuda','gpu','angle','encoder')):
                 raise
             fallback = 'GPU 编码或图形启动失败，安全回退 CPU'
             output.unlink(missing_ok=True)
-            logs = _run_remotion([*command,*cpu_flags], ctx['root'], timeout=7200)
+            reset_progress()
+            logs = _run_remotion([*command,*cpu_flags], ctx['root'], timeout=7200,
+                                on_line=render_line)
             use_gpu = False
+    if output.is_file():
+        print('REMOTION_RENDER_PROGRESS '+json.dumps(
+            {'percent':100, 'frames':last_total, 'total':last_total}), flush=True)
     report = monitor.report()
     report.update(render_concurrency=ctx.get('render_concurrency',8), elapsed_seconds=round(time.monotonic()-started,3), chromium_gl=os.getenv('FINANCE_GPU_GL','default') if use_gpu else 'swangle', mode=mode, hardware_requested=mode != 'CPU Only', fallback=fallback,
                   encoder_confirmed=use_gpu and ('h264_nvenc' in logs.lower()),
