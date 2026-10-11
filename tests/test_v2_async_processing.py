@@ -25,9 +25,9 @@ class LocalRetentionTests(unittest.TestCase):
             video=job/'final.mp4';video.write_bytes(data)
             sha=hashlib.sha256(data).hexdigest()
             write_json(job/'audio-validation.json',{'ok':True,'sha256':sha})
-            narration=root/'narration.txt';narration.write_text('测试标题\\nSlide 1',encoding='utf-8')
+            narration=root/'narration.txt';narration.write_text('测试标题\nSlide 1',encoding='utf-8')
             ctx={'root':root,'job':job,'run_id':'run','input':{'narration':narration}}
-            with patch('studio.output.check_output_root',return_value=root/'saved'), \\
+            with patch('studio.output.check_output_root',return_value=root/'saved'), \
                  patch('studio.output.digest',side_effect=AssertionError('Avoid extra full-file digest')):
                 result=retain_mp4(ctx,sha)
             self.assertEqual(result.read_bytes(),data)
@@ -96,7 +96,7 @@ class ReadOnlyFinalizerTests(unittest.TestCase):
     def test_pending_processing_never_completes_or_cleans(self):
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp);run_id,job=self.fixture(root)
-            with patch.object(finalizer,'ROOT',root), \\
+            with patch.object(finalizer,'ROOT',root), \
                  patch.object(finalizer,'require_processing_complete',side_effect=Blocked('PROCESSING_PENDING','pending')):
                 with self.assertRaises(Blocked):
                     finalizer.finalize_run(run_id)
@@ -106,7 +106,7 @@ class ReadOnlyFinalizerTests(unittest.TestCase):
     def test_finished_processing_marks_completed_before_cleanup(self):
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp);run_id,job=self.fixture(root)
-            with patch.object(finalizer,'ROOT',root), \\
+            with patch.object(finalizer,'ROOT',root), \
                  patch.object(finalizer,'require_processing_complete',return_value={'processing_status':'PROCESSING_COMPLETED'}):
                 result=finalizer.finalize_run(run_id)
             self.assertEqual(result['status'],'completed')
@@ -122,7 +122,7 @@ class ReadOnlyFinalizerTests(unittest.TestCase):
             state.update(completed=True,cleanup_complete=False,
                          result={'status':'completed','video_url':'https://www.youtube.com/watch?v=Abc12345678'})
             write_json(job/'pipeline_state.json',state)
-            with patch.object(finalizer,'ROOT',root), \\
+            with patch.object(finalizer,'ROOT',root), \
                  patch.object(finalizer,'require_processing_complete') as probe:
                 result=finalizer.finalize_run(run_id)
             probe.assert_not_called()
