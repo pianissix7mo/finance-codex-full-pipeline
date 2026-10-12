@@ -476,7 +476,7 @@ def normalize_mixed_tts_text(text: str) -> str:
         text,
     )
 
-    # Final safety net: never send a raw number glued to ASCII letters.
+    # Fish may split Arabic figures before Chinese quantity scales (e.g.\n    # 846万亿美元). Spell out only the numeric part; leave the original\n    # display text, scale and currency unit unchanged. Calendar years and\n    # English model identifiers have already been handled above.\n    text = re.sub(\n        rf"(?<![A-Za-z0-9.,])({_NUM})[ \\t]*(?=(?:万亿|亿|万))",\n        lambda m: _number_to_chinese(m.group(1)),\n        text,\n    )\n\n    # Final safety net: never send a raw number glued to ASCII letters.
     text = re.sub(
         rf"({_NUM})([A-Za-z]+)(?![A-Za-z0-9])",
         lambda m: _number_to_chinese(m.group(1)) + " " + m.group(2),
