@@ -189,9 +189,15 @@ class Engine:
         tmp=path.with_suffix('.tmp');tmp.write_text(json.dumps(config,ensure_ascii=False,indent=2),encoding='utf-8');os.replace(tmp,path)
     def validate(self,root,config,env):
         command=[python_executable(),'-B',str(root/'studio/validate_zip.py'),config['zip'],'--root',str(root)]
+        # Offline batch validation does not call environment(), so it must expose
+        # the portable FFmpeg tools here as well (HOOK validation uses ffprobe/ffmpeg).
+        validation_env=env.copy()
+        ffmpeg_dir=app_payload()/'ffmpeg'
+        if ffmpeg_dir.is_dir():
+            validation_env['PATH']=str(ffmpeg_dir)+os.pathsep+validation_env.get('PATH','')
         with self._process_guard:
             self.require_active()
-            process=subprocess.Popen(command,cwd=root,env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
+            process=subprocess.Popen(command,cwd=root,env=validation_env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
                                      text=True,encoding='utf-8',errors='replace',
                                      creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
             self.process=process
