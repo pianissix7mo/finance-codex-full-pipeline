@@ -481,7 +481,7 @@ def normalize_mixed_tts_text(text: str) -> str:
     # display text, scale and currency unit unchanged. Calendar years and
     # English model identifiers have already been handled above.
     text = re.sub(
-        rf"(?<![A-Za-z0-9.,])({_NUM})[ \t]*(?=(?:万亿|亿|万))",
+        rf"(?<![A-Za-z0-9.,-])({_NUM})[ \t]*(?=(?:万亿|亿|万))",
         lambda m: _number_to_chinese(m.group(1)),
         text,
     )
