@@ -1,0 +1,100 @@
+name: Finance Video Studio Windows Hook Hotfix Release
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/windows-hook-hotfix-release.yml'
+permissions:
+  contents: write
+env:
+  PYTHONUTF8: '1'
+jobs:
+  windows-release:
+    runs-on: windows-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install Python dependencies
+        run: python -m pip install -r requirements-desktop.txt
+      - name: Check Python syntax
+        run: python -m compileall -q studio scripts
+      - name: Install Remotion dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Install portable FFmpeg and FFprobe
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $archive = Join-Path $env:RUNNER_TEMP 'ffmpeg-release-essentials.zip'
+          $destination = Join-Path $env:RUNNER_TEMP 'ffmpeg-portable'
+          Invoke-WebRequest -Uri 'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip' -OutFile $archive -TimeoutSec 300
+          Expand-Archive -Path $archive -DestinationPath $destination -Force
+          $binary = Get-ChildItem -Path $destination -Recurse -Filter ffmpeg.exe | Select-Object -First 1
+          if (-not $binary) { throw 'ffmpeg.exe missing from archive' }
+          $ffprobe = Join-Path $binary.Directory.FullName 'ffprobe.exe'
+          if (-not (Test-Path $ffprobe)) { throw 'ffprobe.exe missing from archive' }
+          $binary.Directory.FullName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Install Remotion Chromium
+        run: node node_modules/@remotion/cli/remotion-cli.js browser ensure
+      - name: Package full Windows portable runtime
+        run: python packaging/build_windows.py
+      - name: Verify bundled FFmpeg fix and portable program
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = 'dist/FinanceVideoStudio'
+          if (-not (Test-Path "$out/FinanceVideoStudio.exe")) { throw 'EXE is missing' }
+          if (-not (Test-Path "$out/payload/ffmpeg/ffmpeg.exe")) { throw 'Bundled FFmpeg missing' }
+          if (-not (Test-Path "$out/payload/ffmpeg/ffprobe.exe")) { throw 'Bundled FFprobe missing' }
+          if (-not (Test-Path "$out/payload/studio-build.json")) { throw 'Runtime manifest missing' }
+          @'
+          import json
+          from pathlib import Path
+          from studio.bundle import inspect_bundle
+          root = Path('dist/FinanceVideoStudio/payload')
+          manifest = json.loads((root/'studio-build.json').read_text(encoding='utf-8'))
+          assert manifest['branch'] == 'main', 'Not built from main'
+          assert inspect_bundle(root) == manifest['commit'], 'Bundled source integrity check failed'
+          source = (root/'studio/engine.py').read_text(encoding='utf-8')
+          assert "validation_env['PATH']=str(ffmpeg_dir)" in source, 'Offline FFmpeg path fix is missing'
+          print('Windows bundle and Hook FFmpeg path fix verified')
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { throw 'Bundle verification failed' }
+      - name: Create and verify Windows ZIP
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archive = Join-Path $env:GITHUB_WORKSPACE 'FinanceVideoStudio-Windows-x64-HOOK-FIX.zip'
+          $sevenZip = Join-Path $env:ProgramFiles '7-Zip/7z.exe'
+          if (-not (Test-Path $sevenZip)) { throw '7-Zip is missing' }
+          Push-Location dist
+          try {
+            & $sevenZip a -tzip -mx=3 $archive 'FinanceVideoStudio'
+            if ($LASTEXITCODE -ne 0) { throw 'ZIP creation failed' }
+          } finally { Pop-Location }
+          if (-not (Test-Path $archive)) { throw 'ZIP missing' }
+          $bytes = (Get-Item $archive).Length
+          Write-Host "Archive bytes: $bytes"
+          if ($bytes -ge 2147483648) { throw 'Release ZIP exceeds GitHub 2 GiB limit' }
+          & $sevenZip t $archive
+          if ($LASTEXITCODE -ne 0) { throw 'ZIP verification failed' }
+          Get-FileHash -Path $archive -Algorithm SHA256 | Format-List
+      - name: Publish portable Windows ZIP in GitHub Releases
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archive = Join-Path $env:GITHUB_WORKSPACE 'FinanceVideoStudio-Windows-x64-HOOK-FIX.zip'
+          $tag = "v2-windows-hook-fix-${{ github.run_number }}"
+          $notes = "Windows x64 portable Finance Video Studio V2 from main. Fixes HOOK_DECODE WinError 2 in free ZIP validation by making bundled ffmpeg/ffprobe discoverable. Source commit $env:GITHUB_SHA. Download and extract the full FinanceVideoStudio folder before running FinanceVideoStudio.exe. ZIP integrity and runtime presence verified on Windows. Paid Fish and YouTube production workflows were not run."
+          gh release create $tag $archive --target $env:GITHUB_SHA --title "Finance Video Studio V2 - Windows Hook Fix" --notes $notes --latest
+          if ($LASTEXITCODE -ne 0) { throw 'GitHub Release publish failed' }
+          gh release view $tag --json url,assets --jq '.url'
+          if ($LASTEXITCODE -ne 0) { throw 'Release verification failed' }
