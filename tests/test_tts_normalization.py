@@ -31,6 +31,7 @@ def test_chinese_financial_scale_amounts_are_spoken_as_full_cardinals():
     assert tts.normalize_mixed_tts_text("2000万美元") == "二千万美元"
     assert tts.normalize_mixed_tts_text("2026年、846万亿美元、RTX5090") == "二零二六年、八百四十六万亿美元、RTX 五零九零"
     assert tts.normalize_mixed_tts_text("八百四十六万亿美元") == "八百四十六万亿美元"
+    assert tts.normalize_mixed_tts_text("3-5万") == "3-5万"
 
 
 def test_chinese_financial_scale_reaches_fish_request_without_changing_display():
@@ -45,6 +46,7 @@ def test_chinese_financial_scale_reaches_fish_request_without_changing_display()
     assert identity_for(narration, "dummy-reference", display_text="846万亿美元。") == identity_for(
         spoken, "dummy-reference", display_text="846万亿美元。"
     )
+
 
 def test_dates_fiscal_codes_and_models():
     assert tts.normalize_mixed_tts_text("FY2027") == "二零二七财年"
