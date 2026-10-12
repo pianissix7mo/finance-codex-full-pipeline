@@ -8,6 +8,7 @@ env:
 permissions:
   contents: write
 # Isolated main-based release build: uses GitHub Releases, never Actions artifacts.
+# Packaging and bundle-integrity allowlists both permit this ephemeral release branch.
 concurrency:
   group: windows-studio-${{ github.ref }}
   cancel-in-progress: ${{ github.ref_name == 'feature/multichannel-science-themes-20261010' }}
