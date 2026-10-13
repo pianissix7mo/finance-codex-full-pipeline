@@ -6,7 +6,7 @@ on:
 env:
   PYTHONUTF8: '1'
 permissions:
-  contents: read
+  contents: write
 # Keep the latest experimental build; avoid many expensive preview artifacts.
 # The production main build is never cancelled by preview updates.
 concurrency:
@@ -61,9 +61,56 @@ jobs:
         run: node node_modules/@remotion/cli/remotion-cli.js browser ensure
       - name: Build portable Windows x64 application (no test runs)
         run: python packaging/build_windows.py
+      - name: Verify and archive main Windows portable package
+        if: ${{ github.ref_name == 'main' }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = 'dist/FinanceVideoStudio'
+          if (-not (Test-Path "$out/FinanceVideoStudio.exe")) { throw 'FinanceVideoStudio.exe missing' }
+          if (-not (Test-Path "$out/payload/studio-build.json")) { throw 'Runtime manifest missing' }
+          @'
+          import json
+          from pathlib import Path
+          from studio.bundle import inspect_bundle
+          root = Path('dist/FinanceVideoStudio/payload')
+          manifest = json.loads((root / 'studio-build.json').read_text(encoding='utf-8'))
+          assert manifest['branch'] == 'main', 'Package must be from main'
+          assert inspect_bundle(root) == manifest['commit'], 'Packaged source integrity verification failed'
+          print('Windows main build manifest verified')
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { throw 'Runtime integrity check failed' }
+          $sevenZip = Join-Path $env:ProgramFiles '7-Zip/7z.exe'
+          if (-not (Test-Path $sevenZip)) { throw '7-Zip missing from runner' }
+          $archive = Join-Path $env:GITHUB_WORKSPACE 'FinanceVideoStudio-Windows-x64-MAIN.zip'
+          Push-Location dist
+          try {
+            & $sevenZip a -tzip -mx=3 $archive 'FinanceVideoStudio'
+            if ($LASTEXITCODE -ne 0) { throw 'ZIP creation failed' }
+          } finally { Pop-Location }
+          if (-not (Test-Path $archive)) { throw 'ZIP was not created' }
+          if ((Get-Item $archive).Length -ge 2147483648) { throw 'ZIP too large for GitHub Release asset' }
+          & $sevenZip t $archive
+          if ($LASTEXITCODE -ne 0) { throw 'ZIP integrity test failed' }
+          Get-FileHash $archive -Algorithm SHA256 | Format-List
+      - name: Publish main Windows ZIP to GitHub Releases
+        if: ${{ github.ref_name == 'main' }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archive = Join-Path $env:GITHUB_WORKSPACE 'FinanceVideoStudio-Windows-x64-MAIN.zip'
+          $tag = "v2-main-windows-${{ github.run_number }}"
+          $notes = "Portable Windows x64 local test build from main at commit $env:GITHUB_SHA. Download and extract the entire ZIP and run FinanceVideoStudio.exe inside the extracted folder. Includes channel-selection and one-time full-pipeline retry fixes. Offline tests and Windows package validation ran in CI; live Fish Audio and YouTube upload were NOT tested."
+          gh release create $tag $archive --target $env:GITHUB_SHA --title "Finance Video Studio - Windows Main Build" --notes $notes --latest
+          if ($LASTEXITCODE -ne 0) { throw 'GitHub Release publishing failed' }
+          gh release view $tag --json url,assets --jq '.url'
+          if ($LASTEXITCODE -ne 0) { throw 'GitHub Release verification failed' }
       - uses: actions/upload-artifact@v4
+        if: ${{ github.ref_name != 'main' }}
         with:
-          name: ${{ github.ref_name == 'main' && 'FinanceVideoStudio-Windows-x64-LOCAL-TEST' || 'FinanceVideoStudio-Windows-x64-SCIENCE-PREVIEW' }}
+          name: FinanceVideoStudio-Windows-x64-SCIENCE-PREVIEW
           path: dist/FinanceVideoStudio
           retention-days: 14
           include-hidden-files: true
