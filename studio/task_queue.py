@@ -102,7 +102,35 @@ class TaskQueue:
             worker=None
             try:
                 worker=engine.spawn(forward)
-                result=worker.run(resume=path,on_render_confirmed=render_done.set)
+                while True:
+                    try:
+                        result=worker.run(resume=path,on_render_confirmed=render_done.set)
+                        break
+                    except Exception:
+                        # One FULL restart, not a stage-only resume. Never erase
+                        # Fish pending requests or evidence of a possible upload.
+                        if (task.get('retry_count',0) or stop_event.is_set()
+                                or (getattr(engine,'_abort',None) is not None
+                                    and engine._abort.is_set())):
+                            raise
+                        try:
+                            config=json.loads(path.read_text(encoding='utf-8'))
+                            from .cache import reset_task_cache_for_retry
+                            reset_task_cache_for_retry(self.directory,task['id'],config)
+                            config.pop('state',None)
+                            config.pop('result',None)
+                            config.pop('mp4',None)
+                            engine.save(path,config)
+                        except (OSError,ValueError,TypeError) as safe_error:
+                            emit('log','无法安全自动重做：'+str(safe_error))
+                            raise
+                        with self.lock:
+                            task['retry_count']=1
+                            task['stage']='首次制作失败；已清理本条生成缓存，重新从头制作（2/2）'
+                            self.save()
+                        emit('queue',None)
+                        emit('log','任务 '+task['title']+'：开始唯一一次整条重做（包括 Fish Audio / Render / QA）。')
+                        emit('status','仅重做失败视频一次；原始 ZIP、频道和预约时间不变。')
                 with self.lock:
                     if isinstance(result,dict) and result.get('status')=='uploaded_pending' and result.get('video_url'):
                         task.update(status='processing',stage='已上传；后台核对 Processing',
@@ -137,7 +165,7 @@ class TaskQueue:
                     uncertain=True
                 with self.lock:
                     task['status']='blocked' if uncertain else 'failed'
-                    task['stage']=status
+                    task['stage']=('重做一次仍失败：' if task.get('retry_count') else '')+status
                 failed.set()
                 emit('log','任务 '+task['title']+'：'+status)
                 emit('status','有视频失败或待对账；不再启动新的 Fish 请求。已启动的其它视频会先安全结束。')

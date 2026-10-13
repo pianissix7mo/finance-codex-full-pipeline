@@ -60,6 +60,8 @@ class App:
         self.voice=self.selector(slots[1],0,'配音声音',self.manage_voice)
         self.channel=self.selector(slots[2],0,'YouTube 频道',self.manage_youtube)
         self.account.bind('<<ComboboxSelected>>',lambda e:self.refresh_voices())
+        # Keep the user's CURRENT channel selection, not the last uploaded channel.
+        self.channel.bind('<<ComboboxSelected>>',lambda e:self.remember_channel())
         self.visual_theme=self.selector(slots[0],3,'视频视觉风格')
         self.visual_theme['values']=['科技感','写实感']
         self.visual_theme.set('写实感' if self.profiles.data['last'].get('visual_theme')=='style2' else '科技感')
@@ -277,13 +279,27 @@ class App:
         items=self.profiles.data[kind];index=box.current()
         if index < 0 or index >= len(items): raise ValueError('请先配置并选择 '+kind)
         return items[index]
+    def remember_channel(self):
+        # ComboboxSelected fires on the GUI thread immediately after a user switch.
+        try:
+            self._selected_channel_id=self.selection('channels',self.channel)['id']
+        except ValueError:
+            self._selected_channel_id=None
     def refresh(self):
         last=self.profiles.data['last']
         for kind,box in [('fish',self.account),('channels',self.channel)]:
             old=box.current();items=self.profiles.data[kind]
             box['values']=[x['name'] if kind=='fish' else x['name']+' | '+x['channel_id']+' | '+x['status'] for x in items]
             if items:
-                index=next((i for i,x in enumerate(items) if x['id']==last.get(kind)),min(max(old,0),len(items)-1));box.current(index)
+                preferred=getattr(self,'_selected_channel_id',None) if kind=='channels' else None
+                index=next((i for i,x in enumerate(items) if x['id']==preferred),None)
+                if index is None:
+                    index=next((i for i,x in enumerate(items) if x['id']==last.get(kind)),min(max(old,0),len(items)-1))
+                box.current(index)
+                if kind=='channels':self._selected_channel_id=items[index]['id']
+            elif kind=='channels':
+                self._selected_channel_id=None
+                box.set('')
         self.refresh_voices()
         if not self.busy:
             self.gpu_mode.set(last.get('gpu',self.gpu_mode.get()))
@@ -302,7 +318,8 @@ class App:
         labels={'queued':'排队','running':'制作中','processing':'转码中','blocked':'待对账','failed':'失败','completed':'成功'}
         for i,t in enumerate(tasks,1):
             live=max(0,int(time.time()-t['started_at'])) if t.get('started_at') and t['status']=='running' else 0
-            values=tuple(map(str,(i,t['title'],labels.get(t['status'],t['status']),t['stage'],str(t['elapsed']+live)+' 秒',t['url'])))
+            status='重做中' if t['status']=='running' and t.get('retry_count',0) else labels.get(t['status'],t['status'])
+            values=tuple(map(str,(i,t['title'],status,t['stage'],str(t['elapsed']+live)+' 秒',t['url'])))
             tags=(t['status'],)
             if not self.task_view.exists(t['id']):
                 self.task_view.insert('', 'end',iid=t['id'],values=values,tags=tags)
