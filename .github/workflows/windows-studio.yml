@@ -34,6 +34,7 @@ jobs:
           python -m unittest discover -s tests -p test_v2_cache_regression.py -v
           python -m unittest discover -s tests -p test_v2_async_processing.py -v
           python -m unittest discover -s tests -p test_render_handoff_pipeline.py -v
+          python -m unittest discover -s tests -p test_channel_and_full_retry.py -v
           python -m unittest discover -s tests -p test_youtube_preflight_retry.py -v
           python -m unittest discover -s tests -p test_youtube_upload_diagnostics.py -v
           python -m unittest discover -s tests -p test_youtube_processing.py -v
