@@ -22,6 +22,53 @@ def _local_browser():
         None,
     )
 
+def _extend_hook_last_frame(source_hook, target, required_frames):
+    """Pad a short Hook by holding its last decoded frame, leaving input unchanged."""
+    import subprocess
+    if required_frames <= 0:
+        raise Blocked('HOOK_TIMING', 'Hook duration must be positive')
+    target = Path(target)
+    temporary = target.with_name(target.stem + '.partial.mp4')
+    temporary.unlink(missing_ok=True)
+    # Normalize to Remotion's 30 fps timeline before cloning the last frame.
+    # Two spare frames ensure the final requested render frame can be decoded.
+    required_frames_with_margin = required_frames + 2
+    video_filter = (
+        f'fps=30,tpad=stop_mode=clone:stop_duration={required_frames / 30 + 1:.6f},'
+        f'trim=end_frame={required_frames_with_margin},setpts=PTS-STARTPTS'
+    )
+    try:
+        subprocess.run(
+            ['ffmpeg', '-hide_banner', '-loglevel', 'error', '-nostdin', '-y',
+             '-i', str(source_hook), '-map', '0:v:0', '-an', '-vf', video_filter,
+             '-frames:v', str(required_frames_with_margin), '-c:v', 'libx264',
+             '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p',
+             '-movflags', '+faststart', str(temporary)],
+            check=True, capture_output=True, text=True, timeout=1800,
+        )
+        probe = json.loads(subprocess.run(
+            ['ffprobe', '-v', 'error', '-show_streams', '-show_format',
+             '-of', 'json', str(temporary)],
+            check=True, capture_output=True, text=True, timeout=120,
+        ).stdout)
+        videos = [stream for stream in probe.get('streams', [])
+                  if stream.get('codec_type') == 'video']
+        if (len(videos) != 1 or
+                (videos[0].get('width'), videos[0].get('height')) != (1920, 1080) or
+                int(videos[0].get('nb_frames', 0)) < required_frames_with_margin or
+                float(probe.get('format', {}).get('duration', 0)) < required_frames / 30):
+            raise ValueError('Padded Hook failed frame count, format or duration verification')
+        os.replace(temporary, target)
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        detail = getattr(exc, 'stderr', '') or str(exc)
+        raise Blocked('HOOK_EXTEND_FAILED',
+                      'Could not freeze the Hook final frame to cover Fish timing',
+                      detail=str(detail)[-3000:]) from exc
+    finally:
+        temporary.unlink(missing_ok=True)
+    return target
+
+
 def prepare_remotion(ctx):
     timing = read_json(ctx['job'] / 'final-timing.json')
     plates = read_json(ctx['job'] / 'backgrounds.json')
@@ -59,14 +106,17 @@ def prepare_remotion(ctx):
         if len(hooked) != 1 or segments[0].get('scene_id') != 'hook':
             raise Blocked('HOOK_TIMING','Hook must own exactly one leading Fish timing segment')
         frames = round(hooked[0]['final_end'] * 30)
-        if frames <= 0 or frames / 30 > hook['duration'] + 0.000001:
-            raise Blocked('HOOK_TOO_SHORT','Source Hook video must cover final Fish timing',
-                          required_seconds=frames / 30,available_seconds=hook['duration'])
+        if frames <= 0:
+            raise Blocked('HOOK_TIMING', 'Hook timing must be positive')
         source_hook = ctx['public'] / 'hook.mp4'
         if (not source_hook.is_file() or digest(source_hook) != hook['sha256']
                 or digest(hook['path']) != hook['sha256']):
             raise Blocked('HOOK_STALE','Hook input or job-local render copy changed')
-        hook_prop = {'file':source_hook.relative_to(ctx['root']/'public').as_posix(),
+        render_hook = source_hook
+        if frames / 30 > hook['duration'] + 0.000001:
+            render_hook = _extend_hook_last_frame(
+                source_hook, ctx['public'] / 'hook-extended.mp4', frames)
+        hook_prop = {'file':render_hook.relative_to(ctx['root']/'public').as_posix(),
                      'durationInFrames':frames}
     elif segments_by_scene.get('hook'):
         raise Blocked('HOOK_UNPAIRED','Hook audio cannot exist without the supplied video')
@@ -159,7 +209,7 @@ def prepare_remotion(ctx):
             raise Blocked('HOOK_SLIDE_SYNC','Slide 1 must start at the Hook end frame')
         props['hook'] = hook_prop
     write_json(target,props,compact=True)
-    return [target]
+    return [target, render_hook] if hook_prop and render_hook != source_hook else [target]
 
 
 _CJK_FONT_FILES = (
