@@ -115,6 +115,34 @@ class SpeedScheduleTests(unittest.TestCase):
             '2027-03-14T06:00:00Z','2027-03-14T07:00:00Z','2027-03-14T08:00:00Z'])
         self.assertIn('EST',slots[0]['local'])
         self.assertIn('EDT',slots[1]['local'])
+    def test_bulk_schedule_75_and_80_items_and_reject_81(self):
+        now=datetime(2027,1,1,12,0,tzinfo=timezone.utc)
+        for count in (75,80):
+            with self.subTest(count=count), tempfile.TemporaryDirectory() as temp:
+                slots=evenly_spaced_publish_times(1,80,count,now=now)
+                self.assertEqual(len(slots),count)
+                self.assertEqual(slots[0]['utc'],'2027-01-01T13:00:00Z')
+                self.assertEqual(slots[-1]['utc'],'2027-01-04T20:00:00Z')
+                self.assertEqual(len({slot['utc'] for slot in slots}),count)
+                root=Path(temp)
+                paths=[]
+                for i in range(count):
+                    path=root/f'{i}.zip'
+                    path.write_bytes(b'test')
+                    paths.append(path)
+                queue=TaskQueue(root)
+                queue.add(paths)
+                queue.set_bulk_schedule(
+                    [task['id'] for task in queue.tasks],
+                    [slot['utc'] for slot in slots],
+                )
+                self.assertEqual(
+                    [task['publish_at'] for task in TaskQueue(root).tasks],
+                    [slot['utc'] for slot in slots],
+                )
+        for count in (0,81):
+            with self.subTest(rejected_count=count),self.assertRaisesRegex(ValueError,'1 到 80'):
+                evenly_spaced_publish_times(1,80,count,now=now)
     def test_completed_controller_no_external_replay(self):
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp);path=root/'work/jobs/test/pipeline_state.json'
