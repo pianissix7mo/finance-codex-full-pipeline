@@ -332,7 +332,11 @@ class QueueAndGuiEfficiency(unittest.TestCase):
         for _ in range(30):
             app.events.put(('queue',None));app.events.put(('url','https://verified'))
             app.events.put(('log','line'))
-        app.tick();app.refresh_queue.assert_called_once();app.logs.insert.assert_called_once()
+        # The GUI intentionally stops a tick after 12 ms; freeze the clock to
+        # test event coalescing independently of CI runner scheduling jitter.
+        with patch('studio.app.time.monotonic',return_value=0):
+            app.tick()
+        app.refresh_queue.assert_called_once();app.logs.insert.assert_called_once()
         self.assertEqual(app.path_label.set.call_args.args[0],'YouTube：https://verified')
         self.assertEqual(app.logs.insert.call_args.args[1].count('line'),30)
 
