@@ -7,8 +7,8 @@ def evenly_spaced_publish_times(start_hours, end_hours, count, *, now=None, zone
     from datetime import timedelta
     if not all(isinstance(v, int) and not isinstance(v, bool) for v in (start_hours, end_hours, count)):
         raise ValueError('批量排期只能使用整数小时。')
-    if not 1 <= count <= 30:
-        raise ValueError('视频数量必须在 1 到 30 之间。')
+    if not 1 <= count <= 80:
+        raise ValueError('视频数量必须在 1 到 80 之间。')
     if start_hours < 1 or end_hours > 8760 or end_hours < start_hours:
         raise ValueError('起始小时必须至少为 1，结束小时不小于起始小时，且不得超过 8760。')
     if count > 1 and end_hours == start_hours:
