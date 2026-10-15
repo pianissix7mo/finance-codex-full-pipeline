@@ -86,7 +86,7 @@ class App:
         self.validate_button.pack(side='left')
         queue_header=ttk.Frame(frame);queue_header.grid(row=4,column=0,sticky='ew',pady=(0,px(8)))
         ttk.Label(queue_header,text='视频队列',style='Section.TLabel').pack(side='left')
-        ttk.Label(queue_header,text='1–30 个 ZIP · 渲染完成后启动下一条',style='Muted.TLabel').pack(side='right')
+        ttk.Label(queue_header,text='1–80 个 ZIP · 渲染完成后启动下一条',style='Muted.TLabel').pack(side='right')
         bar=ttk.Frame(frame);bar.grid(row=5,column=0,sticky='w',pady=(0,px(8)))
         for label,command in [('导入 ZIP',self.choose_zip),('删除未开始',lambda:self.queue_action('remove')),('上移',lambda:self.queue_action('move',-1)),('下移',lambda:self.queue_action('move',1)),('清除已结束',lambda:self.queue_action('clear_finished'))]:
             ttk.Button(bar,text=label,command=command).pack(side='left',padx=(0,px(8)))
@@ -474,7 +474,7 @@ class App:
         return copy.deepcopy({'fish':fish,'voice':voice,'channel':channel,'gpu':self.gpu_mode.get(),'visual_theme':visual_theme,'concurrency':count})
     def start(self):
         if self.busy:return
-        if not self.task_queue.tasks:messagebox.showerror('队列','请导入 1–30 个 ZIP。');return
+        if not self.task_queue.tasks:messagebox.showerror('队列','请导入 1–80 个 ZIP。');return
         try:config=self.config()
         except ValueError as exc:messagebox.showerror('配置未完成',str(exc));return
         self.profiles.data['last']={'fish':config['fish']['id'],'channels':config['channel']['id'],'voice':config['voice']['id'],'gpu':config['gpu'],'visual_theme':config['visual_theme']};self.profiles.save()
@@ -616,7 +616,7 @@ def main():
                 # Drive the same multi-file entry point used by file picker and drop.
                 import tempfile
                 temp=Path(tempfile.mkdtemp(prefix='v2-gui-batch-'));paths=[]
-                for i in range(30):
+                for i in range(80):
                     path=temp/f'中文素材{i}.zip';path.write_bytes(b'GUI-only fixture');paths.append(str(path))
                 from unittest.mock import patch
                 # Exercise picker dispatch and the exact registered drop handler.
@@ -628,14 +628,14 @@ def main():
                 app.drop_zips(SimpleNamespace(data=root.tk.call('list',*paths[:5])))
                 drop_rows=len(app.task_view.get_children())
                 batch={}
-                for n in (1,5,30):
+                for n in (1,5,80):
                     app.task_queue.data['tasks']=[];app.task_queue.add(paths[:n]);app.refresh_queue()
                     batch[str(n)]=len(app.task_view.get_children())
                 rejected=False
                 try:app.task_queue.add([paths[0]])
                 except ValueError:rejected=True
                 app.task_queue.data['tasks']=[];app.task_queue.save();app.refresh_queue()
-                Path(smoke_path).write_text(json.dumps({'controls':controls,'primary_actions':[button.cget('text') for button in (app.start_button,app.emergency_button,app.validate_button)],'visible':bool(root.winfo_viewable()),'batch_rows':batch,'reject_31':rejected,'picker_rows':picker_rows,'drop_rows':drop_rows},ensure_ascii=False),encoding='utf-8')
+                Path(smoke_path).write_text(json.dumps({'controls':controls,'primary_actions':[button.cget('text') for button in (app.start_button,app.emergency_button,app.validate_button)],'visible':bool(root.winfo_viewable()),'batch_rows':batch,'reject_81':rejected,'picker_rows':picker_rows,'drop_rows':drop_rows},ensure_ascii=False),encoding='utf-8')
             root.after(500,snapshot)
         root.mainloop()
 

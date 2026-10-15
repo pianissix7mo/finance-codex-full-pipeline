@@ -33,7 +33,7 @@ class TaskQueue:
             temp=self.path.with_suffix('.tmp');temp.write_text(json.dumps(self.data,ensure_ascii=False,indent=2),encoding='utf-8');os.replace(temp,self.path)
     def add(self,paths):
         with self.lock:
-            if len(self.tasks)+len(paths)>30:raise ValueError('一次队列最多 30 个 ZIP。请先清除已结束的任务。')
+            if len(self.tasks)+len(paths)>80:raise ValueError('一次队列最多 80 个 ZIP。请先清除已结束的任务。')
             for path in paths:
                 p=Path(path).resolve()
                 if not p.is_file() or p.suffix.lower()!='.zip':raise ValueError('只能导入已有的 ZIP 文件。')

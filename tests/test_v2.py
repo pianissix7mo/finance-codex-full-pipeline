@@ -52,8 +52,8 @@ class ContractTests(unittest.TestCase):
         for forbidden in ('stage2_plan','def handoff','RENDER_CPU_CREDITS','card_numeric_reviews'):self.assertNotIn(forbidden,text)
 
 class QueueTests(unittest.TestCase):
-    def test_1_5_30_sequential_persistent_no_replay(self):
-        for count in (1,5,30):
+    def test_1_5_80_sequential_persistent_no_replay(self):
+        for count in (1,5,80):
             with tempfile.TemporaryDirectory() as temp:
                 root=Path(temp);paths=[]
                 for i in range(count):p=root/f'{i}.zip';p.write_bytes(b'test');paths.append(p)
@@ -66,7 +66,7 @@ class QueueTests(unittest.TestCase):
                 q.run_all(engine,{},lambda *a:None,threading.Event());self.assertEqual(len(seen),count)
     def test_limit_move_remove_restart(self):
         with tempfile.TemporaryDirectory() as temp:
-            root=Path(temp);p=root/'中文.zip';p.write_bytes(b'x');q=TaskQueue(root);q.add([p]*30)
+            root=Path(temp);p=root/'中文.zip';p.write_bytes(b'x');q=TaskQueue(root);q.add([p]*80)
             with self.assertRaises(ValueError):q.add([p])
             ident=q.tasks[1]['id'];q.move(ident,-1);self.assertEqual(q.tasks[0]['id'],ident);q.remove(ident)
             q.tasks[0]['status']='running';q.save();self.assertEqual(TaskQueue(root).tasks[0]['status'],'blocked');self.assertFalse(hasattr(q,'retry'))
