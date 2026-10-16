@@ -1,7 +1,7 @@
 """V2 ZIP contract: supplied final text and segmentation, verified before Fish."""
 from pathlib import Path
 import re
-from .io import Blocked, digest, read_json, write_json, object_digest, check_image, script, is_narration_heading
+from .io import Blocked, digest, read_json, write_json, object_digest, check_image, script, is_narration_heading, THUMBNAIL_UPLOAD_LIMIT_BYTES
 from .visual_cards import load_visual_cards
 
 
@@ -22,8 +22,8 @@ def load_input(folder, root, validation_dir):
     manifest = file(descriptor.get('fish_manifest'))
     cards = file(descriptor.get('visual_cards'))
     thumb = file(descriptor.get('thumbnail')); check_image(thumb)
-    if thumb.stat().st_size >= 2*1024*1024:
-        raise Blocked('THUMBNAIL_SIZE', 'thumbnail 必须小于 2 MB。')
+    if thumb.stat().st_size > THUMBNAIL_UPLOAD_LIMIT_BYTES:
+        raise Blocked('THUMBNAIL_SIZE', 'thumbnail 不得超过 50 MB（50,000,000 字节）。')
     meta_file = file(descriptor.get('metadata'))
     meta = read_json(meta_file)
     value = meta.get('long') if isinstance(meta, dict) else None

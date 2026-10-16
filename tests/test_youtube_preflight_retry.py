@@ -163,5 +163,44 @@ class YouTubePreflightRetryTests(unittest.TestCase):
             self.session.put.assert_not_called()
 
 
+
+    def test_50mb_thumbnail_boundary_is_consistent_in_zip_and_uploader(self):
+        from PIL import Image
+        from pipeline.contract import load_input
+        from pipeline.io import Blocked, THUMBNAIL_UPLOAD_LIMIT_BYTES
+
+        self.assertEqual(THUMBNAIL_UPLOAD_LIMIT_BYTES, 50_000_000)
+        self.assertEqual(upload.THUMBNAIL_LIMIT, THUMBNAIL_UPLOAD_LIMIT_BYTES)
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            for name in ("original_narration.txt", "fish_manifest.json", "visual_cards.json"):
+                (folder / name).write_text("fixture", encoding="utf-8")
+            descriptor = {
+                "schema_version": 2,
+                "narration": "original_narration.txt",
+                "fish_manifest": "fish_manifest.json",
+                "visual_cards": "visual_cards.json",
+                "thumbnail": "thumbnail.png",
+                "metadata": "metadata.json",
+            }
+            (folder / "finance_input.json").write_text(json.dumps(descriptor), encoding="utf-8")
+            thumbnail = folder / "thumbnail.png"
+            Image.new("RGB", (160, 90)).save(thumbnail)
+
+            # Pillow accepts the trailing bytes, allowing a real image to test
+            # the exact file-size boundary without generating a huge picture.
+            with thumbnail.open("r+b") as stream:
+                stream.truncate(THUMBNAIL_UPLOAD_LIMIT_BYTES)
+            self.assertEqual(upload.prepare_thumbnail(thumbnail), (thumbnail, None))
+            with self.assertRaises(Blocked) as allowed:
+                load_input(folder, ROOT, folder)
+            self.assertEqual(allowed.exception.data["code"], "ZIP_MISSING")
+
+            with thumbnail.open("r+b") as stream:
+                stream.truncate(THUMBNAIL_UPLOAD_LIMIT_BYTES + 1)
+            with self.assertRaises(Blocked) as rejected:
+                load_input(folder, ROOT, folder)
+            self.assertEqual(rejected.exception.data["code"], "THUMBNAIL_SIZE")
+
 if __name__ == "__main__":
     unittest.main()

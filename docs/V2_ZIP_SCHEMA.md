@@ -16,7 +16,7 @@ ZIP 根目录必须包含 `finance_input.json`。所有路径为 ZIP 内相对�
 }
 ```
 
-Scene 按原稿顺序连续编号。背景和缩略图必须为可读 16:9 图片；缩略图小于 2 MB。
+Scene 按原稿顺序连续编号。背景和缩略图必须为可读 16:9 图片；缩略图不得超过 50 MB（50,000,000 字节，符合 YouTube Data API `thumbnails.set` 当前上限）。小于或等于该上限的原始 PNG/JPEG 直接上传，不再按旧 2 MB 限制强制压缩。
 
 原稿 TXT 采用 UTF-8，原始完整标题置于首个非空行；每页包含明确的 `Slide 1｜标题` 等标题。保留原稿全部字节及情绪标签。开头总标题和副标题以及全部 Slide 标题仅在 Manifest 的 `excluded_heading_lines` 中列出，不能进入 TTS 或字幕。正文不能被排除。
 

@@ -8,6 +8,9 @@ import subprocess
 import sys
 from contextlib import contextmanager
 
+# YouTube Data API thumbnails.set upload limit (September 2026): decimal 50 MB.
+THUMBNAIL_UPLOAD_LIMIT_BYTES = 50_000_000
+
 
 class Blocked(Exception):
     def __init__(self, code, message, **details):

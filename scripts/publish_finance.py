@@ -15,8 +15,9 @@ import requests
 
 from pipeline.publish_schedule import normalize_publish_at
 from pipeline.youtube_processing import check_processing_once, UNKNOWN
+from pipeline.io import THUMBNAIL_UPLOAD_LIMIT_BYTES
 
-THUMBNAIL_LIMIT = 1_900_000
+THUMBNAIL_LIMIT = THUMBNAIL_UPLOAD_LIMIT_BYTES
 _DEFINITE_PRE_POST_TRANSPORT_ERRORS = (
     requests.exceptions.ConnectTimeout,
 )
