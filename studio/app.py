@@ -88,8 +88,10 @@ class App:
         ttk.Label(queue_header,text='视频队列',style='Section.TLabel').pack(side='left')
         ttk.Label(queue_header,text='1–80 个 ZIP · 渲染完成后启动下一条',style='Muted.TLabel').pack(side='right')
         bar=ttk.Frame(frame);bar.grid(row=5,column=0,sticky='w',pady=(0,px(8)))
-        for label,command in [('导入 ZIP',self.choose_zip),('删除未开始',lambda:self.queue_action('remove')),('上移',lambda:self.queue_action('move',-1)),('下移',lambda:self.queue_action('move',1)),('清除已结束',lambda:self.queue_action('clear_finished'))]:
-            ttk.Button(bar,text=label,command=command).pack(side='left',padx=(0,px(8)))
+        for label,command in [('导入 ZIP',self.choose_zip),('删除未开始',lambda:self.queue_action('remove')),('删除选中任务',self.delete_selected_task),('上移',lambda:self.queue_action('move',-1)),('下移',lambda:self.queue_action('move',1)),('清除已结束',lambda:self.queue_action('clear_finished'))]:
+            button=ttk.Button(bar,text=label,command=command)
+            button.pack(side='left',padx=(0,px(8)))
+            if label=='删除选中任务':self.delete_task_button=button
         table=ttk.Frame(frame);table.grid(row=6,column=0,sticky='nsew')
         table.columnconfigure(0,weight=1);table.rowconfigure(0,weight=1)
         self.task_view=ttk.Treeview(table,columns=('order','title','status','stage','elapsed','url'),show='headings',height=5)
@@ -193,6 +195,7 @@ class App:
         state='disabled' if self.busy or self.closing else 'normal'
         self.start_button.configure(state=state)
         self.validate_button.configure(state=state)
+        self.delete_task_button.configure(state=state)
         self.purge_mp4_button.configure(state=state)
         self.emergency_button.configure(state='disabled' if self.emergency_cleanup_pending or self.closing else 'normal')
 
@@ -347,6 +350,40 @@ class App:
                 getattr(self.task_queue,method)(selected[0],*args)
             self.refresh_queue()
         except ValueError as exc:messagebox.showerror('队列',str(exc),parent=self.root)
+    def delete_selected_task(self):
+        """Delete exactly one selected queue entry; never cancel a live operation."""
+        if self.busy:
+            return
+        selected=self.task_view.selection()
+        if not selected:
+            messagebox.showinfo('删除任务','请先在视频队列中选中一条任务。',parent=self.root)
+            return
+        task_id=selected[0]
+        with self.task_queue.lock:
+            task=next((dict(t) for t in self.task_queue.tasks if t['id']==task_id),None)
+        if task is None:
+            messagebox.showerror('删除任务','所选任务已不存在，请刷新队列。',parent=self.root)
+            return
+        if task['status'] not in ('queued','completed','failed','blocked'):
+            messagebox.showerror('删除任务','正在制作或 YouTube Processing 中的任务不能删除。',parent=self.root)
+            return
+        caution=('\\n这条任务处于待对账状态，请先确认 Fish Audio 和 YouTube 是否已经执行。'
+                 if task['status']=='blocked' else '')
+        if not messagebox.askyesno(
+                '确认删除选中任务',
+                '只从列表中删除这条任务吗？\\n\\n'
+                +task['title']+'\\n\\n'
+                +'不会删除原始 ZIP、本地视频、缓存文件或 YouTube 已上传视频。'
+                +caution+'\\n删除后不能通过原队列记录恢复。',
+                parent=self.root):
+            return
+        try:
+            self.task_queue.delete_task(task_id)
+        except ValueError as exc:
+            messagebox.showerror('删除任务',str(exc),parent=self.root)
+            return
+        self.refresh_queue()
+
     def emergency_stop_and_clear(self):
         if self.emergency_cleanup_pending:
             return

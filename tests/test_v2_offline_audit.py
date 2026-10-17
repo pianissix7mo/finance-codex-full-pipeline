@@ -51,6 +51,57 @@ class DisplayYearNormalizationRegression(unittest.TestCase):
         )
 
 
+class SingleTaskDeletionRegression(unittest.TestCase):
+    def test_delete_one_terminal_or_queued_record_preserves_other_tasks_and_files(self):
+        from studio.task_queue import TaskQueue
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / 'input.zip'
+            source.write_bytes(b'original')
+            queue = TaskQueue(root)
+            queue.add([source] * 6)
+            ids = [task['id'] for task in queue.tasks]
+            states = ['queued', 'failed', 'completed', 'blocked', 'running', 'processing']
+            for task, state in zip(queue.tasks, states):
+                task['status'] = state
+            queue.save()
+            for ident in ids[:4]:
+                queue.delete_task(ident)
+            self.assertEqual([t['id'] for t in queue.tasks], ids[4:])
+            self.assertEqual([t['id'] for t in TaskQueue(root).tasks], ids[4:])
+            self.assertEqual(source.read_bytes(), b'original')
+            for ident in ids[4:]:
+                with self.assertRaisesRegex(ValueError, '不能删除'):
+                    queue.delete_task(ident)
+            self.assertEqual([t['id'] for t in queue.tasks], ids[4:])
+            with self.assertRaisesRegex(ValueError, '不存在'):
+                queue.delete_task(ids[0])
+
+    def test_ui_deletes_only_confirmed_selected_task(self):
+        from studio.task_queue import TaskQueue
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / 'input.zip'
+            source.write_bytes(b'zip')
+            queue = TaskQueue(root)
+            queue.add([source, source])
+            first, second = [task['id'] for task in queue.tasks]
+            app = App.__new__(App)
+            app.busy = False
+            app.root = Mock()
+            app.task_queue = queue
+            app.task_view = Mock()
+            app.task_view.selection.return_value = (first,)
+            app.refresh_queue = Mock()
+            with patch('studio.app.messagebox.askyesno', return_value=False):
+                app.delete_selected_task()
+            self.assertEqual([t['id'] for t in queue.tasks], [first, second])
+            with patch('studio.app.messagebox.askyesno', return_value=True):
+                app.delete_selected_task()
+            self.assertEqual([t['id'] for t in queue.tasks], [second])
+            app.refresh_queue.assert_called_once_with()
+
+
 class BundleManifestSafety(unittest.TestCase):
     def test_audit_release_branch_is_accepted_without_disabling_hash_validation(self):
         import hashlib

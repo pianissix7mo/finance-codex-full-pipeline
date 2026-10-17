@@ -44,6 +44,17 @@ class TaskQueue:
             task=next(x for x in self.tasks if x['id']==ident)
             if task['status']!='queued':raise ValueError('只能删除尚未开始的任务。')
             self.tasks.remove(task);self.save()
+    def delete_task(self, ident):
+        """Remove only a selected queue record; never delete its ZIP, cache or upload."""
+        with self.lock:
+            task = next((t for t in self.tasks if t['id'] == ident), None)
+            if task is None:
+                raise ValueError('所选任务已不存在，请刷新队列。')
+            if task['status'] not in ('queued', 'completed', 'failed', 'blocked'):
+                raise ValueError('正在制作或 YouTube Processing 中的任务不能删除，请等待完成或先核对结果。')
+            self.tasks.remove(task)
+            self.save()
+
     def clear_finished(self):
         with self.lock:self.data['tasks']=[x for x in self.tasks if x['status'] not in ('completed','failed')];self.save()
     def move(self,ident,offset):
