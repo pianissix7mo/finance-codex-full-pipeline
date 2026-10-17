@@ -367,14 +367,14 @@ class App:
         if task['status'] not in ('queued','completed','failed','blocked'):
             messagebox.showerror('删除任务','正在制作或 YouTube Processing 中的任务不能删除。',parent=self.root)
             return
-        caution=('\\n这条任务处于待对账状态，请先确认 Fish Audio 和 YouTube 是否已经执行。'
+        caution=('\n这条任务处于待对账状态，请先确认 Fish Audio 和 YouTube 是否已经执行。'
                  if task['status']=='blocked' else '')
         if not messagebox.askyesno(
                 '确认删除选中任务',
-                '只从列表中删除这条任务吗？\\n\\n'
-                +task['title']+'\\n\\n'
+                '只从列表中删除这条任务吗？\n\n'
+                +task['title']+'\n\n'
                 +'不会删除原始 ZIP、本地视频、缓存文件或 YouTube 已上传视频。'
-                +caution+'\\n删除后不能通过原队列记录恢复。',
+                +caution+'\n删除后不能通过原队列记录恢复。',
                 parent=self.root):
             return
         try:
