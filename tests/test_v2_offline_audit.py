@@ -34,6 +34,23 @@ def response(code=308, range_value=None):
     return r
 
 
+class DisplayYearNormalizationRegression(unittest.TestCase):
+    def test_stage_7_age_phrase_does_not_raise_value_error(self):
+        from pipeline.display import _normalize_display_text
+        narration = (
+            "普通家长可以先从具体表扬、观察孩子的兴趣、给一点年龄适合的选择开始。"
+            "若攻击、情绪失控或冲突持续严重，影响日常生活，就请专业人员评估。"
+        )
+        self.assertEqual(_normalize_display_text(narration), narration)
+
+    def test_valid_year_and_decimal_year_still_convert(self):
+        from pipeline.display import _normalize_display_text
+        self.assertEqual(
+            _normalize_display_text("二零二六年、三点五年、一点五个"),
+            "2026年、3.5年、1.5个",
+        )
+
+
 class BundleManifestSafety(unittest.TestCase):
     def test_audit_release_branch_is_accepted_without_disabling_hash_validation(self):
         import hashlib

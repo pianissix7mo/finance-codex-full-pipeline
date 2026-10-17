@@ -91,7 +91,11 @@ def _normalize_display_text(text):
     )
 
     def year_repl(match):
-        return _chinese_number_to_ascii(match.group(1)) + match.group(2)
+        try:
+            return _chinese_number_to_ascii(match.group(1)) + match.group(2)
+        except ValueError:
+            # '一点年龄' is prose, not a decimal year. Preserve original text.
+            return match.group(0)
 
     text = re.sub(
         rf'{_CN_EXACT_NUMBER_START}({_CN_NUMBER_RE})(财年|年)',
