@@ -414,6 +414,39 @@ const SceneVisual: React.FC<{scene: Scene; theme: VisualThemeName}> = ({scene, t
   return <>{scene.blocks.map((block, index) => <CardStackBlock key={index} block={block} index={index} theme={theme} />)}</>;
 };
 
+// Style 3: one entire-frame image or silent video, no four-card overlays.
+// Video frames beyond the Fish segment are trimmed. A shorter video is
+// followed by its separately decoded final frame rather than looping it.
+const SlideshowVisual: React.FC<{scene: Scene}> = ({scene}) => {
+  const frame = useCurrentFrame();
+  if (scene.layoutFamily !== 'slideshow') throw new Error('SLIDESHOW_LAYOUT_FAMILY');
+  if (scene.mediaType === 'video') {
+    const playing = Math.min(scene.durationInFrames, Math.max(1, scene.videoFrames ?? 1));
+    if (!scene.freezeImage) throw new Error('SLIDESHOW_FREEZE_MISSING');
+    return (
+      <AbsoluteFill style={{backgroundColor:'#000'}}>
+        <Sequence from={0} durationInFrames={playing}>
+          <OffthreadVideo src={staticFile(scene.background)} muted
+            style={{width:'100%',height:'100%',objectFit:'cover'}} />
+        </Sequence>
+        {playing < scene.durationInFrames && <Sequence from={playing}
+          durationInFrames={scene.durationInFrames - playing}>
+          <Img src={staticFile(scene.freezeImage)}
+            style={{width:'100%',height:'100%',objectFit:'cover'}} />
+        </Sequence>}
+      </AbsoluteFill>
+    );
+  }
+  const progress = Math.max(0, Math.min(1, frame / Math.max(1, scene.durationInFrames - 1)));
+  return <AbsoluteFill style={{backgroundColor:'#000', overflow:'hidden'}}>
+    <Img src={staticFile(scene.background)} style={{
+      width:'100%', height:'100%', objectFit:'cover',
+      transform:`scale(${(1+0.06*progress).toFixed(5)})`,
+      transformOrigin:'center center',
+    }} />
+  </AbsoluteFill>;
+};
+
 const CAPTION_MAX_CHARS = 40;
 const CAPTION_BREAK = /[。！？!?；;，,、：:]/;
 
@@ -516,12 +549,14 @@ export const FinanceVideo: React.FC<VideoJob> = ({audio, scenes, captions, hook,
           durationInFrames={scene.durationInFrames}
         >
           <AbsoluteFill style={{backgroundColor: '#000'}}>
-            <Img
-              className="finance-clean-background"
-              src={staticFile(scene.background)}
-              style={{width: '100%', height: '100%', objectFit: 'contain'}}
-            />
-            <SceneVisual scene={scene} theme={visualTheme} />
+            {visualTheme === 'style3' ? <SlideshowVisual scene={scene} /> : <>
+              <Img
+                className="finance-clean-background"
+                src={staticFile(scene.background)}
+                style={{width: '100%', height: '100%', objectFit: 'contain'}}
+              />
+              <SceneVisual scene={scene} theme={visualTheme} />
+            </>}
           </AbsoluteFill>
         </Sequence>
       ))}
