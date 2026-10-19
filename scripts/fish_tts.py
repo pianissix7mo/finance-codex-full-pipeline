@@ -111,10 +111,13 @@ def request_headers(api_key: str) -> dict:
     }
 
 
-def final_fish_text(text: str, display_text: str | None = None) -> str:
+def final_fish_text(text: str, display_text: str | None = None, *, language: str = 'zh') -> str:
     """One final-boundary text for Fish requests, cache identity and traceability."""
     if _SLIDE_BRACKETED_PREFIX_RE.search(text) or _SLIDE_HEADING_LINE_RE.search(text):
         text = strip_slide_headings(text)
+    # English slideshow voices must not receive Mandarin-expanded digits or units.
+    if language == 'en':
+        return text
     if display_text is not None:
         text = normalize_source_identifier_numbers(text, display_text)
     text = normalize_mixed_tts_text(text)
@@ -123,9 +126,9 @@ def final_fish_text(text: str, display_text: str | None = None) -> str:
     return normalize_spoken_two(text)
 
 
-def request_body(text: str, reference_id: str, *, display_text: str | None = None) -> dict:
+def request_body(text: str, reference_id: str, *, display_text: str | None = None, language: str = 'zh') -> dict:
     return {
-        "text": final_fish_text(text, display_text),
+        "text": final_fish_text(text, display_text, language=language),
         "reference_id": reference_id,
         "format": "mp3",
         "temperature": 0.8,
@@ -136,9 +139,9 @@ def request_body(text: str, reference_id: str, *, display_text: str | None = Non
     }
 
 
-def synthesize(text: str, api_key: str, reference_id: str, *, retry_402: bool, display_text: str | None = None) -> bytes:
+def synthesize(text: str, api_key: str, reference_id: str, *, retry_402: bool, display_text: str | None = None, language: str = 'zh') -> bytes:
     headers = request_headers(api_key)
-    body = request_body(text, reference_id, display_text=display_text)
+    body = request_body(text, reference_id, display_text=display_text, language=language)
     response = requests.post(API_URL, headers=headers, json=body, timeout=(30, 600))
     if retry_402 and response.status_code == 402:
         time.sleep(1)
@@ -149,9 +152,9 @@ def synthesize(text: str, api_key: str, reference_id: str, *, retry_402: bool, d
     return response.content
 
 
-def identity_for(tts_text: str, reference_id: str, *, display_text: str | None = None) -> str:
+def identity_for(tts_text: str, reference_id: str, *, display_text: str | None = None, language: str = 'zh') -> str:
     return hashlib.sha256(json.dumps({
-        "text": request_body(tts_text, reference_id, display_text=display_text)["text"],
+        "text": request_body(tts_text, reference_id, display_text=display_text, language=language)["text"],
         "voice": reference_id,
         "model": MODEL,
         "temperature": 0.8,
@@ -178,13 +181,13 @@ def write_segment(audio: bytes, target: Path, receipt: Path, identity: str) -> f
     return duration
 
 
-def generate_segment(item: dict, api_key: str, reference_id: str) -> None:
+def generate_segment(item: dict, api_key: str, reference_id: str, *, language: str = 'zh') -> None:
     """Retry only a proven pre-connect failure; preserve uncertain pending state."""
     for attempt in range(1, CONNECT_MAX_ATTEMPTS + 1):
         item["pending"].write_text(item["identity"])
         try:
             audio = synthesize(item["tts_text"], api_key, reference_id, retry_402=True,
-                               display_text=item["display_text"])
+                               display_text=item["display_text"], language=language)
             item["duration"] = write_segment(audio, item["target"], item["receipt"], item["identity"])
             item["status"] = "generated"
             item["pending"].unlink(missing_ok=True)
@@ -221,6 +224,7 @@ def main() -> int:
         raise FileNotFoundError(manifest_path)
     data = json.loads(manifest_path.read_text(encoding="utf-8"))
     segments = data.get("segments", [])
+    language = 'en' if data.get('language') == 'en' else 'zh'
     if not segments:
         raise ValueError("manifest must contain at least one segment")
 
@@ -240,7 +244,7 @@ def main() -> int:
         target = out_dir / f"{index + 1:03d}-{segment_id}.mp3"
         receipt = target.with_suffix(".receipt.json")
         pending = target.with_suffix(".pending")
-        identity = identity_for(tts_text, reference_id, display_text=display_text)
+        identity = identity_for(tts_text, reference_id, display_text=display_text, language=language)
         cached = json.loads(receipt.read_text()) if args.resume and receipt.is_file() else None
         if cached and target.is_file() and cached.get("identity") == identity:
             if cached.get("sha256") != hashlib.sha256(target.read_bytes()).hexdigest():
@@ -273,7 +277,7 @@ def main() -> int:
 
     def generate(item):
         started = time.monotonic()
-        generate_segment(item, api_key, reference_id)
+        generate_segment(item, api_key, reference_id, language=language)
         print(
             f"Fish segment complete: {item['segment_id']} elapsed={time.monotonic() - started:.2f}s",
             flush=True,
@@ -315,7 +319,7 @@ def main() -> int:
         rendered.append({
             **item["segment"],
             "id": item["segment_id"],
-            "tts_text": final_fish_text(item["tts_text"], item["display_text"]),
+            "tts_text": final_fish_text(item["tts_text"], item["display_text"], language=language),
             "display_text": item["display_text"],
             "file": str(item["target"]),
             "raw_duration": item["duration"],
