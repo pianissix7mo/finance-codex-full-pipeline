@@ -176,6 +176,50 @@ def _english_integer(value: int) -> str:
     return " ".join(_EN_ONES[int(ch)] for ch in str(value))
 
 
+# Uppercase hyphenated IDs with at least three digits (e.g. a bacterial
+# strain YLGB-1496) are identifiers, not English cardinal quantities.
+# Preserve manuscript/subtitle spellings: this applies only to Fish input.
+_IDENTIFIER_NUMBER_RE = re.compile(
+    r"(?<![A-Za-z0-9])([A-Z]{2,})-(\\d{3,6})(?![A-Za-z0-9])"
+)
+_IDENTIFIER_EN_WORDS = (
+    "zero", "one", "two", "three", "four", "five", "six", "seven",
+    "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen",
+    "fifteen", "sixteen", "seventeen", "eighteen", "nineteen",
+    "twenty", "thirty", "forty", "fifty", "sixty", "seventy",
+    "eighty", "ninety", "hundred", "thousand", "million", "and",
+)
+_IDENTIFIER_EN_WORD = r"(?:" + "|".join(
+    sorted(_IDENTIFIER_EN_WORDS, key=len, reverse=True)
+) + r")(?![A-Za-z])"
+
+
+def normalize_source_identifier_numbers(text: str, display_text: str) -> str:
+    """Fix upstream English-expanded ID digits using authoritative display text.
+
+    Only rewrite an English number-word sequence when the original has one
+    unambiguous numeric suffix for that identifier prefix. This avoids
+    mistaking ordinary English prose or multiple distinct codes for an ID.
+    """
+    codes: dict[str, set[str]] = {}
+    for match in _IDENTIFIER_NUMBER_RE.finditer(display_text):
+        codes.setdefault(match.group(1), set()).add(match.group(2))
+    for prefix, values in codes.items():
+        if len(values) != 1:
+            continue
+        digits = next(iter(values))
+        spoken = prefix + " " + _number_to_chinese(digits, digit_by_digit=True)
+        pattern = re.compile(
+            rf"(?<![A-Za-z0-9]){re.escape(prefix)}"
+            rf"(?:[ \\t]*-[ \\t]*|[ \\t]+)"
+            rf"{_IDENTIFIER_EN_WORD}(?:[ \\t-]+{_IDENTIFIER_EN_WORD})*"
+            rf"(?![A-Za-z0-9])",
+            re.I,
+        )
+        text = pattern.sub(lambda _: spoken, text)
+    return text
+
+
 def _english_number(raw: str) -> str:
     if "." in raw:
         whole, fraction = raw.split(".", 1)
@@ -279,6 +323,11 @@ def normalize_mixed_tts_text(text: str) -> str:
     """Normalize every Fish-bound mixed numeric/ASCII token without changing display text."""
     text = normalize_big_o_formulas(text)
     text = normalize_simple_integer_powers(text)
+    # ID numbers are spoken digit-by-digit in Mandarin (YLGB-1496 -> YLGB 一四九六).
+    text = _IDENTIFIER_NUMBER_RE.sub(
+        lambda m: m.group(1) + " " + _number_to_chinese(m.group(2), digit_by_digit=True),
+        text,
+    )
     # English-only exceptions first.
     text = re.sub(r"(?<=[A-Za-z])2(?=[A-Za-z])", "to", text)
     text = re.sub(
