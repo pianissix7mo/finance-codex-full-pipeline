@@ -11,7 +11,7 @@ import subprocess
 
 from PIL import Image, ImageOps
 
-from .io import Blocked, digest, object_digest, read_json, write_json
+from .io import Blocked, check_image, digest, object_digest, read_json, write_json
 
 MEDIA_EXTENSIONS = {'.png', '.jpg', '.jpeg', '.webp', '.mp4'}
 VIDEO_EXTENSIONS = {'.mp4'}
@@ -175,11 +175,12 @@ def load_slideshow_input(folder, root, validation_dir):
     else:
         metadata = {'long':{'title':title, 'description':title}}
     thumbnails = [p for p in folder.rglob('*') if p.is_file()
-                  and p.stem.casefold() == 'thumbnail' and p.suffix.lower() in {'.png','.jpg','.jpeg','.webp'}]
+                  and p.stem.casefold() == 'thumbnail' and p.suffix.lower() in {'.png','.jpg','.jpeg'}]
     if len(thumbnails) > 1:
         raise Blocked('SLIDESHOW_THUMBNAIL', '缩略图只能有一张')
     thumbnail = thumbnails[0] if thumbnails else _thumbnail(sources[1], job/'generated-thumbnail.jpg')
     _image_valid(thumbnail)
+    check_image(thumbnail)
     if thumbnail.stat().st_size > 50_000_000:
         raise Blocked('SLIDESHOW_THUMBNAIL', '缩略图不能超过 50 MB')
     originals = [narration, *sources.values(), *metadata_files, *thumbnails]
