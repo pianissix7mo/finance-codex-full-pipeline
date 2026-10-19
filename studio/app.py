@@ -56,15 +56,13 @@ class App:
             slot=ttk.Frame(settings,style='Panel.TFrame')
             slot.grid(row=0,column=column,sticky='ew',padx=(0,px(16) if column<2 else 0))
             slot.columnconfigure(0,weight=1);slots.append(slot)
-        self.account=self.selector(slots[0],0,'Fish Audio 账号',self.manage_fish)
-        self.voice=self.selector(slots[1],0,'配音声音',self.manage_voice)
-        self.channel=self.selector(slots[2],0,'YouTube 频道',self.manage_youtube)
-        self.account.bind('<<ComboboxSelected>>',lambda e:self.refresh_voices())
+        self.account=self.selector(slots[0],0,'Fish Audio 配音配置（API + 声音）',self.manage_fish)
+        self.channel=self.selector(slots[1],0,'YouTube 频道',self.manage_youtube)
         # Keep the user's CURRENT channel selection, not the last uploaded channel.
         self.channel.bind('<<ComboboxSelected>>',lambda e:self.remember_channel())
         self.visual_theme=self.selector(slots[0],3,'视频视觉风格')
-        self.visual_theme['values']=['科技感','写实感']
-        self.visual_theme.set('写实感' if self.profiles.data['last'].get('visual_theme')=='style2' else '科技感')
+        self.visual_theme['values']=['科技感','写实感','图片类（英文）']
+        self.visual_theme.set({'style1':'科技感','style2':'写实感','style3':'图片类（英文）'}.get(self.profiles.data['last'].get('visual_theme'),'科技感'))
         self.gpu_mode=self.selector(slots[1],3,'GPU 加速')
         self.gpu_mode['values']=['Auto','GPU Preferred','CPU Only'];self.gpu_mode.set('Auto')
         self.concurrency=self.selector(slots[2],3,'渲染并发')
@@ -303,15 +301,9 @@ class App:
             elif kind=='channels':
                 self._selected_channel_id=None
                 box.set('')
-        self.refresh_voices()
+
         if not self.busy:
             self.gpu_mode.set(last.get('gpu',self.gpu_mode.get()))
-    def refresh_voices(self):
-        try: account=self.selection('fish',self.account)
-        except ValueError: self.voices=[];self.voice['values']=[];self.voice.set('');return
-        self.voices=[x for x in self.profiles.data['voices'] if x['account']==account['id']]
-        self.voice['values']=[x['name'] for x in self.voices];self.voice.set('')
-        if self.voices: self.voice.current(next((i for i,x in enumerate(self.voices) if x['id']==self.profiles.data['last'].get('voice')),0))
     def refresh_queue(self):
         # Workers mutate dictionaries under the same lock; paint a stable snapshot.
         with self.task_queue.lock:tasks=[dict(t) for t in self.task_queue.tasks]
@@ -502,19 +494,18 @@ class App:
         window.grab_set()
     def config(self):
         fish=self.selection('fish',self.account);channel=self.selection('channels',self.channel)
-        if self.voice.current()<0:raise ValueError('请选择声音。')
-        voice=self.voices[self.voice.current()]
         # Auto is a bounded starting point, not a benchmark result for the user's machine.
         count=min(8,max(1,(os.cpu_count() or 4)//2)) if self.concurrency.get()=='Auto' else int(self.concurrency.get())
-        visual_theme={'科技感':'style1','写实感':'style2'}.get(self.visual_theme.get())
+        visual_theme={'科技感':'style1','写实感':'style2','图片类（英文）':'style3'}.get(self.visual_theme.get())
         if visual_theme is None:raise ValueError('请选择有效的视频视觉风格。')
-        return copy.deepcopy({'fish':fish,'voice':voice,'channel':channel,'gpu':self.gpu_mode.get(),'visual_theme':visual_theme,'concurrency':count})
+        if not fish.get('reference'):raise ValueError('此 Fish 配置缺少声音 Reference ID，请在管理中补齐。')
+        return copy.deepcopy({'fish':fish,'voice':{'reference':fish.get('reference','')},'channel':channel,'gpu':self.gpu_mode.get(),'visual_theme':visual_theme,'concurrency':count})
     def start(self):
         if self.busy:return
         if not self.task_queue.tasks:messagebox.showerror('队列','请导入 1–80 个 ZIP。');return
         try:config=self.config()
         except ValueError as exc:messagebox.showerror('配置未完成',str(exc));return
-        self.profiles.data['last']={'fish':config['fish']['id'],'channels':config['channel']['id'],'voice':config['voice']['id'],'gpu':config['gpu'],'visual_theme':config['visual_theme']};self.profiles.save()
+        self.profiles.data['last']={'fish':config['fish']['id'],'channels':config['channel']['id'],'gpu':config['gpu'],'visual_theme':config['visual_theme']};self.profiles.save()
         self.stop_event.clear();self.worker(lambda:self.task_queue.run_all(self.engine,config,self.emit,self.stop_event))
     def validate_zip(self):
         paths=[t['zip'] for t in self.task_queue.tasks if t['status']=='queued']
@@ -540,37 +531,37 @@ class App:
         bar=ttk.Frame(win);bar.pack(pady=8)
         return win,bar,chosen,refill
     def manage_fish(self):
-        win,bar,chosen,refill=self.manager('Fish API 账号管理','fish')
+        win,bar,chosen,refill=self.manager('Fish Audio 配音配置（一个 API 对应一个声音）','fish')
         def edit(existing=None):
-            name=simpledialog.askstring('账号名称','自定义账号名称',initialvalue=existing['name'] if existing else '',parent=win)
-            if not name:return
-            key=simpledialog.askstring('API Key','输入 API Key（掩码显示）',show='*',parent=win)
-            if not key:return
-            self.profiles.fish(name,key,existing['id'] if existing else None);refill()
+            name=simpledialog.askstring('配置名称','配置名称（例如 Finance EN）',
+                initialvalue=existing['name'] if existing else '',parent=win)
+            if name is None or not name.strip():return
+            reference=simpledialog.askstring('声音 Reference ID','Fish Audio Voice Reference ID',
+                initialvalue=existing.get('reference','') if existing else '',parent=win)
+            if reference is None or not reference.strip():return
+            key=simpledialog.askstring('Fish API Key',
+                'Fish API Key（修改配置时留空即沿用原 Key）' if existing else 'Fish API Key',
+                show='*',parent=win)
+            if key is None:return
+            try:
+                record=self.profiles.fish_pair(name,reference,key or None,
+                                               existing['id'] if existing else None)
+                self.profiles.data['last']['fish']=record['id']
+                self.profiles.save()
+                refill()
+            except ValueError as exc:
+                messagebox.showerror('Fish 配置',str(exc),parent=win)
         def test():
             record=chosen()
             if record:
                 from .accounts import test_fish
                 self.worker(lambda:self.emit('status',test_fish(self.profiles.vault.get(record['secret']))))
-        ttk.Button(bar,text='添加',command=edit).pack(side='left',padx=4)
-        ttk.Button(bar,text='修改名称 / Key',command=lambda:edit(chosen()) if chosen() else None).pack(side='left',padx=4)
+        ttk.Button(bar,text='添加 API + 声音',command=edit).pack(side='left',padx=4)
+        ttk.Button(bar,text='修改配置',command=lambda:edit(chosen()) if chosen() else None).pack(side='left',padx=4)
         ttk.Button(bar,text='测试连接（不合成）',command=test).pack(side='left',padx=4)
         ttk.Button(bar,text='删除',command=lambda:self.remove('fish',chosen(),refill)).pack(side='left',padx=4)
+        ttk.Label(win,text='每条配置同时保存 API Key 和 Voice Reference ID；修改时留空 Key 可保留旧凭据。').pack(pady=6)
         refill()
-    def manage_voice(self):
-        win,bar,chosen,refill=self.manager('声音管理','voices')
-        def edit(existing=None):
-            try:account=self.selection('fish',self.account)
-            except ValueError as exc:messagebox.showerror('账号',str(exc));return
-            name=simpledialog.askstring('声音名称','声音名称',initialvalue=existing['name'] if existing else '',parent=win)
-            if not name:return
-            ref=simpledialog.askstring('Reference ID','Fish Audio Reference ID',initialvalue=existing['reference'] if existing else '',parent=win)
-            if not ref:return
-            record={'id':existing['id'] if existing else uuid.uuid4().hex,'name':name,'reference':ref.strip(),'account':existing['account'] if existing else account['id']}
-            self.profiles.data['voices']=[x for x in self.profiles.data['voices'] if x['id']!=record['id']]+[record];self.profiles.save();refill()
-        ttk.Button(bar,text='添加到首页所选账号',command=edit).pack(side='left',padx=4)
-        ttk.Button(bar,text='修改',command=lambda:edit(chosen()) if chosen() else None).pack(side='left',padx=4)
-        ttk.Button(bar,text='删除',command=lambda:self.remove('voices',chosen(),refill)).pack(side='left',padx=4);refill()
     def remove(self,kind,record,refill):
         if record and messagebox.askokcancel('删除配置','删除此配置？已开始任务仍使用冻结配置。'):
             self.profiles.delete(kind,record['id']);refill()
