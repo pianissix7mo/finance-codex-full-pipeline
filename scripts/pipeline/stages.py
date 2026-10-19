@@ -25,6 +25,51 @@ def bind_visual_cards(ctx):
     return [target, *backgrounds(ctx)]
 
 
+def bind_slideshow(ctx):
+    """Copy verified visual media and extract an exact last frame for video holds.
+
+    The original MP4 audio track is never sent to Remotion output; render uses
+    OffthreadVideo(muted). Source hashes are checked before every copy.
+    """
+    import subprocess
+    plates, outputs = [], []
+    for scene in ctx['input']['scenes']:
+        source = Path(scene['path'])
+        if digest(source) != scene['sha256']:
+            raise Blocked('SLIDESHOW_STALE', '图片类素材在输入验证后发生变化')
+        dest = ctx['public'] / (scene['id'] + source.suffix.lower())
+        shutil.copyfile(source, dest)
+        outputs.append(dest)
+        plate = {
+            'id':scene['id'],
+            'background':dest.relative_to(ctx['root']/'public').as_posix(),
+            'media_type':scene['media_type'],
+            'media_duration':scene['media_duration'],
+        }
+        if scene['media_type'] == 'video':
+            frame = ctx['public'] / (scene['id'] + '-last.jpg')
+            # Seek near the file's end, reverse only the short remaining tail,
+            # and save the last decodable frame (no looping or slowed playback).
+            offset = max(0.0, float(scene['media_duration']) - 0.7)
+            try:
+                subprocess.run([
+                    'ffmpeg', '-hide_banner', '-loglevel', 'error', '-nostdin',
+                    '-y', '-ss', f'{offset:.6f}', '-i', str(source),
+                    '-map', '0:v:0', '-an', '-vf', 'reverse',
+                    '-frames:v', '1', '-q:v', '2', str(frame),
+                ], check=True, capture_output=True, timeout=180)
+                check_image(frame)
+            except (OSError, subprocess.SubprocessError) as exc:
+                raise Blocked('SLIDESHOW_LAST_FRAME',
+                              '无法提取视频最后一帧：'+source.name) from exc
+            plate['freeze'] = frame.relative_to(ctx['root']/'public').as_posix()
+            outputs.append(frame)
+        plates.append(plate)
+    target = ctx['job']/'backgrounds.json'
+    write_json(target,plates,compact=True)
+    return [target, *outputs]
+
+
 def backgrounds(ctx):
     results, paths = [], []
     for scene in ctx['input']['scenes']:
@@ -220,7 +265,7 @@ def execute_stage(number, ctx):
             raise Blocked('VOICE_SPEED_STATE_MISMATCH', 'Final timing must use the exact persisted per-video speed in its frozen speed range')
         return [audio,timing,speed_state]
     if number == 6:
-        return bind_visual_cards(ctx)
+        return bind_slideshow(ctx) if ctx['input'].get('mode') == 'slideshow' else bind_visual_cards(ctx)
     if number == 7:
         return prepare_remotion(ctx)
     if number == 8:
