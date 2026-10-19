@@ -153,7 +153,7 @@ def load_slideshow_input(folder, root, validation_dir):
                        'media_type':media_type, 'media_duration':duration})
     manifest = {
         'schema_version':3, 'source_sha256':digest(narration),
-        'closing_appended':False, 'mode':'slideshow',
+        'closing_appended':False, 'mode':'slideshow', 'language':'en',
         'segments':segments,
     }
     manifest_path = job/'manifest.json'
