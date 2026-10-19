@@ -514,7 +514,7 @@ class App:
             root=prepare_runtime(self.directory)
             for path in paths:
                 self.engine.require_active()
-                self.engine.validate(root,{'zip':path},os.environ.copy())
+                self.engine.validate(root,{'zip':path,'visual_theme':{'科技感':'style1','写实感':'style2','图片类（英文）':'style3'}[self.visual_theme.get()]},os.environ.copy())
                 self.emit('log',Path(path).stem+'：完整输入验证通过')
             self.emit('status','全部 ZIP 已验证；未调用 Fish 或 YouTube。')
         self.worker(run)
