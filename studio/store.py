@@ -68,6 +68,7 @@ class Profiles:
         """Atomically store one API credential and its single Fish voice reference."""
         name = str(name).strip()
         reference = str(reference).strip()
+        key = str(key or '').strip()
         if not name or not reference:
             raise ValueError('配置名称和声音 Reference ID 都不能为空。')
         existing = next((x for x in self.data['fish'] if x['id'] == profile), None)
