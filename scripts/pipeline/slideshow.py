@@ -1,0 +1,196 @@
+"""English slideshow ZIP: original narration + one numbered image/video per Slide.
+
+This mode is explicitly selected by the Studio's style3 choice. The existing
+four-beat finance ZIP contract is never relaxed for style1/style2.
+"""
+import json
+import math
+from pathlib import Path
+import re
+import subprocess
+
+from PIL import Image, ImageOps
+
+from .io import Blocked, digest, object_digest, read_json, write_json
+
+MEDIA_EXTENSIONS = {'.png', '.jpg', '.jpeg', '.webp', '.mp4'}
+VIDEO_EXTENSIONS = {'.mp4'}
+SLIDE_HEADING = re.compile(
+    r'^\s*#{0,6}\s*(?:【|\[)?\s*(?:Slide|Scene)\s*(\d+)'
+    r'(?:\s*[｜|:：\-–—]\s*.*|\s*[】\]]\s*|\s*)$', re.I,
+)
+MEDIA_NAME = re.compile(
+    r'^(?:slide|scene)[-_ ]*0*([1-9]\d*)(?:[-_ ][^.]*)?\.(png|jpg|jpeg|webp|mp4)$',
+    re.I,
+)
+FISH_TAG = re.compile(r'\[[A-Za-z_-]+\]')
+
+
+def _video_duration(source: Path) -> float:
+    try:
+        result = subprocess.run(
+            ['ffprobe', '-v', 'error', '-show_streams', '-show_format',
+             '-of', 'json', str(source)],
+            check=True, capture_output=True, text=True, timeout=90,
+        )
+        probe = json.loads(result.stdout)
+        streams = [s for s in probe.get('streams', []) if s.get('codec_type') == 'video']
+        if len(streams) != 1:
+            raise ValueError('expected exactly one video stream')
+        video = streams[0]
+        if int(video.get('width', 0)) <= 0 or int(video.get('height', 0)) <= 0:
+            raise ValueError('invalid video dimensions')
+        durations = [float(x) for x in (
+            video.get('duration'), probe.get('format', {}).get('duration'),
+        ) if x is not None]
+        durations = [d for d in durations if math.isfinite(d) and d > 0]
+        if not durations or max(durations) > 7200:
+            raise ValueError('video duration must be positive and <= 2h')
+        return min(durations)
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        raise Blocked('SLIDESHOW_VIDEO', '图片类素材视频无法解析或格式不合格：' + source.name) from exc
+
+
+def _image_valid(path: Path) -> None:
+    try:
+        with Image.open(path) as img:
+            if img.width < 80 or img.height < 80:
+                raise ValueError('image too small')
+            img.verify()
+    except (OSError, ValueError, SyntaxError) as exc:
+        raise Blocked('SLIDESHOW_IMAGE', '图片类素材损坏或尺寸太小：' + path.name) from exc
+
+
+def _thumbnail(path: Path, target: Path) -> Path:
+    try:
+        if path.suffix.lower() in VIDEO_EXTENSIONS:
+            subprocess.run([
+                'ffmpeg', '-nostdin', '-y', '-v', 'error', '-i', str(path),
+                '-map', '0:v:0', '-frames:v', '1', '-vf',
+                'scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720',
+                str(target),
+            ], check=True, capture_output=True, timeout=120)
+        else:
+            with Image.open(path) as source:
+                image = ImageOps.fit(source.convert('RGB'), (1280, 720))
+                image.save(target, format='JPEG', quality=90)
+        _image_valid(target)
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        raise Blocked('SLIDESHOW_THUMBNAIL', '无法从第一张图片或视频生成缩略图') from exc
+    return target
+
+
+def load_slideshow_input(folder, root, validation_dir):
+    folder = Path(folder).resolve()
+    job = Path(validation_dir).resolve()
+    job.mkdir(parents=True, exist_ok=True)
+    narration_candidates = [
+        p for p in folder.rglob('*')
+        if p.is_file() and p.name.casefold() in ('original_narration.txt', 'narration.txt')
+    ]
+    if len(narration_candidates) != 1:
+        raise Blocked('SLIDESHOW_NARRATION',
+                      '图片类 ZIP 必须包含唯一的 original_narration.txt 或 narration.txt')
+    narration = narration_candidates[0]
+    try:
+        lines = narration.read_text(encoding='utf-8-sig').splitlines()
+    except UnicodeError as exc:
+        raise Blocked('SLIDESHOW_NARRATION', '英文口播稿必须使用 UTF-8') from exc
+    title_index = next((i for i, line in enumerate(lines) if line.strip()), None)
+    if title_index is None:
+        raise Blocked('SLIDESHOW_NARRATION', '英文口播稿为空')
+    title = lines[title_index].strip().lstrip('#').strip()
+    if not title or len(title) > 100 or SLIDE_HEADING.match(lines[title_index]):
+        raise Blocked('SLIDESHOW_TITLE', '第一非空行必须是最多 100 字符的英文视频主标题')
+    if any(re.search(r'(?i)\bHOOK\b', line) and re.match(r'^\s*(?:#+\s*)?[【\[]?\s*HOOK', line)
+           for line in lines):
+        raise Blocked('SLIDESHOW_HOOK', '图片类不使用独立 HOOK')
+    headings = [(i, int(match.group(1)))
+                for i, line in enumerate(lines) if (match := SLIDE_HEADING.match(line))]
+    if not headings or [num for _, num in headings] != list(range(1, len(headings) + 1)):
+        raise Blocked('SLIDESHOW_SCENES', '英文稿必须包含连续编号的 Slide 1、Slide 2……标题')
+    if any(line.strip() and not re.fullmatch(r'\s*[-*_]{3,}\s*', line)
+           for line in lines[title_index + 1:headings[0][0]]):
+        raise Blocked('SLIDESHOW_PRELUDE', '标题与 Slide 1 之间不能有未归属的口播（本模式无 HOOK）')
+    sources = {}
+    for p in folder.rglob('*'):
+        if not p.is_file() or p.suffix.lower() not in MEDIA_EXTENSIONS:
+            continue
+        match = MEDIA_NAME.fullmatch(p.name)
+        if not match:
+            if p.stem.casefold() == 'thumbnail':
+                continue
+            raise Blocked('SLIDESHOW_MEDIA_NAME', '图片类素材请使用 slide1.png、slide2.mp4 等命名：' + p.name)
+        number = int(match.group(1))
+        if number in sources:
+            raise Blocked('SLIDESHOW_MEDIA_DUPLICATE', f'Slide {number} 有多份素材，请每页只保留一份')
+        sources[number] = p.resolve()
+    if set(sources) != set(range(1, len(headings) + 1)):
+        raise Blocked('SLIDESHOW_MEDIA_COUNT', '每个 Slide 必须对应一张图片或一个 MP4 视频，不得缺少或多出',
+                      expected=len(headings), actual=sorted(sources))
+    segments = []
+    scenes = []
+    for index, (start, number) in enumerate(headings):
+        end = headings[index + 1][0] if index + 1 < len(headings) else len(lines)
+        body = '\n'.join(lines[start + 1:end]).strip()
+        if not body or not FISH_TAG.sub('', body).strip():
+            raise Blocked('SLIDESHOW_BODY', f'Slide {number} 没有可配音正文')
+        if any(SLIDE_HEADING.match(line) for line in body.splitlines()):
+            raise Blocked('SLIDESHOW_BODY', f'Slide {number} 正文中包含标题')
+        scene_id = f'scene-{number:03d}'
+        segments.append({'id':f'seg-{number:03d}', 'scene_id':scene_id,
+                         'display_text':FISH_TAG.sub('', body), 'tts_text':body,
+                         'tts_replacements':[]})
+        source = sources[number]
+        if source.suffix.lower() in VIDEO_EXTENSIONS:
+            duration = _video_duration(source)
+            media_type = 'video'
+        else:
+            _image_valid(source)
+            duration = None
+            media_type = 'image'
+        scenes.append({'id':scene_id, 'path':str(source), 'sha256':digest(source),
+                       'media_type':media_type, 'media_duration':duration})
+    manifest = {
+        'schema_version':3, 'source_sha256':digest(narration),
+        'closing_appended':False, 'mode':'slideshow',
+        'segments':segments,
+    }
+    manifest_path = job/'manifest.json'
+    write_json(manifest_path, manifest, compact=True)
+    write_json(job/'manifest-validation.json',
+               {'ok':True, 'mode':'slideshow', 'segments':len(segments),
+                'manifest_sha256':digest(manifest_path)}, compact=True)
+    metadata_files = [p for p in folder.rglob('metadata.json') if p.is_file()]
+    if len(metadata_files) > 1:
+        raise Blocked('SLIDESHOW_METADATA', 'metadata.json 只能有一个')
+    if metadata_files:
+        supplied = read_json(metadata_files[0])
+        info = supplied.get('long') if isinstance(supplied, dict) else None
+        if not isinstance(info, dict) or not isinstance(info.get('title'), str) or not isinstance(info.get('description'), str):
+            raise Blocked('SLIDESHOW_METADATA', 'metadata.json 需要 long.title 和 long.description')
+        if not 1 <= len(info['title']) <= 100 or len(info['description']) > 5000:
+            raise Blocked('SLIDESHOW_METADATA', 'YouTube 标题或描述超出长度上限')
+        metadata = {'long':{'title':info['title'], 'description':info['description']}}
+    else:
+        metadata = {'long':{'title':title, 'description':title}}
+    thumbnails = [p for p in folder.rglob('*') if p.is_file()
+                  and p.stem.casefold() == 'thumbnail' and p.suffix.lower() in {'.png','.jpg','.jpeg','.webp'}]
+    if len(thumbnails) > 1:
+        raise Blocked('SLIDESHOW_THUMBNAIL', '缩略图只能有一张')
+    thumbnail = thumbnails[0] if thumbnails else _thumbnail(sources[1], job/'generated-thumbnail.jpg')
+    _image_valid(thumbnail)
+    if thumbnail.stat().st_size > 50_000_000:
+        raise Blocked('SLIDESHOW_THUMBNAIL', '缩略图不能超过 50 MB')
+    originals = [narration, *sources.values(), *metadata_files, *thumbnails]
+    identities = {str(path):digest(path) for path in originals}
+    result = {
+        'mode':'slideshow',
+        'narration':str(narration), 'narration_sha256':digest(narration),
+        'fish_manifest':{'path':str(manifest_path), 'sha256':digest(manifest_path)},
+        'scenes':scenes, 'thumbnail':{'path':str(thumbnail),'sha256':digest(thumbnail)},
+        'provided_metadata':metadata, 'identities':identities,
+    }
+    result['input_fingerprint'] = object_digest(result)
+    result['job_id'] = result['input_fingerprint'][:20]
+    return result
