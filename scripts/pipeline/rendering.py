@@ -69,7 +69,58 @@ def _extend_hook_last_frame(source_hook, target, required_frames):
     return target
 
 
+def prepare_slideshow_remotion(ctx):
+    """Create one image/video-only Remotion scene per English Fish segment."""
+    timing = read_json(ctx['job']/'final-timing.json')
+    plates = read_json(ctx['job']/'backgrounds.json')
+    segments = timing['segments']
+    if len(segments) != len(plates) or any(
+        seg.get('scene_id') != plate['id'] for seg, plate in zip(segments,plates)
+    ):
+        raise Blocked('SLIDESHOW_TIMING', '每个 Slide 必须对应唯一、按顺序排列的 Fish 配音段')
+    duration = math.ceil(float(timing['final_duration']) * 30)
+    if duration <= 0:
+        raise Blocked('SLIDESHOW_TIMING', '配音时长必须大于零')
+    scenes, captions = [], []
+    starts = [0] + [round(seg['final_start']*30) for seg in segments[1:]]
+    ends = starts[1:] + [duration]
+    for index,(plate,seg,start,end) in enumerate(zip(plates,segments,starts,ends)):
+        scene_frames = end-start
+        if scene_frames <= 0:
+            raise Blocked('SLIDESHOW_TIMING', f'Slide {index+1} 配音不足一帧')
+        entry = {
+            'background':plate['background'],
+            'startFrame':start,
+            'durationInFrames':scene_frames,
+            'blocks':[],
+            'layoutFamily':'slideshow',
+            'layoutVariant':'full_screen',
+            'motionFamily':'slow_zoom',
+            'mediaType':plate['media_type'],
+        }
+        if plate['media_type'] == 'video':
+            source_frames = max(1,math.floor(float(plate['media_duration'])*30)-1)
+            entry['videoFrames'] = min(scene_frames,source_frames)
+            entry['freezeImage'] = plate['freeze']
+        scenes.append(entry)
+        captions.append({
+            'text':str(seg['display_text']),
+            'startFrame':round(seg['final_start']*30),
+            'endFrame':round(seg['final_end']*30),
+        })
+    target=ctx['job']/'remotion-job.json'
+    props={
+        'visualTheme':'style3',
+        'audio':(ctx['public']/'final-voice.m4a').relative_to(ctx['root']/'public').as_posix(),
+        'durationInFrames':duration, 'scenes':scenes, 'captions':captions,
+    }
+    write_json(target,props,compact=True)
+    return [target]
+
+
 def prepare_remotion(ctx):
+    if ctx['input'].get('mode') == 'slideshow':
+        return prepare_slideshow_remotion(ctx)
     timing = read_json(ctx['job'] / 'final-timing.json')
     plates = read_json(ctx['job'] / 'backgrounds.json')
     plan = read_json(ctx['job'] / 'bound-cards.json')
