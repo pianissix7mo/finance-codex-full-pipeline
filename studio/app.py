@@ -290,7 +290,7 @@ class App:
         last=self.profiles.data['last']
         for kind,box in [('fish',self.account),('channels',self.channel)]:
             old=box.current();items=self.profiles.data[kind]
-            box['values']=[x['name'] if kind=='fish' else x['name']+' | '+x['channel_id']+' | '+x['status'] for x in items]
+            box['values']=[(x['name'] + (' — ' + x.get('voice_name','') if x.get('voice_name') and x['name'] != x['voice_name'] else '')) if kind=='fish' else x['name']+' | '+x['channel_id']+' | '+x['status'] for x in items]
             if items:
                 preferred=getattr(self,'_selected_channel_id',None) if kind=='channels' else None
                 index=next((i for i,x in enumerate(items) if x['id']==preferred),None)
