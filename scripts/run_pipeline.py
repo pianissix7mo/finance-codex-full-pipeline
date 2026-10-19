@@ -42,11 +42,12 @@ def execute(args):
             cleanup_completed(job,public,state_path,state)
             emit('PIPELINE_FINAL_STATUS',**state['result']);return 0
         if not state:
-            inputs=load_input(args.input_dir,ROOT,job)
+            theme=os.getenv('FINANCE_VISUAL_THEME','style1')
+            inputs=load_input(args.input_dir,ROOT,job,visual_theme=theme)
             from pipeline.publish_schedule import normalize_publish_at
             target=normalize_publish_at(args.publish_at) if args.publish_at else None
             theme=os.getenv('FINANCE_VISUAL_THEME','style1')
-            if theme not in ('style1','style2'):
+            if theme not in ('style1','style2','style3'):
                 raise Blocked('VISUAL_THEME','Unknown visual style')
             state={'version':2,'run_id':run_id,'inputs':inputs,'publish_at':target,'render_concurrency':int(os.getenv('FINANCE_RENDER_CONCURRENCY','8')),'visual_theme':theme,'stages':{}}
             write_json(state_path,state)
