@@ -409,11 +409,10 @@ class QueueAndGuiEfficiency(unittest.TestCase):
         self.assertEqual(app.logs.insert.call_args.args[1].count('line'),30)
 
     def test_style_ids_remain_frozen_and_frame_progress_uses_render_counts(self):
-        app=App.__new__(App);app.selection=lambda kind,box:{'id':kind}
-        app.account=app.channel=None;app.voice=Mock();app.voice.current.return_value=0
-        app.voices=[{'id':'voice'}];app.concurrency=Mock();app.concurrency.get.return_value='4'
+        app=App.__new__(App);app.selection=lambda kind,box:({'id':kind,'reference':'test-voice'} if kind=='fish' else {'id':kind})
+        app.account=app.channel=None;app.concurrency=Mock();app.concurrency.get.return_value='4'
         app.gpu_mode=Mock();app.gpu_mode.get.return_value='Auto';app.visual_theme=Mock()
-        for label,ident in (('科技感','style1'),('写实感','style2')):
+        for label,ident in (('科技感','style1'),('写实感','style2'),('图片类（英文）','style3')):
             app.visual_theme.get.return_value=label;self.assertEqual(app.config()['visual_theme'],ident)
         from pipeline import rendering
         with tempfile.TemporaryDirectory() as temp:
