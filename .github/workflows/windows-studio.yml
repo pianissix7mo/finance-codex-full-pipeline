@@ -31,6 +31,7 @@ jobs:
       - name: Run V2 queue, upload, and processing safety checks
         if: ${{ !contains(github.event.head_commit.message, '[build-only]') }}
         run: |
+          python -m unittest discover -s tests -p test_tts_normalization.py -v
           python -m unittest discover -s tests -p test_v2_cache_regression.py -v
           python -m unittest discover -s tests -p test_v2_async_processing.py -v
           python -m unittest discover -s tests -p test_render_handoff_pipeline.py -v
