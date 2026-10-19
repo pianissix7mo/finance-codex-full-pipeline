@@ -180,7 +180,7 @@ def _english_integer(value: int) -> str:
 # strain YLGB-1496) are identifiers, not English cardinal quantities.
 # Preserve manuscript/subtitle spellings: this applies only to Fish input.
 _IDENTIFIER_NUMBER_RE = re.compile(
-    r"(?<![A-Za-z0-9])([A-Z]{2,})-(\\d{3,6})(?![A-Za-z0-9])"
+    r"(?<![A-Za-z0-9])([A-Z]{2,})-(\d{3,6})(?![A-Za-z0-9])"
 )
 _IDENTIFIER_EN_WORDS = (
     "zero", "one", "two", "three", "four", "five", "six", "seven",
@@ -211,8 +211,8 @@ def normalize_source_identifier_numbers(text: str, display_text: str) -> str:
         spoken = prefix + " " + _number_to_chinese(digits, digit_by_digit=True)
         pattern = re.compile(
             rf"(?<![A-Za-z0-9]){re.escape(prefix)}"
-            rf"(?:[ \\t]*-[ \\t]*|[ \\t]+)"
-            rf"{_IDENTIFIER_EN_WORD}(?:[ \\t-]+{_IDENTIFIER_EN_WORD})*"
+            rf"(?:[ \t]*-[ \t]*|[ \t]+)"
+            rf"{_IDENTIFIER_EN_WORD}(?:[ \t-]+{_IDENTIFIER_EN_WORD})*"
             rf"(?![A-Za-z0-9])",
             re.I,
         )
