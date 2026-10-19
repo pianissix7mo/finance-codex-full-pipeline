@@ -5,7 +5,11 @@ from .io import Blocked, digest, read_json, write_json, object_digest, check_ima
 from .visual_cards import load_visual_cards
 
 
-def load_input(folder, root, validation_dir):
+def load_input(folder, root, validation_dir, visual_theme=None):
+    # Style 3 owns its separate one-media-per-slide contract.
+    if visual_theme == 'style3':
+        from .slideshow import load_slideshow_input
+        return load_slideshow_input(folder, root, validation_dir)
     folder = Path(folder).resolve()
     descriptor = read_json(folder/'finance_input.json')
     if not isinstance(descriptor, dict) or descriptor.get('schema_version') != 2:
