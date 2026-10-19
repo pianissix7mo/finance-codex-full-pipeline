@@ -12,6 +12,16 @@ from pipeline.processing_gate import require_processing_complete
 ROOT=Path(__file__).resolve().parents[1]
 OPERATIONS=[(4,'FISH_AUDIO'),(5,'PROCESS_VOICE'),(6,'BIND_CARDS'),(7,'PREPARE_REMOTION'),(8,'RENDER'),(9,'MEDIA_QA'),(10,'METADATA'),(11,'SAVE_AND_UPLOAD')]
 
+SUPPORTED_VISUAL_THEMES = frozenset(('style1', 'style2', 'style3'))
+
+def checked_visual_theme(theme, *, resumed=False):
+    """Use identical style checks for first runs and persisted checkpoints."""
+    if theme not in SUPPORTED_VISUAL_THEMES:
+        detail = ('Saved job contains an unsupported visual style' if resumed
+                  else 'Unknown visual style')
+        raise Blocked('VISUAL_THEME', detail)
+    return theme
+
 def emit(marker,**data): print('[PIPELINE] '+marker+' '+json.dumps(data,ensure_ascii=False),flush=True)
 
 def cleanup_completed(job,public,state_path,state):
@@ -46,17 +56,13 @@ def execute(args):
             inputs=load_input(args.input_dir,ROOT,job,visual_theme=theme)
             from pipeline.publish_schedule import normalize_publish_at
             target=normalize_publish_at(args.publish_at) if args.publish_at else None
-            theme=os.getenv('FINANCE_VISUAL_THEME','style1')
-            if theme not in ('style1','style2','style3'):
-                raise Blocked('VISUAL_THEME','Unknown visual style')
+            theme=checked_visual_theme(os.getenv('FINANCE_VISUAL_THEME','style1'))
             state={'version':2,'run_id':run_id,'inputs':inputs,'publish_at':target,'render_concurrency':int(os.getenv('FINANCE_RENDER_CONCURRENCY','8')),'visual_theme':theme,'stages':{}}
             write_json(state_path,state)
         verify_snapshot(state['inputs'])
         from process_voice import resolve_voice_speed
         resolve_voice_speed(job/'final-timing.json')
-        theme=state.get('visual_theme','style1')
-        if theme not in ('style1','style2'):
-            raise Blocked('VISUAL_THEME','Saved job contains an unsupported visual style')
+        theme=checked_visual_theme(state.get('visual_theme','style1'),resumed=True)
         ctx={'root':ROOT,'job':job,'public':public,'input':state['inputs'],'run_id':run_id,'visual_theme':theme,'privacy':'private' if state['publish_at'] else 'unlisted','publish_at':state['publish_at'],'render_concurrency':state['render_concurrency']}
         emit('JOB_LOCK_ACQUIRED',run_id=run_id,state=str(state_path))
         for number,name in OPERATIONS:
