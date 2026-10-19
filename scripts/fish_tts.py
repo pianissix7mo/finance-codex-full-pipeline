@@ -12,7 +12,7 @@ import time
 
 import requests
 
-from tts_normalization import normalize_calendar_years, normalize_mixed_tts_text
+from tts_normalization import normalize_calendar_years, normalize_mixed_tts_text, normalize_source_identifier_numbers
 
 API_URL = "https://api.fish.audio/v1/tts"
 MODEL = "s2.1-pro-free"
@@ -115,6 +115,8 @@ def final_fish_text(text: str, display_text: str | None = None) -> str:
     """One final-boundary text for Fish requests, cache identity and traceability."""
     if _SLIDE_BRACKETED_PREFIX_RE.search(text) or _SLIDE_HEADING_LINE_RE.search(text):
         text = strip_slide_headings(text)
+    if display_text is not None:
+        text = normalize_source_identifier_numbers(text, display_text)
     text = normalize_mixed_tts_text(text)
     if display_text is not None:
         text = normalize_calendar_years(text, display_text)
