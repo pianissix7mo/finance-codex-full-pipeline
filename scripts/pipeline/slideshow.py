@@ -185,6 +185,9 @@ def load_slideshow_input(folder, root, validation_dir):
         raise Blocked('SLIDESHOW_THUMBNAIL', '缩略图不能超过 50 MB')
     originals = [narration, *sources.values(), *metadata_files, *thumbnails]
     identities = {str(path):digest(path) for path in originals}
+    # Freeze generated files too, so resume cannot silently use modified content.
+    identities[str(manifest_path)] = digest(manifest_path)
+    identities[str(thumbnail)] = digest(thumbnail)
     result = {
         'mode':'slideshow',
         'narration':str(narration), 'narration_sha256':digest(narration),
