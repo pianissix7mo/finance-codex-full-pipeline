@@ -43,7 +43,7 @@ def environment(root, directory, config):
         if name.startswith(('FISH_','YOUTUBE_','OPENAI_','ANTHROPIC_','GEMINI_')): env.pop(name)
     # Explicit per-task style; stale inherited variables cannot silently change a batch.
     theme=config.get('visual_theme','style1')
-    if theme not in ('style1','style2'):
+    if theme not in ('style1','style2','style3'):
         raise ValueError('Unsupported visual style: '+str(theme))
     payload=app_payload()
     bins=[payload/'python',payload/'node',payload/'ffmpeg']
@@ -188,7 +188,7 @@ class Engine:
         path=Path(path);path.parent.mkdir(parents=True,exist_ok=True)
         tmp=path.with_suffix('.tmp');tmp.write_text(json.dumps(config,ensure_ascii=False,indent=2),encoding='utf-8');os.replace(tmp,path)
     def validate(self,root,config,env):
-        command=[python_executable(),'-B',str(root/'studio/validate_zip.py'),config['zip'],'--root',str(root)]
+        command=[python_executable(),'-B',str(root/'studio/validate_zip.py'),config['zip'],'--root',str(root),'--visual-theme',config.get('visual_theme','style1')]
         # Offline batch validation does not call environment(), so it must expose
         # the portable FFmpeg tools here as well (HOOK validation uses ffprobe/ffmpeg).
         validation_env=env.copy()
