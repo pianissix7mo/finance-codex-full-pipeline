@@ -58,7 +58,8 @@ def bind_slideshow(ctx):
                     '-map', '0:v:0', '-an', '-vf', 'reverse',
                     '-frames:v', '1', '-q:v', '2', str(frame),
                 ], check=True, capture_output=True, timeout=180)
-                check_image(frame)
+                from .slideshow import _image_valid
+                _image_valid(frame)
             except (OSError, subprocess.SubprocessError) as exc:
                 raise Blocked('SLIDESHOW_LAST_FRAME',
                               '无法提取视频最后一帧：'+source.name) from exc
