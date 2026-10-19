@@ -1,7 +1,7 @@
-export type LayoutFamily = 'card_stack';
-export type LayoutVariant = 'long_stack';
-export type MotionFamily = 'fish_reveal';
-export type VisualThemeName = 'style1' | 'style2';
+export type LayoutFamily = 'card_stack' | 'slideshow';
+export type LayoutVariant = 'long_stack' | 'full_screen';
+export type MotionFamily = 'fish_reveal' | 'slow_zoom';
+export type VisualThemeName = 'style1' | 'style2' | 'style3';
 
 export type InfoBlock = {
   text: string;
@@ -27,6 +27,9 @@ export type Caption = {
 
 export type Scene = {
   background: string;
+  mediaType?: 'image' | 'video';
+  videoFrames?: number;
+  freezeImage?: string;
   startFrame: number;
   durationInFrames: number;
   blocks: InfoBlock[];
