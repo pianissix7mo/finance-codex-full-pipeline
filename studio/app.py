@@ -509,12 +509,17 @@ class App:
         self.stop_event.clear();self.worker(lambda:self.task_queue.run_all(self.engine,config,self.emit,self.stop_event))
     def validate_zip(self):
         paths=[t['zip'] for t in self.task_queue.tasks if t['status']=='queued']
+        # Read Tk widgets only on the GUI thread, never from the validation worker.
+        theme={'科技感':'style1','写实感':'style2','图片类（英文）':'style3'}.get(self.visual_theme.get())
+        if theme is None:
+            messagebox.showerror('风格','请选择有效的视频视觉风格。',parent=self.root)
+            return
         def run():
             from .engine import prepare_runtime
             root=prepare_runtime(self.directory)
             for path in paths:
                 self.engine.require_active()
-                self.engine.validate(root,{'zip':path,'visual_theme':{'科技感':'style1','写实感':'style2','图片类（英文）':'style3'}[self.visual_theme.get()]},os.environ.copy())
+                self.engine.validate(root,{'zip':path,'visual_theme':theme},os.environ.copy())
                 self.emit('log',Path(path).stem+'：完整输入验证通过')
             self.emit('status','全部 ZIP 已验证；未调用 Fish 或 YouTube。')
         self.worker(run)
