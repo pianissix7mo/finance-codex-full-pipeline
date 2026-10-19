@@ -60,12 +60,12 @@ class App:
         self.channel=self.selector(slots[1],0,'YouTube 频道',self.manage_youtube)
         # Keep the user's CURRENT channel selection, not the last uploaded channel.
         self.channel.bind('<<ComboboxSelected>>',lambda e:self.remember_channel())
-        self.visual_theme=self.selector(slots[0],3,'视频视觉风格')
+        self.visual_theme=self.selector(slots[2],0,'视频视觉风格')
         self.visual_theme['values']=['科技感','写实感','图片类（英文）']
         self.visual_theme.set({'style1':'科技感','style2':'写实感','style3':'图片类（英文）'}.get(self.profiles.data['last'].get('visual_theme'),'科技感'))
-        self.gpu_mode=self.selector(slots[1],3,'GPU 加速')
+        self.gpu_mode=self.selector(slots[0],3,'GPU 加速')
         self.gpu_mode['values']=['Auto','GPU Preferred','CPU Only'];self.gpu_mode.set('Auto')
-        self.concurrency=self.selector(slots[2],3,'渲染并发')
+        self.concurrency=self.selector(slots[1],3,'渲染并发')
         self.concurrency['values']=['Auto','4','6','8'];self.concurrency.set('Auto')
         self.bulk_start=tk.StringVar(value='1');self.bulk_end=tk.StringVar(value='30')
         self.bulk_count=tk.StringVar(value='0')
