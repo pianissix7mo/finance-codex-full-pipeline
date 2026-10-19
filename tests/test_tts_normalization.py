@@ -140,6 +140,46 @@ def test_final_fish_boundary_spoken_math():
     )
 
 
+
+def test_hyphenated_scientific_id_digit_pronunciation():
+    assert tts.normalize_mixed_tts_text("编号YLGB-1496。") == "编号YLGB 一四九六。"
+    assert tts.normalize_mixed_tts_text("菌株AB-0031。") == "菌株AB 零零三一。"
+    assert tts.normalize_mixed_tts_text("GLP-1 COVID-19 GPT-5.6") == (
+        "GLP-one COVID-nineteen GPT-five point six"
+    )
+
+
+def test_source_repairs_english_expanded_scientific_code_without_guessing():
+    original = "编号YLGB-1496。"
+    for wrong in (
+        "编号YLGB-one thousand four hundred ninety-six。",
+        "编号YLGB-one four nine six。",
+    ):
+        assert tts.normalize_source_identifier_numbers(wrong, original) == "编号YLGB 一四九六。"
+    assert tts.normalize_source_identifier_numbers(
+        "编号YLGB-one thousand four hundred ninety-six。", "原稿没有这个编号。"
+    ) == "编号YLGB-one thousand four hundred ninety-six。"
+    assert tts.normalize_source_identifier_numbers(
+        "YLGB-one hundred；YLGB-three hundred。", "YLGB-100；YLGB-300。"
+    ) == "YLGB-one hundred；YLGB-three hundred。"
+
+
+def test_fish_request_recovers_id_from_display_and_preserves_other_readings():
+    import sys
+    sys.path.insert(0, str(MODULE.parent))
+    from fish_tts import request_body, identity_for
+
+    display = "研究组使用的是菌株YLGB-1496。"
+    bad = "研究组使用的是菌株YLGB-one thousand four hundred ninety-six。"
+    spoken = "研究组使用的是菌株YLGB 一四九六。"
+    assert request_body(bad, "voice", display_text=display)["text"] == spoken
+    assert request_body(display, "voice", display_text=display)["text"] == spoken
+    assert identity_for(bad, "voice", display_text=display) == identity_for(
+        spoken, "voice", display_text=display
+    )
+    assert request_body("COVID-19和GLP-1", "voice")["text"] == "COVID-nineteen和GLP-one"
+
+
 import unittest
 
 class TTSNormalizationTests(unittest.TestCase):
