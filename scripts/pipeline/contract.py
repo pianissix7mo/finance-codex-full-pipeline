@@ -1,7 +1,7 @@
 """V2 ZIP contract: supplied final text and segmentation, verified before Fish."""
 from pathlib import Path
 import re
-from .io import Blocked, digest, read_json, write_json, object_digest, check_image, script, is_narration_heading, THUMBNAIL_UPLOAD_LIMIT_BYTES
+from .io import Blocked, digest, read_json, write_json, object_digest, check_image, script, is_narration_heading, slide_heading_number, THUMBNAIL_UPLOAD_LIMIT_BYTES
 from .visual_cards import load_visual_cards
 
 
@@ -64,7 +64,8 @@ def load_input(folder, root, validation_dir, visual_theme=None):
     if not isinstance(excluded,list) or any(type(n) is not int or not 1 <= n <= len(lines) for n in excluded) or len(set(excluded)) != len(excluded):
         raise Blocked('HEADINGS', 'excluded_heading_lines 必须是唯一原稿行号。')
     heading_lines=[n for n,line in enumerate(lines,1) if is_narration_heading(line)]
-    first=next((n for n,line in enumerate(lines,1) if re.match(r'^(?:#{0,6}\s*)?(?:Slide|Scene)\s*1\b',line.strip(),re.I)),None)
+    starts=[n for n,line in enumerate(lines) if slide_heading_number(line) is not None]
+    first=next((n+1 for n in starts if slide_heading_number(lines[n]) == 1),None)
     if first is None:
         raise Blocked('HEADINGS', '原稿需要明确的 Slide 1 标题。')
     allowed=set(heading_lines)|{n for n in range(1,first) if lines[n-1].strip()}
@@ -90,10 +91,9 @@ def load_input(folder, root, validation_dir, visual_theme=None):
         if any(is_narration_heading(line) for line in (seg['display_text']+'\n'+seg['tts_text']).splitlines()):
             raise Blocked('HEADING_LEAK', 'Slide 标题不能进入配音或字幕。')
     from validate_manifest import normalize_for_integrity, remove_fish_tags
-    starts=[n for n,line in enumerate(lines) if re.match(r'^(?:#{0,6}\s*)?(?:Slide|Scene)\s*\d+\b',line.strip(),re.I)]
     if len(starts)!=len(scenes):raise Blocked('SCENE_SOURCE','原稿 Slide 数量与 Scene 数量不一致。')
     for i,start in enumerate(starts):
-        number=int(re.match(r'^(?:#{0,6}\s*)?(?:Slide|Scene)\s*(\d+)\b',lines[start].strip(),re.I).group(1))
+        number=slide_heading_number(lines[start])
         if number != i+1:
             raise Blocked('SCENE_SOURCE','原稿 Slide 编号必须从 1 连续递增。')
         end=starts[i+1] if i+1<len(starts) else len(lines)

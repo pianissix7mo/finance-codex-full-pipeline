@@ -287,9 +287,21 @@ def is_narration_heading(line):
     text = str(line).strip()
     return bool(re.fullmatch(
         r'(?:#{0,6}\s*' + marker + r'[\s｜|:：\-–—].*|'
-        r'[【\[]\s*' + marker + r'\s*(?:[｜|:：\-–—]\s*)?[^】\]\r\n]*[】\]]|[-*_]{3,})',
+        r'(?:#{0,6}\s*)?[【\[]\s*' + marker + r'\s*(?:[｜|:：\-–—]\s*)?[^】\]\r\n]*[】\]]|[-*_]{3,})',
         text, re.I,
     ))
 
 
 
+
+# Shared numbered heading parser for card themes.
+_SLIDE_NUMBER_HEADING = re.compile(
+    r'^(?:#{0,6}\s*)?(?:[【\[]\s*)?(?:Slide|Scene)\s*(\d+)\b', re.I,
+)
+
+
+def slide_heading_number(line):
+    """Return a validated numbered Slide/Scene heading; never count prose as a slide."""
+    text = str(line).strip()
+    match = _SLIDE_NUMBER_HEADING.match(text)
+    return int(match.group(1)) if match and is_narration_heading(text) else None
