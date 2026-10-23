@@ -118,7 +118,53 @@ def prepare_slideshow_remotion(ctx):
     return [target]
 
 
+def prepare_math_remotion(ctx):
+    """One Fish beat introduces one math overlay; prior overlays persist per page."""
+    timing = read_json(ctx["job"] / "final-timing.json")
+    plates = read_json(ctx["job"] / "backgrounds.json")
+    segments = timing["segments"]
+    if len(segments) != len(plates) or any(
+        seg["scene_id"] != plate["id"] for seg, plate in zip(segments, plates)
+    ):
+        raise Blocked("MATH_TIMING", "Math visuals must match ordered Fish beat timings.")
+    duration = math.ceil(float(timing["final_duration"]) * 30)
+    starts = [0] + [round(seg["final_start"] * 30) for seg in segments[1:]]
+    ends = starts[1:] + [duration]
+    scenes, captions = [], []
+    current_page = None
+    layers = []
+    for plate, seg, start, end in zip(plates, segments, starts, ends):
+        if end <= start or seg["final_end"] <= seg["final_start"]:
+            raise Blocked("MATH_TIMING", "Fish beat must have a positive duration.")
+        if plate["page"] != current_page:
+            layers = []
+            current_page = plate["page"]
+        layers.append(plate["overlay"])
+        scenes.append({
+            "background": plate["question"],
+            "startFrame": start, "durationInFrames": end - start,
+            "blocks": [], "layoutFamily": "math_board",
+            "layoutVariant": "full_screen", "motionFamily": "fish_reveal",
+            "mathLayers": layers.copy(),
+        })
+        captions.append({
+            "text": str(seg["display_text"]),
+            "startFrame": round(seg["final_start"] * 30),
+            "endFrame": round(seg["final_end"] * 30),
+        })
+    target = ctx["job"] / "remotion-job.json"
+    props = {
+        "visualTheme": "style4",
+        "audio": (ctx["public"] / "final-voice.m4a").relative_to(ctx["root"] / "public").as_posix(),
+        "durationInFrames": duration, "scenes": scenes, "captions": captions,
+    }
+    write_json(target, props, compact=True)
+    return [target]
+
+
 def prepare_remotion(ctx):
+    if ctx['input'].get('mode') == 'math_board':
+        return prepare_math_remotion(ctx)
     if ctx['input'].get('mode') == 'slideshow':
         return prepare_slideshow_remotion(ctx)
     timing = read_json(ctx['job'] / 'final-timing.json')
