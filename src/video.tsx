@@ -454,7 +454,8 @@ const MathBoardVisual: React.FC<{scene: Scene}> = ({scene}) => {
   if (scene.layoutFamily !== 'math_board') throw new Error('MATH_LAYOUT_FAMILY');
   const layers = scene.mathLayers ?? [];
   if (!layers.length) throw new Error('MATH_LAYER_COUNT');
-  const opacity = interpolate(frame, [0, 10], [0, 1], {
+  const revealAt = scene.mathRevealFrame ?? 0;
+  const opacity = interpolate(frame, [revealAt, revealAt + 10], [0, 1], {
     extrapolateLeft: 'clamp',
     extrapolateRight: 'clamp',
   });
