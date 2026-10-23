@@ -1,7 +1,7 @@
-export type LayoutFamily = 'card_stack' | 'slideshow';
+export type LayoutFamily = 'card_stack' | 'slideshow' | 'math_board';
 export type LayoutVariant = 'long_stack' | 'full_screen';
 export type MotionFamily = 'fish_reveal' | 'slow_zoom';
-export type VisualThemeName = 'style1' | 'style2' | 'style3';
+export type VisualThemeName = 'style1' | 'style2' | 'style3' | 'style4';
 
 export type InfoBlock = {
   text: string;
@@ -30,6 +30,7 @@ export type Scene = {
   mediaType?: 'image' | 'video';
   videoFrames?: number;
   freezeImage?: string;
+  mathLayers?: string[];
   startFrame: number;
   durationInFrames: number;
   blocks: InfoBlock[];
