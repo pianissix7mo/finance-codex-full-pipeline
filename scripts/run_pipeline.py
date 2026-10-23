@@ -12,7 +12,7 @@ from pipeline.processing_gate import require_processing_complete
 ROOT=Path(__file__).resolve().parents[1]
 OPERATIONS=[(4,'FISH_AUDIO'),(5,'PROCESS_VOICE'),(6,'BIND_CARDS'),(7,'PREPARE_REMOTION'),(8,'RENDER'),(9,'MEDIA_QA'),(10,'METADATA'),(11,'SAVE_AND_UPLOAD')]
 
-SUPPORTED_VISUAL_THEMES = frozenset(('style1', 'style2', 'style3'))
+SUPPORTED_VISUAL_THEMES = frozenset(('style1', 'style2', 'style3', 'style4'))
 
 def checked_visual_theme(theme, *, resumed=False):
     """Use identical style checks for first runs and persisted checkpoints."""

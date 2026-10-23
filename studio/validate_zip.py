@@ -14,7 +14,7 @@ def validate(source,root,visual_theme='style1'):
     return {'input_dir':str(folder),'title':title,'scenes':len(inputs['scenes']),'ok':True}
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('zip');p.add_argument('--root',required=True);p.add_argument('--visual-theme',default='style1',choices=('style1','style2','style3'));a=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument('zip');p.add_argument('--root',required=True);p.add_argument('--visual-theme',default='style1',choices=('style1','style2','style3','style4'));a=p.parse_args()
     try: print(json.dumps(validate(a.zip,a.root,a.visual_theme),ensure_ascii=False))
     except Exception as exc:
         print(json.dumps(exc.data if isinstance(exc,Blocked) else {'error':str(exc)},ensure_ascii=False));sys.exit(2)

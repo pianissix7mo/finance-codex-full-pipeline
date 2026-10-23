@@ -61,13 +61,14 @@ class App:
         # Keep the user's CURRENT channel selection, not the last uploaded channel.
         self.channel.bind('<<ComboboxSelected>>',lambda e:self.remember_channel())
         self.visual_theme=self.selector(slots[2],0,'视频视觉风格')
-        self.visual_theme['values']=['科技感','写实感','图片类（英文）','神话故事（英文图片）']
+        self.visual_theme['values']=['科技感','写实感','数学板书','神话故事（英文图片）']
         saved_theme=self.profiles.data['last'].get('visual_theme')
         saved_label=self.profiles.data['last'].get('visual_theme_label')
-        if saved_theme == 'style3' and saved_label in ('图片类（英文）','神话故事（英文图片）'):
-            self.visual_theme.set(saved_label)
+        if saved_theme == 'style3':
+            # The retired image-only choice was identical to mythology; keep old queues safe.
+            self.visual_theme.set('神话故事（英文图片）')
         else:
-            self.visual_theme.set({'style1':'科技感','style2':'写实感','style3':'图片类（英文）'}.get(saved_theme,'科技感'))
+            self.visual_theme.set({'style1':'科技感','style2':'写实感','style4':'数学板书'}.get(saved_theme,'科技感'))
         self.gpu_mode=self.selector(slots[0],3,'GPU 加速')
         self.gpu_mode['values']=['Auto','GPU Preferred','CPU Only'];self.gpu_mode.set('Auto')
         self.concurrency=self.selector(slots[1],3,'渲染并发')
@@ -501,7 +502,7 @@ class App:
         fish=self.selection('fish',self.account);channel=self.selection('channels',self.channel)
         # Auto is a bounded starting point, not a benchmark result for the user's machine.
         count=min(8,max(1,(os.cpu_count() or 4)//2)) if self.concurrency.get()=='Auto' else int(self.concurrency.get())
-        visual_theme={'科技感':'style1','写实感':'style2','图片类（英文）':'style3','神话故事（英文图片）':'style3'}.get(self.visual_theme.get())
+        visual_theme={'科技感':'style1','写实感':'style2','数学板书':'style4','神话故事（英文图片）':'style3'}.get(self.visual_theme.get())
         if visual_theme is None:raise ValueError('请选择有效的视频视觉风格。')
         if not fish.get('reference'):raise ValueError('此 Fish 配置缺少声音 Reference ID，请在管理中补齐。')
         return copy.deepcopy({'fish':fish,'voice':{'reference':fish.get('reference','')},'channel':channel,'gpu':self.gpu_mode.get(),'visual_theme':visual_theme,'concurrency':count})
@@ -515,7 +516,7 @@ class App:
     def validate_zip(self):
         paths=[t['zip'] for t in self.task_queue.tasks if t['status']=='queued']
         # Read Tk widgets only on the GUI thread, never from the validation worker.
-        theme={'科技感':'style1','写实感':'style2','图片类（英文）':'style3','神话故事（英文图片）':'style3'}.get(self.visual_theme.get())
+        theme={'科技感':'style1','写实感':'style2','数学板书':'style4','神话故事（英文图片）':'style3'}.get(self.visual_theme.get())
         if theme is None:
             messagebox.showerror('风格','请选择有效的视频视觉风格。',parent=self.root)
             return

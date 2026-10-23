@@ -6,6 +6,9 @@ from .visual_cards import load_visual_cards
 
 
 def load_input(folder, root, validation_dir, visual_theme=None):
+    if visual_theme == 'style4':
+        from .math_board import load_math_input
+        return load_math_input(folder, root, validation_dir)
     # Style 3 owns its separate one-media-per-slide contract.
     if visual_theme == 'style3':
         from .slideshow import load_slideshow_input
