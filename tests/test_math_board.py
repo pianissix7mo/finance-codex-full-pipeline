@@ -85,6 +85,7 @@ class MathBoardTests(unittest.TestCase):
             self.assertEqual(props["visualTheme"], "style4")
             self.assertEqual([s["durationInFrames"] for s in props["scenes"]], [90, 120, 90])
             self.assertEqual([len(s["mathLayers"]) for s in props["scenes"]], [1, 2, 1])
+            self.assertEqual([s["mathRevealFrame"] for s in props["scenes"]], [30, 0, 0])
             self.assertEqual([c["startFrame"] for c in props["captions"]], [30, 90, 210])
             self.assertEqual(props["scenes"][0]["background"], props["scenes"][2]["background"])
             (source / "assets" / "two.png").write_bytes(b"tampered")
