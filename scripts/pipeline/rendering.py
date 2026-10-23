@@ -146,6 +146,8 @@ def prepare_math_remotion(ctx):
             "blocks": [], "layoutFamily": "math_board",
             "layoutVariant": "full_screen", "motionFamily": "fish_reveal",
             "mathLayers": layers.copy(),
+            # First beat starts after the controller's one-second intro silence.
+            "mathRevealFrame": max(0, round(seg["final_start"] * 30) - start),
         })
         captions.append({
             "text": str(seg["display_text"]),
