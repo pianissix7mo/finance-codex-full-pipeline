@@ -447,6 +447,37 @@ const SlideshowVisual: React.FC<{scene: Scene}> = ({scene}) => {
   </AbsoluteFill>;
 };
 
+// Math images are deterministic transparent PNG overlays generated before the ZIP.
+// Each Fish beat makes precisely one new layer visible; older layers remain on the board.
+const MathBoardVisual: React.FC<{scene: Scene}> = ({scene}) => {
+  const frame = useCurrentFrame();
+  if (scene.layoutFamily !== 'math_board') throw new Error('MATH_LAYOUT_FAMILY');
+  const layers = scene.mathLayers ?? [];
+  if (!layers.length) throw new Error('MATH_LAYER_COUNT');
+  const opacity = interpolate(frame, [0, 10], [0, 1], {
+    extrapolateLeft: 'clamp',
+    extrapolateRight: 'clamp',
+  });
+  const imageStyle: React.CSSProperties = {
+    width: '100%',
+    height: '100%',
+    objectFit: 'contain',
+    position: 'absolute',
+    inset: 0,
+  };
+  return (
+    <AbsoluteFill style={{backgroundColor: '#101827', overflow: 'hidden'}}>
+      <Img src={staticFile(scene.background)} style={imageStyle} />
+      {layers.map((layer, index) => (
+        <Img key={layer} src={staticFile(layer)} style={{
+          ...imageStyle,
+          opacity: index === layers.length - 1 ? opacity : 1,
+        }} />
+      ))}
+    </AbsoluteFill>
+  );
+};
+
 const CAPTION_MAX_CHARS = 40;
 const CAPTION_BREAK = /[。！？!?；;，,、：:]/;
 
@@ -549,7 +580,7 @@ export const FinanceVideo: React.FC<VideoJob> = ({audio, scenes, captions, hook,
           durationInFrames={scene.durationInFrames}
         >
           <AbsoluteFill style={{backgroundColor: '#000'}}>
-            {visualTheme === 'style3' ? <SlideshowVisual scene={scene} /> : <>
+            {visualTheme === 'style3' ? <SlideshowVisual scene={scene} /> : visualTheme === 'style4' ? <MathBoardVisual scene={scene} /> : <>
               <Img
                 className="finance-clean-background"
                 src={staticFile(scene.background)}
