@@ -31,6 +31,7 @@ export type Scene = {
   videoFrames?: number;
   freezeImage?: string;
   mathLayers?: string[];
+  mathRevealFrame?: number;
   startFrame: number;
   durationInFrames: number;
   blocks: InfoBlock[];
