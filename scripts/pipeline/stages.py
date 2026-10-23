@@ -71,6 +71,28 @@ def bind_slideshow(ctx):
     return [target, *outputs]
 
 
+def bind_math_board(ctx):
+    """Copy immutable transparent math overlays; timing is applied only later."""
+    question = ctx["input"]["math_question"]
+    scene_assets = ctx["input"]["scenes"]
+    assets = [question, *scene_assets]
+    plates = []
+    copies = {}
+    for index, asset in enumerate(assets):
+        source = Path(asset["path"])
+        if digest(source) != asset["sha256"]:
+            raise Blocked("MATH_ASSET_STALE", "Math board input changed after verification.")
+        target = ctx["public"] / ("math-question.png" if index == 0 else f"math-step-{index:03d}.png")
+        shutil.copyfile(source, target)
+        copies[str(source)] = target.relative_to(ctx["root"] / "public").as_posix()
+    for scene in scene_assets:
+        plates.append({"id": scene["id"], "page": scene["page"],
+                       "question": copies[question["path"]], "overlay": copies[scene["path"]]})
+    target = ctx["job"] / "backgrounds.json"
+    write_json(target, plates, compact=True)
+    return [target, *[ctx["root"] / "public" / path for path in copies.values()]]
+
+
 def backgrounds(ctx):
     results, paths = [], []
     for scene in ctx['input']['scenes']:
@@ -266,6 +288,8 @@ def execute_stage(number, ctx):
             raise Blocked('VOICE_SPEED_STATE_MISMATCH', 'Final timing must use the exact persisted per-video speed in its frozen speed range')
         return [audio,timing,speed_state]
     if number == 6:
+        if ctx['input'].get('mode') == 'math_board':
+            return bind_math_board(ctx)
         return bind_slideshow(ctx) if ctx['input'].get('mode') == 'slideshow' else bind_visual_cards(ctx)
     if number == 7:
         return prepare_remotion(ctx)
