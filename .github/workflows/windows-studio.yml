@@ -117,7 +117,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ github.ref_name != 'main' }}
         with:
-          name: FinanceVideoStudio-Windows-x64-${{ github.ref_name }}
+          name: FinanceVideoStudio-Windows-x64-MATH-STYLE4-PREVIEW
           path: dist/FinanceVideoStudio
           retention-days: 14
           include-hidden-files: true
