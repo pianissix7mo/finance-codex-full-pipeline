@@ -11,7 +11,7 @@ permissions:
 # The production main build is never cancelled by preview updates.
 concurrency:
   group: windows-studio-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref_name == 'feature/multichannel-science-themes-20261010' }}
+  cancel-in-progress: ${{ github.ref_name != 'main' }}
 jobs:
   windows:
     runs-on: windows-latest
