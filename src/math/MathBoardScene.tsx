@@ -1,5 +1,5 @@
 import React from 'react';
-import type {MathBoardState, MathSvgData, MathBoardV2Job} from '../job';
+import type {MathBoardState, MathSvgData, MathBoardLayout} from '../job';
 import {ActionPlayer} from './ActionPlayer';
 
 const BOARD_W = 1920;
@@ -9,7 +9,7 @@ const FOOTER = 104;
 
 export const MathBoardScene: React.FC<{
   board: MathBoardState;
-  layout: MathBoardV2Job['mathLayout'];
+  layout: MathBoardLayout;
   data: Record<string, MathSvgData>;
 }> = ({board, layout, data}) => {
   const titleHeight = layout.title_height;
