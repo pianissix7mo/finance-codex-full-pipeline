@@ -1,0 +1,121 @@
+"""Regression coverage: Style4 v2 typed SVG and Fish timing."""
+import tempfile
+import unittest
+from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT), str(ROOT / "scripts")]
+from pipeline.contract import load_input, verify_snapshot
+from pipeline.io import Blocked, digest, read_json, write_json
+from pipeline.math_script import validate_math_script
+from pipeline.rendering import prepare_remotion
+from pipeline.stages import bind_math_script
+
+
+def fixture(base):
+    base.mkdir()
+    narr = base / "original_narration.txt"
+    narr.write_text("Quadratic Formula\n\nFirst write the equation.\nThen factor it.\nFinally draw the curve.\n", encoding="utf-8")
+    phrases = ["First write the equation.", "Then factor it.", "Finally draw the curve."]
+    write_json(base / "fish_manifest.json", {
+        "schema_version": 2, "mode": "math_board", "language": "en",
+        "source_sha256": digest(narr),
+        "source_body_text": "\n".join(narr.read_text().splitlines()[1:]),
+        "closing_appended": False,
+        "segments": [{"id": "b%d" % i, "scene_id": "scene-%03d" % i,
+                      "display_text": s, "tts_text": s, "tts_replacements": []}
+                     for i, s in enumerate(phrases, 1)],
+    })
+    math = {
+        "schema_version": 2, "mode": "math_board_v2",
+        "layout": {"title_height": 150, "left_ratio": 0.62, "right_ratio": 0.38,
+                   "hide_right_if_empty": True},
+        "pages": [{"id": "page-1", "title": "Solve the quadratic."},
+                  {"id": "page-2", "title": "Solve the quadratic."}],
+        "data": {"geom_001": {"kind": "svg_geometry", "view_box": [0, 0, 600, 600],
+                             "elements": [{"type": "line", "x1": 0, "y1": 300, "x2": 600, "y2": 300},
+                                          {"type": "circle", "cx": 300, "cy": 300, "r": 100},
+                                          {"type": "point", "x": 400, "y": 300, "label": "A"}]}},
+        "beats": [
+            {"segment_id": "b1", "page": 1,
+             "actions": [{"type": "add_text", "id": "t1", "text": "Start:"},
+                         {"type": "add_latex", "id": "eq1", "latex": "x^2-5x+6=0"}]},
+            {"segment_id": "b2", "page": 1,
+             "actions": [{"type": "replace", "target_id": "eq1", "latex": "(x-2)(x-3)=0"},
+                         {"type": "highlight", "target_id": "eq1"}]},
+            {"segment_id": "b3", "page": 2,
+             "actions": [{"type": "new_page"}, {"type": "add_latex", "id": "eq2", "latex": "x=2,3"},
+                         {"type": "add_svg", "id": "g1", "data_ref": "geom_001"}]},
+        ],
+    }
+    write_json(base / "math_script.json", math)
+    return math
+
+
+class MathBoardV2Tests(unittest.TestCase):
+    def test_timed_action_snapshots_and_page_reset(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            source = base / "input"
+            fixture(source)
+            job = base / "job"
+            payload = load_input(source, ROOT, job, visual_theme="style4")
+            self.assertEqual(payload["mode"], "math_board_v2")
+            verify_snapshot(payload)
+            public = base / "public" / "jobs" / "math-test"
+            public.mkdir(parents=True)
+            ctx = {"input": payload, "root": base, "job": job, "public": public}
+            bind_math_script(ctx)
+            manifest = read_json(job / "manifest.json")
+            write_json(job / "final-timing.json", {
+                "final_duration": 10.0,
+                "segments": [
+                    {"id": s["id"], "scene_id": s["scene_id"],
+                     "display_text": s["display_text"],
+                     "final_start": a, "final_end": b}
+                    for s, a, b in zip(manifest["segments"], [1., 3., 7.], [2.9, 6.9, 10.])
+                ],
+            })
+            job_props = read_json(prepare_remotion(ctx)[0])
+            self.assertEqual(job_props["mathMode"], "math_board_v2")
+            self.assertEqual([s["durationInFrames"] for s in job_props["scenes"]], [90, 120, 90])
+            first, second, third = [s["mathBoard"] for s in job_props["scenes"]]
+            self.assertEqual(first["right"], [])
+            self.assertEqual(first["revealFrame"], 30)
+            self.assertEqual(len(second["left"]), 2)
+            self.assertEqual(second["left"][1]["latex"], "(x-2)(x-3)=0")
+            self.assertEqual([x["id"] for x in third["left"]], ["eq2"])
+            self.assertEqual([x["id"] for x in third["right"]], ["g1"])
+            self.assertEqual([b["segment_id"] for b in job_props["mathBeats"]], ["b1", "b2", "b3"])
+            (source / "math_script.json").write_text("{}", encoding="utf-8")
+            with self.assertRaises(Blocked):
+                verify_snapshot(payload)
+
+    def test_invalid_action_data_and_layout(self):
+        for fault in ("segment", "ref", "page", "duplicate", "target", "path", "html", "layout"):
+            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as tmp:
+                math = fixture(Path(tmp) / "input")
+                if fault == "segment":
+                    math["beats"][1]["segment_id"] = "bad"
+                elif fault == "ref":
+                    math["beats"][2]["actions"][2]["data_ref"] = "missing"
+                elif fault == "page":
+                    math["beats"][1]["page"] = 3
+                elif fault == "duplicate":
+                    math["beats"][0]["actions"][1]["id"] = "t1"
+                elif fault == "target":
+                    math["beats"][1]["actions"][0]["target_id"] = "unknown"
+                elif fault == "path":
+                    math["data"]["geom_001"]["elements"] = [{"type": "path", "d": "<script>bad</script>"}]
+                elif fault == "html":
+                    math["data"]["geom_001"]["elements"] = [
+                        {"type": "text", "x": 1, "y": 2, "text": "fine", "fill": "url(javascript:...)"}]
+                elif fault == "layout":
+                    math["layout"]["right_ratio"] = 0.5
+                with self.assertRaises(Blocked):
+                    validate_math_script(math, ["b1", "b2", "b3"])
+
+
+if __name__ == "__main__":
+    unittest.main()
