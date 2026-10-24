@@ -92,6 +92,58 @@ class MathBoardV2Tests(unittest.TestCase):
             with self.assertRaises(Blocked):
                 verify_snapshot(payload)
 
+    def test_silent_reading_page_offsets_everything_exactly_15_seconds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            source = base / "input"
+            authored = fixture(source)
+            authored["intro"] = {
+                "duration_seconds": 15,
+                "title": "Problem 20 — Read First",
+                "question": "Find x if x squared equals four.",
+                "formula": "x^2=4",
+            }
+            write_json(source / "math_script.json", authored)
+            job = base / "job"
+            payload = load_input(source, ROOT, job, visual_theme="style4")
+            public = base / "public" / "jobs" / "reading-test"
+            public.mkdir(parents=True)
+            ctx = {"input": payload, "root": base, "job": job, "public": public}
+            bind_math_script(ctx)
+            segments = read_json(job / "manifest.json")["segments"]
+            write_json(job / "final-timing.json", {
+                "final_duration": 10.0,
+                "segments": [
+                    {"id": s["id"], "scene_id": s["scene_id"],
+                     "display_text": s["display_text"],
+                     "final_start": start, "final_end": end}
+                    for s, start, end in zip(segments, [1.0, 3.0, 7.0], [2.9, 6.9, 10.0])
+                ],
+            })
+            props = read_json(prepare_remotion(ctx)[0])
+            self.assertEqual(props["audioStartFrame"], 450)
+            self.assertEqual(props["durationInFrames"], 750)
+            self.assertEqual([s["startFrame"] for s in props["scenes"]], [0, 450, 540, 660])
+            self.assertEqual([s["durationInFrames"] for s in props["scenes"]], [450, 90, 120, 90])
+            self.assertEqual(props["scenes"][0]["mathBoard"]["left"][0]["text"], authored["intro"]["question"])
+            self.assertEqual(props["scenes"][0]["mathBoard"]["left"][1]["latex"], "x^2=4")
+            self.assertEqual(props["captions"][0]["startFrame"], 480)
+            self.assertEqual(props["mathBeats"][0]["startFrame"], 480)
+            self.assertEqual(props["mathBeats"][-1]["endFrame"], 750)
+            self.assertEqual(props["scenes"][1]["mathBoard"]["revealFrame"], 30)
+            # No reading-page narration is synthesized or added to Fish manifest.
+            self.assertEqual(len(read_json(job / "manifest.json")["segments"]), 3)
+
+    def test_invalid_intro_is_rejected(self):
+        math = fixture(Path(__import__("tempfile").mkdtemp()) / "input")
+        for intro in (
+            {"duration_seconds": 0, "title": "Problem", "question": "X"},
+            {"duration_seconds": 15, "title": "Problem", "question": ""},
+            {"duration_seconds": 15, "title": "", "question": "Solve x."},
+        ):
+            with self.assertRaises(Blocked):
+                validate_math_script({**math, "intro": intro}, ["b1", "b2", "b3"])
+
     def test_invalid_action_data_and_layout(self):
         for fault in ("segment", "ref", "page", "duplicate", "target", "path", "html", "layout"):
             with self.subTest(fault=fault), tempfile.TemporaryDirectory() as tmp:
