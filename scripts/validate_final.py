@@ -149,6 +149,12 @@ def main() -> int:
         wav_path = Path(tmp) / "decoded.wav"
         decode_audio(video, wav_path)
         levels, decoded_duration = chunk_db_levels(wav_path)
+        # The decoded WAV is temporary: inspect exact opening samples before
+        # TemporaryDirectory removes it.
+        opening_seconds = float(timing.get("intro_silence_seconds", 1.0) or 1.0)
+        intro_hits = opening_buffer_speech_hits(
+            wav_path, max(0.0, opening_seconds + args.audio_offset_seconds - 0.1),
+            args.speech_threshold_db)
 
     if not levels:
         raise RuntimeError("Decoded audio is empty")
@@ -169,7 +175,6 @@ def main() -> int:
         errors.append("decoded audio duration differs from the final processed voice timing by more than 1 second")
 
     # The opening buffer should remain effectively silent.
-    intro_hits = opening_buffer_speech_hits(wav_path, max(0.0, intro_silence + offset - 0.1), threshold)
     if intro_hits:
         errors.append("audible speech detected inside the required opening buffer")
 
