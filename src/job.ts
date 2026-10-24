@@ -47,11 +47,13 @@ export type MathSvgData = {
   view_box?: [number, number, number, number];
   elements: MathSvgElement[];
 };
+export type MathBoardLayout = {title_height: number; left_ratio: number; right_ratio: number; hide_right_if_empty: true};
+export type MathBeatTiming = {segment_id: string; page: number; actions: MathAction[]; startFrame: number; endFrame: number};
 export type MathBoardV2Job = VideoJob & {
   mathMode: 'math_board_v2';
-  mathLayout: {title_height: number; left_ratio: number; right_ratio: number; hide_right_if_empty: true};
+  mathLayout: MathBoardLayout;
   mathData: Record<string, MathSvgData>;
-  mathBeats: {segment_id: string; page: number; actions: MathAction[]; startFrame: number; endFrame: number}[];
+  mathBeats: MathBeatTiming[];
 };
 
 export type InfoBlock = {
@@ -96,9 +98,9 @@ export type VideoJob = {
   audio: string;
   visualTheme?: VisualThemeName;
   mathMode?: 'math_board_v2';
-  mathLayout?: MathBoardV2Job['mathLayout'];
+  mathLayout?: MathBoardLayout;
   mathData?: Record<string, MathSvgData>;
-  mathBeats?: MathBoardV2Job['mathBeats'];
+  mathBeats?: MathBeatTiming[];
   hook?: {file: string; durationInFrames: number};
   durationInFrames: number;
   scenes: Scene[];
