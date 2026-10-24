@@ -22,7 +22,9 @@ export const MathBoardScene: React.FC<{
   const active = new Set(board.activeIds);
   // The manually authored new_page action remains the explicit way to avoid
   // excessively dense boards. Smaller typography accommodates longer pages.
-  const textSize = Math.max(28, 43 - Math.max(0, board.left.length - 7) * 1.7);
+  const reading = Boolean(board.readingPrompt);
+  const textSize = reading ? (board.left[0]?.text?.length ?? 0) > 470 ? 41 : 49
+    : Math.max(28, 43 - Math.max(0, board.left.length - 7) * 1.7);
   const rowGap = Math.max(12, 24 - Math.max(0, board.left.length - 9) * 1.2);
   return <div style={{
     width: BOARD_W, height: BOARD_H, position: 'relative', overflow: 'hidden',
@@ -46,7 +48,7 @@ export const MathBoardScene: React.FC<{
         width: leftWidth, flexShrink: 0, boxSizing: 'border-box',
         padding: '12px 35px 10px 7px',
         display: 'flex', flexDirection: 'column', gap: rowGap,
-        justifyContent: 'flex-start', overflow: 'hidden',
+        justifyContent: reading ? 'center' : 'flex-start', overflow: 'hidden',
       }}>
         {board.left.map((item) => <ActionPlayer key={item.id} item={item}
           active={active.has(item.id)} revealFrame={board.revealFrame}
@@ -70,6 +72,10 @@ export const MathBoardScene: React.FC<{
         </div>
       </>}
     </div>
+    {reading && <div style={{
+      position: 'absolute', bottom: 124, left: 80, right: 80,
+      textAlign: 'center', color: '#a6c6e2', fontSize: 27, fontWeight: 600,
+    }}>{board.readingPrompt}</div>}
     <div style={{
       position: 'absolute', height: FOOTER, bottom: 0, width: '100%',
       borderTop: '1px solid rgba(120,168,208,0.13)',
