@@ -40,7 +40,7 @@ props = {
     "captions": []
 }
 # A real 15-second read-only slate, followed by the old math-frame smoke.
-props["audioStartFrame"] = 450
+props["audioStartFrame"] = 0
 props["durationInFrames"] = 480
 props["scenes"][0]["startFrame"] = 450
 props["scenes"].insert(0, {
@@ -55,7 +55,7 @@ props["scenes"].insert(0, {
             {"id": "reading-formula", "kind": "latex", "latex": "x^2-5x+6=0"},
         ],
         "right": [], "activeIds": [], "revealFrame": 0,
-        "hasGraph": False, "readingPrompt": "Take 15 seconds to read. Pause if you'd like to try it.",
+        "hasGraph": False, "readingPrompt": "Pause if you'd like to try it.", "readingCountdownSeconds": 5,
     },
 })
 (root / "math-v2-smoke-props.json").write_text(json.dumps(props, ensure_ascii=False), encoding="utf-8")
