@@ -32,6 +32,7 @@ export type MathBoardState = {
   right: MathBoardItem[];
   activeIds: string[];
   revealFrame: number;
+  hasGraph: boolean;
 };
 
 export type MathSvgElement = {
