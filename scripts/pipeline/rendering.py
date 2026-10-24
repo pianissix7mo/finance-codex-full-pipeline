@@ -164,7 +164,117 @@ def prepare_math_remotion(ctx):
     return [target]
 
 
+
+def prepare_math_script_remotion(ctx):
+    """Expand authored Fish beats into immutable Remotion board-state snapshots."""
+    from .io import digest
+    src = ctx["input"]["math_script"]
+    if digest(src["path"]) != src["sha256"]:
+        raise Blocked("MATH_ASSET_STALE", "math_script.json changed during processing.")
+    authored = read_json(ctx["job"] / "math-bound.json")
+    if authored != read_json(src["path"]):
+        raise Blocked("MATH_ASSET_STALE", "Bound math script differs from frozen input.")
+    timings = read_json(ctx["job"] / "final-timing.json")
+    fish = read_json(ctx["job"] / "manifest.json")["segments"]
+    beats = authored["beats"]
+    segments = timings["segments"]
+    if not len(fish) == len(beats) == len(segments):
+        raise Blocked("MATH_TIMING", "Fish and math beat counts differ.")
+    for f, b, t in zip(fish, beats, segments):
+        if (f["id"] != b["segment_id"] or t["id"] != f["id"]
+                or t["scene_id"] != f["scene_id"]):
+            raise Blocked("MATH_TIMING", "Fish and math segment IDs must match in order.")
+    duration = math.ceil(float(timings["final_duration"]) * 30)
+    starts = [0] + [round(s["final_start"] * 30) for s in segments[1:]]
+    ends = starts[1:] + [duration]
+    if duration <= 0:
+        raise Blocked("MATH_TIMING", "Math video must have positive duration.")
+    scenes, captions, remotion_beats = [], [], []
+    left, right, current_page = [], [], 0
+    def mutate(items, action):
+        target = next((item for item in items if item["id"] == action["target_id"]), None)
+        if target is None:
+            return False
+        if action["type"] == "replace":
+            if "latex" in action:
+                target["kind"] = "latex"
+                target["latex"] = action["latex"]
+                target.pop("text", None)
+            else:
+                target["kind"] = "text"
+                target["text"] = action["text"]
+                target.pop("latex", None)
+        return True
+
+    for idx, (b, seg, start, end) in enumerate(zip(beats, segments, starts, ends)):
+        if (end <= start or float(seg["final_end"]) <= float(seg["final_start"])
+                or round(seg["final_start"] * 30) < start):
+            raise Blocked("MATH_TIMING", "Math segments require positive, ordered durations.")
+        page = b["page"]
+        if page != current_page:
+            left, right, current_page = [], [], page
+        active = []
+        for action in b["actions"]:
+            kind = action["type"]
+            if kind in ("add_text", "add_latex"):
+                item = {"id": action["id"], "kind": "text" if kind == "add_text" else "latex",
+                        "text": action["text"]} if kind == "add_text" else {
+                            "id": action["id"], "kind": "latex", "latex": action["latex"]}
+                left.append(item)
+                active.append(action["id"])
+            elif kind == "add_svg":
+                right.append({"id": action["id"], "kind": "svg", "data_ref": action["data_ref"]})
+                active.append(action["id"])
+            elif kind in ("highlight", "replace"):
+                if not mutate(left, action) and not mutate(right, action):
+                    raise Blocked("MATH_ACTIONS", "Unknown target during Remotion preparation.")
+                active.append(action["target_id"])
+        reveal_frame = round(float(seg["final_start"]) * 30) - start
+        remotion_beats.append({
+            "segment_id": b["segment_id"], "page": page,
+            "actions": b["actions"], "startFrame": round(float(seg["final_start"]) * 30),
+            "endFrame": round(float(seg["final_end"]) * 30),
+        })
+        scenes.append({
+            "background": "", "startFrame": start, "durationInFrames": end - start,
+            "blocks": [], "layoutFamily": "math_board_v2",
+            "layoutVariant": "full_screen", "motionFamily": "fish_reveal",
+            "mathBoard": {
+                "page": page,
+                "title": authored["pages"][page - 1]["title"],
+                "left": [dict(item) for item in left],
+                "right": [dict(item) for item in right],
+                "activeIds": active,
+                "revealFrame": reveal_frame,
+            },
+        })
+        captions.append({
+            "text": str(seg["display_text"]),
+            "startFrame": round(float(seg["final_start"]) * 30),
+            "endFrame": round(float(seg["final_end"]) * 30),
+        })
+    props = {
+        "visualTheme": "style4", "mathMode": "math_board_v2",
+        "mathLayout": {
+            "title_height": authored.get("layout", {}).get("title_height", 150),
+            "left_ratio": authored.get("layout", {}).get("left_ratio", 0.62),
+            "right_ratio": authored.get("layout", {}).get("right_ratio", 0.38),
+            "hide_right_if_empty": True,
+        },
+        "mathData": authored.get("data", {}),
+        "mathBeats": remotion_beats,
+        "audio": (ctx["public"] / "final-voice.m4a").relative_to(ctx["root"] / "public").as_posix(),
+        "durationInFrames": duration, "scenes": scenes, "captions": captions,
+    }
+    target = ctx["job"] / "remotion-job.json"
+    write_json(target, props, compact=True)
+    return [target]
+
+
+
 def prepare_remotion(ctx):
+    if ctx['input'].get('mode') == 'math_board_v2':
+        return prepare_math_script_remotion(ctx)
     if ctx['input'].get('mode') == 'math_board':
         return prepare_math_remotion(ctx)
     if ctx['input'].get('mode') == 'slideshow':
