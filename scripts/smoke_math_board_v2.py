@@ -39,4 +39,23 @@ props = {
     }],
     "captions": []
 }
+# A real 15-second read-only slate, followed by the old math-frame smoke.
+props["audioStartFrame"] = 450
+props["durationInFrames"] = 480
+props["scenes"][0]["startFrame"] = 450
+props["scenes"].insert(0, {
+    "background": "", "startFrame": 0, "durationInFrames": 450, "blocks": [],
+    "layoutFamily": "math_board_v2", "layoutVariant": "full_screen",
+    "motionFamily": "fish_reveal",
+    "mathBoard": {
+        "page": 0, "title": "Problem 20 — Read First",
+        "left": [
+            {"id": "reading-question", "kind": "text",
+             "text": "Solve x squared minus five x plus six equals zero."},
+            {"id": "reading-formula", "kind": "latex", "latex": "x^2-5x+6=0"},
+        ],
+        "right": [], "activeIds": [], "revealFrame": 0,
+        "hasGraph": False, "readingPrompt": "Take 15 seconds to read. Pause if you'd like to try it.",
+    },
+})
 (root / "math-v2-smoke-props.json").write_text(json.dumps(props, ensure_ascii=False), encoding="utf-8")
