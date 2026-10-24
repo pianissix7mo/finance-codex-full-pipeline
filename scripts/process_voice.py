@@ -229,18 +229,45 @@ def join_with_natural_pauses(segments, audio_parts, speed):
     return pieces, offsets, cursor_samples / RATE, boundaries
 
 
+def pad_opening_to_fixed_time(audio: np.ndarray, transition_seconds: float,
+                              target_seconds: int, leading_silence: float) -> tuple[np.ndarray, float]:
+    """Place lesson segment 2 at the precise intro endpoint, without cutting Fish."""
+    transition = round(transition_seconds * RATE)
+    target_samples = round((target_seconds - leading_silence) * RATE)
+    if transition < 0 or transition > len(audio):
+        raise ValueError("Invalid opening Fish segment boundary")
+    gap_samples = target_samples - transition
+    if gap_samples < 0:
+        raise ValueError(
+            f"The opening Fish narration is {abs(gap_samples) / RATE:.2f}s too long for "
+            f"a {target_seconds}s reading page. Shorten only the opening speech."
+        )
+    return np.concatenate((audio[:transition], np.zeros(gap_samples, dtype=np.float32),
+                           audio[transition:])), gap_samples / RATE
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Clean, concatenate, expand, and speed Fish Audio voice")
     parser.add_argument("rendered_manifest")
     parser.add_argument("--out-audio", required=True)
     parser.add_argument("--out-timing", required=True)
     parser.add_argument("--workers", type=int, choices=range(1, 5), default=4)
+    parser.add_argument("--reading-seconds", type=int, default=0)
+    parser.add_argument("--reading-segment-id", default="")
     args = parser.parse_args()
 
     data = json.loads(Path(args.rendered_manifest).read_text(encoding="utf-8"))
     segments = data.get("segments", [])
     if not segments:
         raise ValueError("No rendered segments")
+    narrated_intro = bool(args.reading_segment_id)
+    if narrated_intro:
+        if not 5 <= args.reading_seconds <= 30 or len(segments) < 2:
+            raise ValueError("Narrated math intro must have 5-30 seconds and a following lesson.")
+        if segments[0]["id"] != args.reading_segment_id:
+            raise ValueError("Narrated math intro must be the first Fish segment.")
+    elif args.reading_seconds:
+        raise ValueError("--reading-seconds requires --reading-segment-id")
 
     out_timing = Path(args.out_timing)
     speed, speed_state, speed_source = resolve_voice_speed(out_timing)
@@ -270,7 +297,18 @@ def main() -> int:
         timing_scale = playback_duration / cursor
         for boundary in boundaries:
             boundary['adjusted_pause_seconds'] *= speed * timing_scale
-        intro = np.zeros(int(RATE * INTRO_SILENCE_SECONDS), dtype=np.float32)
+        intro_silence = 0.12 if narrated_intro else INTRO_SILENCE_SECONDS
+        extra_reading_pause = 0.0
+        if narrated_intro:
+            # The first segment is the two-line spoken reading invitation.
+            # The next Fish segment must start at exactly 15s, even if
+            # this introduction happens to last only 8-12 seconds.
+            transition = raw_offsets[1]["clean_start"] * timing_scale
+            sped, extra_reading_pause = pad_opening_to_fixed_time(
+                sped, transition, args.reading_seconds, intro_silence)
+            boundaries[0]["kind"] = "fixed_reading"
+            boundaries[0]["adjusted_pause_seconds"] += extra_reading_pause
+        intro = np.zeros(round(RATE * intro_silence), dtype=np.float32)
         final_pcm = np.concatenate([intro, sped])
         final_wav = tmpdir / "final.wav"
         write_wav(final_wav, final_pcm)
@@ -279,23 +317,30 @@ def main() -> int:
         run(["ffmpeg","-y","-v","error","-i",str(final_wav),"-c:a","aac","-b:a","192k",str(out_audio)])
 
     final_segments = []
-    for seg in raw_offsets:
+    for index, seg in enumerate(raw_offsets):
+        shift = extra_reading_pause if narrated_intro and index > 0 else 0.0
         final_segments.append({
             "id": seg["id"],
             "scene_id": seg["scene_id"],
             "display_text": seg["display_text"],
-            "final_start": INTRO_SILENCE_SECONDS + seg["clean_start"] * timing_scale,
-            "final_end": INTRO_SILENCE_SECONDS + seg["clean_end"] * timing_scale,
+            "final_start": intro_silence + seg["clean_start"] * timing_scale + shift,
+            "final_end": intro_silence + seg["clean_end"] * timing_scale + shift,
         })
+    if narrated_intro:
+        # Round to the exact frame-aligned reading boundary. The PCM insertion
+        # above is sample-accurate (and any sub-sample difference is <0.021ms).
+        final_segments[1]["final_start"] = float(args.reading_seconds)
 
     timing = {
         "segments": final_segments,
-        "intro_silence_seconds": INTRO_SILENCE_SECONDS,
+        "intro_silence_seconds": intro_silence,
+        "narrated_reading_seconds": args.reading_seconds if narrated_intro else 0,
+        "narrated_reading_segment_id": args.reading_segment_id if narrated_intro else "",
         "speed": speed,
         "speed_range": json.loads(speed_state.read_text(encoding="utf-8"))["speed_range"],
         "speed_mode": SPEED_MODE,
         "reference_db": reference_db,
-        "final_duration": INTRO_SILENCE_SECONDS + playback_duration,
+        "final_duration": intro_silence + playback_duration + extra_reading_pause,
         "pause_processing_version": 1,
         "pause_boundaries": boundaries,
     }

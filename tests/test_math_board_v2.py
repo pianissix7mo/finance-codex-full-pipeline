@@ -144,6 +144,68 @@ class MathBoardV2Tests(unittest.TestCase):
             with self.assertRaises(Blocked):
                 validate_math_script({**math, "intro": intro}, ["b1", "b2", "b3"])
 
+    def test_narrated_intro_15s_countdown_and_no_extra_audio_offset(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            source = base / "input"
+            authored = fixture(source)
+            authored["intro"] = {
+                "duration_seconds": 15,
+                "narration_segment_id": "b1",
+                "title": "Read the problem",
+                "question": "Solve the equation below. Take fifteen seconds to read.",
+                "formula": "x^2-5x+6=0",
+            }
+            authored["beats"][0]["actions"] = []
+            authored["beats"][1]["actions"] = [
+                {"type": "add_text", "id": "t2", "text": "Start with a picture."},
+                {"type": "add_latex", "id": "eq1", "latex": "(x-2)(x-3)=0"},
+            ]
+            write_json(source / "math_script.json", authored)
+            job = base / "job"
+            payload = load_input(source, ROOT, job, visual_theme="style4")
+            public = base / "public" / "jobs" / "narrated-test"
+            public.mkdir(parents=True)
+            ctx = {"input": payload, "root": base, "job": job, "public": public}
+            bind_math_script(ctx)
+            manifest = read_json(job / "manifest.json")["segments"]
+            write_json(job / "final-timing.json", {
+                "final_duration": 19.0,
+                "narrated_reading_seconds": 15,
+                "narrated_reading_segment_id": "b1",
+                "segments": [
+                    {"id": seg["id"], "scene_id": seg["scene_id"],
+                     "display_text": seg["display_text"],
+                     "final_start": st, "final_end": en}
+                    for seg, st, en in zip(
+                        manifest, [.12, 15., 17.5], [10.5, 17.4, 19.0])
+                ],
+            })
+            props = read_json(prepare_remotion(ctx)[0])
+            self.assertEqual(props["audioStartFrame"], 0)
+            self.assertEqual(props["durationInFrames"], 570)
+            self.assertEqual([sc["startFrame"] for sc in props["scenes"]], [0, 450, 525])
+            self.assertEqual(props["scenes"][0]["durationInFrames"], 450)
+            self.assertEqual(props["scenes"][0]["mathBoard"]["readingCountdownSeconds"], 5)
+            self.assertEqual(len(props["mathBeats"]), 3)
+            self.assertEqual(props["mathBeats"][0]["actions"], [])
+            self.assertEqual(props["captions"][0]["startFrame"], 450)
+            self.assertEqual(len(props["captions"]), 2)
+            self.assertEqual(len(manifest), 3)
+
+    def test_audio_reading_pause_has_exact_sample_alignment(self):
+        import numpy as np
+        from process_voice import RATE, pad_opening_to_fixed_time
+        sample = np.ones(3 * RATE, dtype=np.float32)
+        padded, silence = pad_opening_to_fixed_time(sample, 1.0, 15, 0.12)
+        self.assertEqual(len(padded), 3 * RATE + round((15 - 0.12 - 1) * RATE))
+        self.assertAlmostEqual(silence, 13.88)
+        self.assertEqual(padded[0], 1)
+        self.assertEqual(padded[RATE + RATE], 0)
+        self.assertEqual(padded[round((15 - 0.12) * RATE)], 1)
+        with self.assertRaises(ValueError):
+            pad_opening_to_fixed_time(sample, 20.0, 15, 0.12)
+
     def test_invalid_action_data_and_layout(self):
         for fault in ("segment", "ref", "page", "duplicate", "target", "path", "html", "layout"):
             with self.subTest(fault=fault), tempfile.TemporaryDirectory() as tmp:

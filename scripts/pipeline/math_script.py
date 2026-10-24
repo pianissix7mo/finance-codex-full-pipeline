@@ -54,6 +54,12 @@ def validate_math_script(raw, segment_ids):
             val = intro.get(field)
             if not isinstance(val, str) or not val.strip() or len(val) > limit:
                 raise Blocked("MATH_INTRO", "intro." + field + " is required and must fit the reading page.")
+        voice_id = intro.get("narration_segment_id")
+        if voice_id is not None:
+            if not isinstance(voice_id, str) or not _ID.fullmatch(voice_id):
+                raise Blocked("MATH_INTRO", "intro.narration_segment_id must be a safe Fish segment ID.")
+            if len(segment_ids) < 2 or voice_id != segment_ids[0]:
+                raise Blocked("MATH_INTRO", "The opening voice must be the first Fish segment, followed by a teaching segment.")
         formula = intro.get("formula")
         if formula is not None and (not isinstance(formula, str) or len(formula) > 500):
             raise Blocked("MATH_INTRO", "intro.formula must be a short LaTeX string.")
@@ -160,6 +166,10 @@ def validate_math_script(raw, segment_ids):
                         raise Blocked("MATH_ACTIONS", "replace needs nonempty text or latex.")
             elif kind == "new_page" and (index == 0 or index > 0 and page == beats[index - 1]["page"]):
                 raise Blocked("MATH_PAGE", "new_page is only valid when page advances.")
+    if intro and intro.get("narration_segment_id"):
+        first = beats[0]
+        if first.get("actions") != []:
+            raise Blocked("MATH_INTRO", "Narrated reading beat must have empty actions; its question is shown by intro.")
     if previous_page != len(pages):
         raise Blocked("MATH_PAGES", "All declared pages must be used.")
     return raw
