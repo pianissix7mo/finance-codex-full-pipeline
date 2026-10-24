@@ -14,7 +14,7 @@ export const MathBoardScene: React.FC<{
 }> = ({board, layout, data}) => {
   const titleHeight = layout.title_height;
   const availableWidth = BOARD_W - X * 2;
-  const graphVisible = board.right.length > 0;
+  const graphVisible = board.hasGraph;
   const leftWidth = graphVisible
     ? availableWidth * layout.left_ratio
     : availableWidth * 0.92;
