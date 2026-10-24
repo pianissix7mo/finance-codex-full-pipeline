@@ -69,6 +69,45 @@ class FinalMediaTests(unittest.TestCase):
                 writer.writeframes(samples.tobytes())
             self.assertGreater(validate_final.opening_buffer_speech_hits(wav, 0.02, -42), 0)
 
+    def test_narrated_math_final_qa_passes_full_main_after_temp_wav_cleanup(self):
+        import array
+        import contextlib
+        import io
+        import wave
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            movie = root / 'final.mp4'
+            movie.write_bytes(b'stub')
+            timings = root / 'timing.json'
+            timings.write_text(json.dumps({
+                'final_duration': 3.0,
+                'intro_silence_seconds': 0.12,
+                'narrated_reading_segment_id': 'b01',
+                'segments': [
+                    {'id': 'b01', 'final_start': 0.12, 'final_end': 1.5},
+                    {'id': 'b02', 'final_start': 1.5, 'final_end': 3.0},
+                ],
+            }))
+            def fake_decode(unused_video, target):
+                samples = array.array('h', [0] * 1920 + [12000] * (48000 - 1920))
+                with wave.open(str(target), 'wb') as writer:
+                    writer.setnchannels(1)
+                    writer.setsampwidth(2)
+                    writer.setframerate(16000)
+                    writer.writeframes(samples.tobytes())
+            stdout = io.StringIO()
+            media = {'width': 1920, 'height': 1080,
+                     'video_decoded': True, 'audio_present': True, 'duration': 3.0}
+            with (patch.object(validate_final, 'validate_video_stream', return_value=media),
+                  patch.object(validate_final, 'decode_audio', side_effect=fake_decode),
+                  patch.object(validate_final.shutil, 'which', return_value='ffmpeg'),
+                  patch.object(sys, 'argv', ['validate_final.py', str(movie), '--timing', str(timings)]),
+                  contextlib.redirect_stdout(stdout)):
+                self.assertEqual(validate_final.main(), 0)
+            receipt = json.loads(stdout.getvalue())
+            self.assertEqual(receipt['segments_checked'], 2)
+            self.assertEqual(receipt['errors'], [])
+
     def test_uploader_reuses_only_valid_same_media_and_timing_receipt(self):
         with tempfile.TemporaryDirectory() as tmp:
             base=Path(tmp);video=base/'final.mp4';video.write_bytes(b'validated')
