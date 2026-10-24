@@ -95,6 +95,7 @@ def main() -> int:
     )
     parser.add_argument("video")
     parser.add_argument("--timing", required=True)
+    parser.add_argument("--audio-offset-seconds", type=float, default=0.0)
     parser.add_argument("--speech-threshold-db", type=float, default=-42.0)
     args = parser.parse_args()
 
@@ -127,6 +128,9 @@ def main() -> int:
 
     threshold = args.speech_threshold_db
     errors: list[str] = []
+    offset = args.audio_offset_seconds
+    if not math.isfinite(offset) or offset < 0 or offset > 3600:
+        raise ValueError("audio offset must be finite and nonnegative")
 
     expected_duration = float(timing.get("final_duration", 0.0) or 0.0)
     intro_silence = float(timing.get("intro_silence_seconds", 1.0) or 1.0)
@@ -134,11 +138,11 @@ def main() -> int:
         errors.append("decoded audio duration differs from container duration by more than 1 second")
     if not math.isfinite(expected_duration) or expected_duration <= 0:
         errors.append("expected final voice duration must be finite and positive")
-    if expected_duration and abs(decoded_duration - expected_duration) > 1.0:
+    if expected_duration and abs(decoded_duration - (expected_duration + offset)) > 1.0:
         errors.append("decoded audio duration differs from the final processed voice timing by more than 1 second")
 
     # The opening buffer should remain effectively silent.
-    intro_hits = speech_hits(levels, 0.0, max(0.0, intro_silence - 0.1), threshold)
+    intro_hits = speech_hits(levels, 0.0, max(0.0, intro_silence + offset - 0.1), threshold)
     if intro_hits:
         errors.append("audible speech detected inside the required opening buffer")
 
@@ -160,8 +164,8 @@ def main() -> int:
         if previous_end is not None and start < previous_end - 0.05:
             errors.append(f"semantic segment order/timing overlaps unexpectedly at {seg_id}")
 
-        hits = speech_hits(levels, start, end, threshold)
-        per_segment.append({"id": seg_id, "start": start, "end": end, "speech_windows": hits})
+        hits = speech_hits(levels, start + offset, end + offset, threshold)
+        per_segment.append({"id": seg_id, "start": start + offset, "end": end + offset, "speech_windows": hits})
         if hits < 1:
             errors.append(f"no audible speech detected inside semantic segment {seg_id}")
 
@@ -169,8 +173,11 @@ def main() -> int:
 
     # Whole-track sanity checks catch the historical failure mode where the second half
     # of a muxed file exists by duration but contains no real voice.
-    midpoint = max(1, len(levels) // 2)
-    first_half_hits = sum(x > threshold for x in levels[:midpoint])
+    # Split only the actual narrated portion: a reading slate may occupy
+    # more than half of a very short video, without losing any Fish audio.
+    audible_start = min(len(levels), max(0, int(offset / CHUNK_SECONDS)))
+    midpoint = audible_start + max(1, (len(levels) - audible_start) // 2)
+    first_half_hits = sum(x > threshold for x in levels[audible_start:midpoint])
     second_half_hits = sum(x > threshold for x in levels[midpoint:])
     if first_half_hits < 1:
         errors.append("no audible speech detected in first half")
@@ -179,10 +186,10 @@ def main() -> int:
 
     last_end = float(segments[-1].get("final_end", 0.0) or 0.0)
     if last_end > 0:
-        last_hits = speech_hits(levels, float(segments[-1]["final_start"]), last_end, threshold)
+        last_hits = speech_hits(levels, float(segments[-1]["final_start"]) + offset, last_end + offset, threshold)
         if last_hits < 1:
             errors.append("final semantic segment contains no audible speech")
-        if decoded_duration + 0.25 < last_end:
+        if decoded_duration + 0.25 < last_end + offset:
             errors.append("rendered audio ends before the final semantic segment finishes")
 
     result = {
@@ -191,7 +198,8 @@ def main() -> int:
         "container_duration": container_duration,
         "decoded_audio_duration": decoded_duration,
         "expected_final_voice_duration": expected_duration,
-        "intro_silence_seconds": intro_silence,
+        "intro_silence_seconds": intro_silence + offset,
+        "audio_offset_seconds": offset,
         "first_half_speech_windows": first_half_hits,
         "second_half_speech_windows": second_half_hits,
         "segments_checked": len(per_segment),

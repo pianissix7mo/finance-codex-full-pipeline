@@ -568,10 +568,12 @@ const CaptionLayer: React.FC<{captions: VideoJob['captions']}> = ({captions}) =>
   );
 };
 
-export const FinanceVideo: React.FC<VideoJob> = ({audio, scenes, captions, hook, visualTheme = 'style1', mathMode, mathLayout, mathData}) => {
+export const FinanceVideo: React.FC<VideoJob> = ({audio, audioStartFrame = 0, scenes, captions, hook, visualTheme = 'style1', mathMode, mathLayout, mathData}) => {
   return (
     <AbsoluteFill style={{backgroundColor: '#000'}}>
-      <Audio src={staticFile(audio)} />
+      {audioStartFrame > 0
+        ? <Sequence from={audioStartFrame}><Audio src={staticFile(audio)} /></Sequence>
+        : <Audio src={staticFile(audio)} />}
       {hook && <Sequence from={0} durationInFrames={hook.durationInFrames}>
         <AbsoluteFill><OffthreadVideo src={staticFile(hook.file)} muted style={{width:'100%',height:'100%',objectFit:'cover'}} /></AbsoluteFill>
       </Sequence>}

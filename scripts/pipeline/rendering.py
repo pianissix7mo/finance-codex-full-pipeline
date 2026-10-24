@@ -259,8 +259,43 @@ def prepare_math_script_remotion(ctx):
             "startFrame": round(float(seg["final_start"]) * 30),
             "endFrame": round(float(seg["final_end"]) * 30),
         })
+    # Put an actual silent reading page ahead of the Fish-audio timeline.
+    # The input narration and final-timing.json remain frozen; only render timing shifts.
+    intro = authored.get("intro")
+    intro_frames = 0
+    if intro:
+        intro_frames = int(intro["duration_seconds"]) * 30
+        question_items = [{"id": "intro-question", "kind": "text", "text": intro["question"]}]
+        if intro.get("formula"):
+            question_items.append({
+                "id": "intro-formula", "kind": "latex", "latex": intro["formula"],
+            })
+        opening = {
+            "background": "", "startFrame": 0, "durationInFrames": intro_frames,
+            "blocks": [], "layoutFamily": "math_board_v2",
+            "layoutVariant": "full_screen", "motionFamily": "fish_reveal",
+            "mathBoard": {
+                "page": 0, "title": intro["title"],
+                "left": question_items, "right": [], "activeIds": [],
+                "revealFrame": 0, "hasGraph": False,
+                "readingPrompt": "Take 15 seconds to read. Pause if you'd like to try it."
+                    if intro["duration_seconds"] == 15 else
+                    "Read the question. Pause if you'd like to try it.",
+            },
+        }
+        for scene in scenes:
+            scene["startFrame"] += intro_frames
+        for caption in captions:
+            caption["startFrame"] += intro_frames
+            caption["endFrame"] += intro_frames
+        for beat in remotion_beats:
+            beat["startFrame"] += intro_frames
+            beat["endFrame"] += intro_frames
+        scenes.insert(0, opening)
+        duration += intro_frames
     props = {
         "visualTheme": "style4", "mathMode": "math_board_v2",
+        "audioStartFrame": intro_frames,
         "mathLayout": {
             "title_height": authored.get("layout", {}).get("title_height", 150),
             "left_ratio": authored.get("layout", {}).get("left_ratio", 0.62),

@@ -33,6 +33,7 @@ export type MathBoardState = {
   activeIds: string[];
   revealFrame: number;
   hasGraph: boolean;
+  readingPrompt?: string;
 };
 
 export type MathSvgElement = {
@@ -97,6 +98,7 @@ export type Scene = {
 
 export type VideoJob = {
   audio: string;
+  audioStartFrame?: number;
   visualTheme?: VisualThemeName;
   mathMode?: 'math_board_v2';
   mathLayout?: MathBoardLayout;

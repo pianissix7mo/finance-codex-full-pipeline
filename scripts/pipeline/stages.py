@@ -312,7 +312,11 @@ def execute_stage(number, ctx):
     if number == 9:
         target = job / 'audio-validation.json'
         video = job/'final.mp4'
-        result = json.loads(script(root, 'validate_final.py', video, '--timing', job/'final-timing.json', timeout=1800))
+        rendered_job = read_json(job/'remotion-job.json')
+        offset_seconds = float(rendered_job.get('audioStartFrame', 0)) / 30.0
+        result = json.loads(script(root, 'validate_final.py', video, '--timing',
+                                   job/'final-timing.json',
+                                   '--audio-offset-seconds', str(offset_seconds), timeout=1800))
         result['sha256'] = digest(video)
         result['timing_sha256'] = digest(job/'final-timing.json')
         write_json(target,result,compact=True)
