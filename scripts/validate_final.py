@@ -89,6 +89,33 @@ def speech_hits(levels: list[float], start: float, end: float, threshold: float)
     return sum(levels[i] > threshold for i in indices_for_window(start, end, len(levels)))
 
 
+def opening_buffer_speech_hits(wav_path: Path, end_seconds: float, threshold: float) -> int:
+    """Inspect only samples in the required quiet interval, not overlapping 250ms bins.
+
+    A narrated math intro starts at 0.12s. The old 0-0.25s analysis bin
+    included its legitimate voice and incorrectly rejected the entire MP4.
+    Keep a 100ms encoder-margin before the next voiced segment.
+    """
+    if end_seconds <= 0:
+        return 0
+    hits = 0
+    with wave.open(str(wav_path), "rb") as wf:
+        rate = wf.getframerate()
+        if wf.getnchannels() != 1 or wf.getsampwidth() != 2:
+            raise ValueError("Expected mono 16-bit decoded WAV")
+        remaining = min(wf.getnframes(), int(end_seconds * rate))
+        chunk_frames = max(1, int(0.02 * rate))
+        while remaining > 0:
+            count = min(chunk_frames, remaining)
+            raw = wf.readframes(count)
+            if not raw:
+                break
+            if rms_db(raw) > threshold:
+                hits += 1
+            remaining -= count
+    return hits
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="Decode final.mp4 and verify the complete rendered narration, including every Fish segment"
@@ -142,7 +169,7 @@ def main() -> int:
         errors.append("decoded audio duration differs from the final processed voice timing by more than 1 second")
 
     # The opening buffer should remain effectively silent.
-    intro_hits = speech_hits(levels, 0.0, max(0.0, intro_silence + offset - 0.1), threshold)
+    intro_hits = opening_buffer_speech_hits(wav_path, max(0.0, intro_silence + offset - 0.1), threshold)
     if intro_hits:
         errors.append("audible speech detected inside the required opening buffer")
 
