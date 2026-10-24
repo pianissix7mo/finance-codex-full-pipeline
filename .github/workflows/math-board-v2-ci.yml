@@ -1,0 +1,25 @@
+name: Style 4 v2 Math Board CI
+on:
+  push:
+    branches: [feat/math-board-v2-remotion]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  math-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: python -m pip install pillow
+      - run: python -m compileall -q scripts/pipeline tests/test_math_board_v2.py
+      - run: python -m unittest tests.test_math_board_v2 -v
+      - run: python -m unittest tests.test_math_board -v
+      - run: npm ci --no-audit --no-fund
+      - run: npx tsc --noEmit
