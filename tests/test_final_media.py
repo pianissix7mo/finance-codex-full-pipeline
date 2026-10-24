@@ -45,6 +45,30 @@ class FinalMediaTests(unittest.TestCase):
                 subprocess.CalledProcessError(1,['ffmpeg'])]),self.assertRaises(subprocess.CalledProcessError):
             validate_final.validate_video_stream(Path('video.mp4'))
 
+    def test_narrated_math_intro_avoids_250ms_silence_false_positive(self):
+        import array
+        import wave
+        with tempfile.TemporaryDirectory() as tmp:
+            wav = Path(tmp) / 'intro.wav'
+            samples = array.array('h', [0] * 1920 + [12000] * 6400)
+            with wave.open(str(wav), 'wb') as writer:
+                writer.setnchannels(1)
+                writer.setsampwidth(2)
+                writer.setframerate(16000)
+                writer.writeframes(samples.tobytes())
+            levels, _ = validate_final.chunk_db_levels(wav)
+            # Old check accidentally included voiced audio at 0.12s.
+            self.assertGreater(validate_final.speech_hits(levels, 0.0, 0.02, -42), 0)
+            self.assertEqual(validate_final.opening_buffer_speech_hits(wav, 0.02, -42), 0)
+            # Real speech inside the required quiet interval must still fail.
+            samples[0:320] = array.array('h', [12000] * 320)
+            with wave.open(str(wav), 'wb') as writer:
+                writer.setnchannels(1)
+                writer.setsampwidth(2)
+                writer.setframerate(16000)
+                writer.writeframes(samples.tobytes())
+            self.assertGreater(validate_final.opening_buffer_speech_hits(wav, 0.02, -42), 0)
+
     def test_uploader_reuses_only_valid_same_media_and_timing_receipt(self):
         with tempfile.TemporaryDirectory() as tmp:
             base=Path(tmp);video=base/'final.mp4';video.write_bytes(b'validated')
