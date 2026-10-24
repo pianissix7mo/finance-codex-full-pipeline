@@ -23,3 +23,7 @@ jobs:
       - run: python -m unittest discover -s tests -p test_math_board.py -v
       - run: npm ci --no-audit --no-fund
       - run: npx tsc --noEmit
+      - run: python scripts/smoke_math_board_v2.py
+      - run: npx remotion browser ensure
+      - run: npx remotion still src/index.ts FinanceVideo math-v2-smoke.png --frame=18 --props=math-v2-smoke-props.json
+      - run: python -c "from PIL import Image; assert Image.open('math-v2-smoke.png').size == (1920, 1080)"
