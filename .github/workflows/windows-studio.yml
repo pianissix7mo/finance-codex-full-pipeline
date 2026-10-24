@@ -64,8 +64,18 @@ jobs:
         run: python -m unittest discover -s tests -p test_style3_controller_resume.py -v
       - name: Test Fish-timed math board ZIP mode
         run: python -m unittest discover -s tests -p test_math_board.py -v
+      - name: Test Style4 v2 hybrid keyframes and narrated-intro media QA
+        run: |
+          python -m unittest discover -s tests -p test_math_hybrid.py -v
+          python -m unittest discover -s tests -p test_final_media.py -v
+          python -m unittest discover -s tests -p test_math_board_v2.py -v
       - name: Bundle Chromium
         run: node node_modules/@remotion/cli/remotion-cli.js browser ensure
+      - name: Smoke selected-frame Remotion CLI contract
+        run: |
+          python scripts/smoke_math_board_v2.py
+          node node_modules/@remotion/cli/remotion-cli.js render src/index.ts FinanceVideo math-hybrid-smoke-frames --props=math-v2-smoke-props.json --frames=0,300,345,450,468 --sequence --image-format=png --image-sequence-pattern=frame_[frame].[ext]
+          python -c "from pathlib import Path; p=Path('math-hybrid-smoke-frames'); files=list(p.glob('frame_*.png')); assert len(files)==5, files; assert all(f.stat().st_size>1000 for f in files)"
       - name: Build portable Windows x64 application (no test runs)
         run: python packaging/build_windows.py
       - name: Verify and archive main Windows portable package
