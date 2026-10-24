@@ -173,8 +173,11 @@ def main() -> int:
 
     # Whole-track sanity checks catch the historical failure mode where the second half
     # of a muxed file exists by duration but contains no real voice.
-    midpoint = max(1, len(levels) // 2)
-    first_half_hits = sum(x > threshold for x in levels[:midpoint])
+    # Split only the actual narrated portion: a reading slate may occupy
+    # more than half of a very short video, without losing any Fish audio.
+    audible_start = min(len(levels), max(0, int(offset / CHUNK_SECONDS)))
+    midpoint = audible_start + max(1, (len(levels) - audible_start) // 2)
+    first_half_hits = sum(x > threshold for x in levels[audible_start:midpoint])
     second_half_hits = sum(x > threshold for x in levels[midpoint:])
     if first_half_hits < 1:
         errors.append("no audible speech detected in first half")
