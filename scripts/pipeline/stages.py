@@ -291,7 +291,15 @@ def execute_stage(number, ctx):
     if number == 5:
         audio, timing = ctx['public']/'final-voice.m4a', job/'final-timing.json'
         speed_state = job/'voice-speed.json'
-        script(root, 'process_voice.py', job/'tts/rendered_segments.json', '--out-audio', audio, '--out-timing', timing, timeout=7200)
+        voice_args = []
+        if ctx['input'].get('mode') == 'math_board_v2':
+            authored_math = read_json(ctx['input']['math_script']['path'])
+            reading = authored_math.get('intro') or {}
+            if reading.get('narration_segment_id'):
+                voice_args = ['--reading-seconds', str(reading['duration_seconds']),
+                              '--reading-segment-id', reading['narration_segment_id']]
+        script(root, 'process_voice.py', job/'tts/rendered_segments.json',
+               '--out-audio', audio, '--out-timing', timing, *voice_args, timeout=7200)
         if not speed_state.is_file():
             raise Blocked('VOICE_SPEED_STATE_MISSING', 'Stage 5 must persist the per-video voice speed before downstream timing/render work')
         state_speed = float(read_json(speed_state).get('speed', 0.0) or 0.0)
