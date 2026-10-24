@@ -562,6 +562,21 @@ def render(ctx):
     _prepare_render_font(ctx['root'])
     browser_args = _prepare_remotion_browser(ctx, cli)
     output = ctx['job'] / 'final.mp4'
+    # Style 4 v2 only: sample frames at actual visual changes and hold the
+    # intervening intervals in FFmpeg. Preserve full Remotion as a safe fallback.
+    # FINANCE_MATH_HYBRID=0 allows a deterministic old-vs-new benchmark.
+    render_concurrency = ctx.get('render_concurrency', RENDER_CONCURRENCY)
+    if (ctx['input'].get('mode') == 'math_board_v2'
+            and os.getenv('FINANCE_MATH_HYBRID', '1') != '0'):
+        try:
+            from .math_hybrid import render_hybrid_math
+            render_hybrid_math(ctx, cli, props, output, browser_args,
+                               render_concurrency)
+            return [output]
+        except Exception as exc:
+            print('MATH_HYBRID_FALLBACK ' + str(exc)[-1500:], flush=True)
+            print('REMOTION_RENDER_RESET', flush=True)
+            output.unlink(missing_ok=True)
     command = [cli, 'render', 'src/index.ts', 'FinanceVideo', output,
                '--props', props, '--codec=h264', '--pixel-format=yuv420p']
     render_concurrency = ctx.get('render_concurrency', RENDER_CONCURRENCY)
