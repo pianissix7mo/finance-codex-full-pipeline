@@ -157,6 +157,10 @@ class MathBoardV2Tests(unittest.TestCase):
                 "formula": "x^2-5x+6=0",
             }
             authored["beats"][0]["actions"] = []
+            authored["beats"][1]["actions"] = [
+                {"type": "add_text", "id": "t2", "text": "Start with a picture."},
+                {"type": "add_latex", "id": "eq1", "latex": "(x-2)(x-3)=0"},
+            ]
             write_json(source / "math_script.json", authored)
             job = base / "job"
             payload = load_input(source, ROOT, job, visual_theme="style4")
