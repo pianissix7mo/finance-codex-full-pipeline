@@ -6,6 +6,20 @@ ZIP files: original_narration.txt, fish_manifest.json, math_script.json.
 Optional: metadata.json and thumbnail.jpg/png.
 The EXE does not generate math illustrations. Author the math_script in the ZIP.
 
+To add a **truly silent 15-second question-reading screen** before the first
+Fish segment, put this top-level optional object in math_script.json:
+
+    "intro": {
+      "duration_seconds": 15,
+      "title": "Problem 20",
+      "question": "A concise rewritten statement, preserving all mathematical facts.",
+      "formula": "g=\\frac{a\\sqrt{b}-c}{d}\\quad\\text{Find }a+b+c+d"
+    }
+
+The intro is NOT a Fish beat, is NOT narrated, and does not alter the frozen
+original narration. Remotion adds 450 frames and delays the voice and captions
+by exactly 15 seconds. The first normal Fish beat still uses page=1.
+
 math_script.json example:
 
     {
