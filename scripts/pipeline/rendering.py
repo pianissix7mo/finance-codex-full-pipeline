@@ -191,6 +191,11 @@ def prepare_math_script_remotion(ctx):
         raise Blocked("MATH_TIMING", "Math video must have positive duration.")
     scenes, captions, remotion_beats = [], [], []
     left, right, current_page = [], [], 0
+    page_has_graph = {
+        page: any(b["page"] == page and
+                  any(a["type"] == "add_svg" for a in b["actions"]) for b in beats)
+        for page in range(1, len(authored["pages"]) + 1)
+    }
     def mutate(items, action):
         target = next((item for item in items if item["id"] == action["target_id"]), None)
         if target is None:
@@ -246,6 +251,7 @@ def prepare_math_script_remotion(ctx):
                 "right": [dict(item) for item in right],
                 "activeIds": active,
                 "revealFrame": reveal_frame,
+                "hasGraph": page_has_graph[page],
             },
         })
         captions.append({
