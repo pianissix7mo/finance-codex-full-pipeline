@@ -219,7 +219,9 @@ def render_hybrid_math(ctx, cli, props_file, output, browser_args, concurrency):
     props = read_json(props_file)
     frames = changing_frames(props)
     total = props["durationInFrames"]
-    if len(frames) >= math.ceil(total * 0.75):
+    if len(frames) >= math.ceil(total * 0.75) or len(frames) > 1800:
+        # Also stay well below the Windows CreateProcess command-line limit:
+        # --frames=... contains every selected timestamp.
         raise ValueError("Too many changing frames for hybrid rendering")
     folder = Path(ctx["job"]) / "math-hybrid-frames"
     if folder.exists():
