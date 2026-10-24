@@ -42,6 +42,21 @@ def validate_math_script(raw, segment_ids):
     if abs(left + right - 1) > 0.00001 or layout.get("hide_right_if_empty", True) is not True:
         raise Blocked("MATH_LAYOUT", "Left/right ratios must sum to 1; empty graphs must be hidden.")
 
+    # Optional read-only opening page. No Fish segment: it is real silent screen time.
+    intro = raw.get("intro")
+    if intro is not None:
+        if not isinstance(intro, dict):
+            raise Blocked("MATH_INTRO", "intro must be an object.")
+        seconds = intro.get("duration_seconds")
+        if type(seconds) is not int or not 5 <= seconds <= 30:
+            raise Blocked("MATH_INTRO", "intro.duration_seconds must be an integer 5-30.")
+        for field, limit in (("title", 120), ("question", 800)):
+            val = intro.get(field)
+            if not isinstance(val, str) or not val.strip() or len(val) > limit:
+                raise Blocked("MATH_INTRO", "intro." + field + " is required and must fit the reading page.")
+        formula = intro.get("formula")
+        if formula is not None and (not isinstance(formula, str) or len(formula) > 500):
+            raise Blocked("MATH_INTRO", "intro.formula must be a short LaTeX string.")
     pages = raw.get("pages")
     if not isinstance(pages, list) or not 1 <= len(pages) <= 100:
         raise Blocked("MATH_PAGES", "Provide 1-100 sequential page definitions.")
