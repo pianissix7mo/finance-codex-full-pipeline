@@ -184,6 +184,15 @@ def prepare_math_script_remotion(ctx):
         if (f["id"] != b["segment_id"] or t["id"] != f["id"]
                 or t["scene_id"] != f["scene_id"]):
             raise Blocked("MATH_TIMING", "Fish and math segment IDs must match in order.")
+    intro = authored.get("intro")
+    narrated_intro = bool(intro and intro.get("narration_segment_id"))
+    if narrated_intro:
+        if fish[0]["id"] != intro["narration_segment_id"]:
+            raise Blocked("MATH_INTRO", "First Fish segment must narrate the question-reading invitation.")
+        if (timings.get("narrated_reading_segment_id") != intro["narration_segment_id"]
+                or timings.get("narrated_reading_seconds") != intro["duration_seconds"]
+                or abs(float(segments[1]["final_start"]) - intro["duration_seconds"]) > 0.035):
+            raise Blocked("MATH_INTRO_TIMING", "Fish voice must reserve exactly the first 15 seconds for reading.")
     duration = math.ceil(float(timings["final_duration"]) * 30)
     starts = [0] + [round(s["final_start"] * 30) for s in segments[1:]]
     ends = starts[1:] + [duration]
@@ -215,6 +224,15 @@ def prepare_math_script_remotion(ctx):
         if (end <= start or float(seg["final_end"]) <= float(seg["final_start"])
                 or round(seg["final_start"] * 30) < start):
             raise Blocked("MATH_TIMING", "Math segments require positive, ordered durations.")
+        if narrated_intro and idx == 0:
+            # The intro voice has a Fish segment and beat, but the entire
+            # first 15s show the full rewritten question, never teaching steps.
+            remotion_beats.append({
+                "segment_id": b["segment_id"], "page": 0,
+                "actions": [], "startFrame": round(float(seg["final_start"]) * 30),
+                "endFrame": round(float(seg["final_end"]) * 30),
+            })
+            continue
         page = b["page"]
         if page != current_page:
             left, right, current_page = [], [], page
@@ -259,9 +277,8 @@ def prepare_math_script_remotion(ctx):
             "startFrame": round(float(seg["final_start"]) * 30),
             "endFrame": round(float(seg["final_end"]) * 30),
         })
-    # Put an actual silent reading page ahead of the Fish-audio timeline.
-    # The input narration and final-timing.json remain frozen; only render timing shifts.
-    intro = authored.get("intro")
+    # Both intro modes show a real 15s question slate. Narrated mode reserves
+    # that time inside processed Fish audio; older silent mode prepends it.
     intro_frames = 0
     if intro:
         intro_frames = int(intro["duration_seconds"]) * 30
@@ -278,24 +295,24 @@ def prepare_math_script_remotion(ctx):
                 "page": 0, "title": intro["title"],
                 "left": question_items, "right": [], "activeIds": [],
                 "revealFrame": 0, "hasGraph": False,
-                "readingPrompt": "Take 15 seconds to read. Pause if you'd like to try it."
-                    if intro["duration_seconds"] == 15 else
-                    "Read the question. Pause if you'd like to try it.",
+                "readingPrompt": "Pause if you'd like to try it.",
+                "readingCountdownSeconds": 5 if intro["duration_seconds"] == 15 else 0,
             },
         }
-        for scene in scenes:
-            scene["startFrame"] += intro_frames
-        for caption in captions:
-            caption["startFrame"] += intro_frames
-            caption["endFrame"] += intro_frames
-        for beat in remotion_beats:
-            beat["startFrame"] += intro_frames
-            beat["endFrame"] += intro_frames
+        if not narrated_intro:
+            for scene in scenes:
+                scene["startFrame"] += intro_frames
+            for caption in captions:
+                caption["startFrame"] += intro_frames
+                caption["endFrame"] += intro_frames
+            for beat in remotion_beats:
+                beat["startFrame"] += intro_frames
+                beat["endFrame"] += intro_frames
+            duration += intro_frames
         scenes.insert(0, opening)
-        duration += intro_frames
     props = {
         "visualTheme": "style4", "mathMode": "math_board_v2",
-        "audioStartFrame": intro_frames,
+        "audioStartFrame": 0 if narrated_intro else intro_frames,
         "mathLayout": {
             "title_height": authored.get("layout", {}).get("title_height", 150),
             "left_ratio": authored.get("layout", {}).get("left_ratio", 0.62),
