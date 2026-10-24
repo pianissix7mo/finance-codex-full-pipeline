@@ -16,6 +16,7 @@ import {
 } from 'remotion';
 import type {InfoBlock, Scene, VideoJob, VisualThemeName} from './job';
 import {STYLE_2_THEME} from './visual-themes';
+import {MathBoardScene} from './math/MathBoardScene';
 
 // Bundle the Chinese font with the Remotion app so fresh sandboxes do not
 // depend on OS-installed CJK fonts or runtime web-font downloads.
@@ -567,7 +568,7 @@ const CaptionLayer: React.FC<{captions: VideoJob['captions']}> = ({captions}) =>
   );
 };
 
-export const FinanceVideo: React.FC<VideoJob> = ({audio, scenes, captions, hook, visualTheme = 'style1'}) => {
+export const FinanceVideo: React.FC<VideoJob> = ({audio, scenes, captions, hook, visualTheme = 'style1', mathMode, mathLayout, mathData}) => {
   return (
     <AbsoluteFill style={{backgroundColor: '#000'}}>
       <Audio src={staticFile(audio)} />
@@ -581,7 +582,10 @@ export const FinanceVideo: React.FC<VideoJob> = ({audio, scenes, captions, hook,
           durationInFrames={scene.durationInFrames}
         >
           <AbsoluteFill style={{backgroundColor: '#000'}}>
-            {visualTheme === 'style3' ? <SlideshowVisual scene={scene} /> : visualTheme === 'style4' ? <MathBoardVisual scene={scene} /> : <>
+            {mathMode === 'math_board_v2' && visualTheme === 'style4' && scene.mathBoard && mathLayout
+              ? <MathBoardScene board={scene.mathBoard} layout={mathLayout} data={mathData ?? {}} />
+              : visualTheme === 'style3' ? <SlideshowVisual scene={scene} />
+              : visualTheme === 'style4' ? <MathBoardVisual scene={scene} /> : <>
               <Img
                 className="finance-clean-background"
                 src={staticFile(scene.background)}

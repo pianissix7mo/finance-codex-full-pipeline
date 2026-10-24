@@ -93,6 +93,18 @@ def bind_math_board(ctx):
     return [target, *[ctx["root"] / "public" / path for path in copies.values()]]
 
 
+
+def bind_math_script(ctx):
+    """v2 math has no PNG layers: freeze the authored script for Remotion."""
+    src = ctx["input"]["math_script"]
+    if digest(src["path"]) != src["sha256"]:
+        raise Blocked("MATH_ASSET_STALE", "math_script.json changed after input validation.")
+    target = ctx["job"] / "math-bound.json"
+    payload = read_json(src["path"])
+    write_json(target, payload, compact=True)
+    return [target]
+
+
 def backgrounds(ctx):
     results, paths = [], []
     for scene in ctx['input']['scenes']:
@@ -288,6 +300,8 @@ def execute_stage(number, ctx):
             raise Blocked('VOICE_SPEED_STATE_MISMATCH', 'Final timing must use the exact persisted per-video speed in its frozen speed range')
         return [audio,timing,speed_state]
     if number == 6:
+        if ctx['input'].get('mode') == 'math_board_v2':
+            return bind_math_script(ctx)
         if ctx['input'].get('mode') == 'math_board':
             return bind_math_board(ctx)
         return bind_slideshow(ctx) if ctx['input'].get('mode') == 'slideshow' else bind_visual_cards(ctx)

@@ -1,0 +1,42 @@
+"""Prepare local Remotion v2 browser smoke inputs (not an authoring generator)."""
+import json
+from pathlib import Path
+import wave
+
+root = Path(__file__).resolve().parents[1]
+public = root / "public"
+public.mkdir(exist_ok=True)
+audio = public / "math-v2-smoke.wav"
+with wave.open(str(audio), "wb") as stream:
+    stream.setnchannels(1)
+    stream.setsampwidth(2)
+    stream.setframerate(22050)
+    stream.writeframes(b"\x00\x00" * 22050)
+props = {
+    "visualTheme": "style4",
+    "mathMode": "math_board_v2",
+    "audio": audio.name,
+    "durationInFrames": 30,
+    "mathLayout": {"title_height": 150, "left_ratio": 0.62,
+                   "right_ratio": 0.38, "hide_right_if_empty": True},
+    "mathData": {"graph": {"kind": "svg_geometry", "view_box": [0, 0, 600, 650],
+                           "elements": [
+                               {"type": "line", "x1": 70, "y1": 430, "x2": 530, "y2": 430},
+                               {"type": "circle", "cx": 260, "cy": 300, "r": 120},
+                               {"type": "point", "x": 380, "y": 300, "label": "A"}]}},
+    "mathBeats": [],
+    "scenes": [{
+        "background": "", "startFrame": 0, "durationInFrames": 30, "blocks": [],
+        "layoutFamily": "math_board_v2", "layoutVariant": "full_screen",
+        "motionFamily": "fish_reveal",
+        "mathBoard": {
+            "page": 1, "title": "Solve x² - 5x + 6 = 0",
+            "left": [{"id": "a", "kind": "text", "text": "Factor the quadratic"},
+                     {"id": "b", "kind": "latex", "latex": "x^2-5x+6=(x-2)(x-3)"}],
+            "right": [{"id": "c", "kind": "svg", "data_ref": "graph"}],
+            "activeIds": ["a", "b", "c"], "revealFrame": 0, "hasGraph": True
+        },
+    }],
+    "captions": []
+}
+(root / "math-v2-smoke-props.json").write_text(json.dumps(props, ensure_ascii=False), encoding="utf-8")

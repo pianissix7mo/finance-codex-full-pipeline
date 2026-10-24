@@ -47,6 +47,10 @@ def load_math_input(folder, root, validation_dir):
 
     narration = _asset(folder, "original_narration.txt")
     manifest_source = _asset(folder, "fish_manifest.json")
+    # New authored Remotion math scripts take priority over legacy PNG layers.
+    if (folder / "math_script.json").is_file():
+        from .math_script import load_math_script_input
+        return load_math_script_input(folder, root, validation_dir)
     visuals_source = _asset(folder, "math_visuals.json")
     try:
         lines = narration.read_text(encoding="utf-8-sig").splitlines()
