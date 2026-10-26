@@ -88,11 +88,11 @@ def _input_image(root, name):
     return _media_file(root, name)
 
 
-def _validate_caption_plates(folder, frames, captions):
+def _validate_caption_plates(paths, frames, captions):
     for frame in frames:
         active = next((c for c in captions if c["startFrame"] <= frame < c["endFrame"]), None)
         value = (caption_visible(active, frame, split_caption(active["text"])) if active else "")
-        with Image.open(folder / ("frame_%d.png" % frame)) as img:
+        with Image.open(paths[frame]) as img:
             if img.size != (WIDTH, HEIGHT) or img.mode != "RGBA":
                 raise ValueError("Caption image must be transparent 1920x1080 RGBA")
             amin, amax = img.getchannel("A").getextrema()
@@ -192,7 +192,7 @@ def render_hybrid_style3(ctx, cli, props_file, output, browser_args, concurrency
         with Monitor() as monitor:
             render_log = _run_remotion(cmd, ctx["root"], timeout=7200)
             paths = _frame_map(folder, frames)
-            _validate_caption_plates(folder, frames, props["captions"])
+            _validate_caption_plates(paths, frames, props["captions"])
             _concat_manifest(concat, paths, frames, total)
             try:
                 encode_log = _encode(ctx, props, images, concat, output, gpu)
