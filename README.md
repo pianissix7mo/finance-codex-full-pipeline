@@ -12,6 +12,7 @@ Windows 10 / Windows 11 x64 本地 Long-only 视频批量制作工具。`main` �
 
 - [中文使用说明](docs/使用说明.md)
 - [V2 ZIP 输入契约](docs/V2_ZIP_SCHEMA.md)
+- [Long-only Work AUTO V5 生成端加速与 QA 流程](docs/WORK_AUTO_V5.md)
 - [当前架构、审计及测试状态](docs/V2_AUDIT_AND_TESTS.md)
 - [两种视频视觉风格](docs/MULTICHANNEL_SCIENCE_PREVIEW.md)
 - [历史静态审查记录](docs/PIPELINE_STATIC_AUDIT_2026-10-09.md)
