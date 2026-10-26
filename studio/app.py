@@ -633,7 +633,7 @@ class App:
             return
         self.stop_event.set();self.begin_close()
 
-def main():
+def _run_app():
     from tkinterdnd2 import TkinterDnD
     from .theme import enable_windows_dpi
     enable_windows_dpi()
@@ -678,3 +678,12 @@ def main():
             root.after(500,snapshot)
         root.mainloop()
 
+
+
+def main():
+    # Protect the ENTIRE desktop lifetime, including idle GUI, queue wait,
+    # upload and read-only Processing. Never request DisplayRequired, so
+    # Windows may switch the monitor off normally.
+    from pipeline.power import keep_awake
+    with keep_awake():
+        return _run_app()

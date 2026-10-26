@@ -562,7 +562,22 @@ def render(ctx):
     _prepare_render_font(ctx['root'])
     browser_args = _prepare_remotion_browser(ctx, cli)
     output = ctx['job'] / 'final.mp4'
-    # Style 4 v2 only: sample frames at actual visual changes and hold the
+    # Style 3: FFmpeg performs continuous slow zoom; Remotion paints captions
+    # only where the spoken text changes. Video scenes use normal Remotion.
+    # FINANCE_STYLE3_HYBRID=0 permits old/new comparison and safe opt-out.
+    render_concurrency = ctx.get('render_concurrency', RENDER_CONCURRENCY)
+    if (ctx['input'].get('mode') == 'slideshow'
+            and os.getenv('FINANCE_STYLE3_HYBRID', '1') != '0'):
+        try:
+            from .style3_hybrid import render_hybrid_style3
+            render_hybrid_style3(ctx, cli, props, output, browser_args,
+                                 render_concurrency)
+            return [output]
+        except Exception as exc:
+            print('STYLE3_HYBRID_FALLBACK ' + str(exc)[-1500:], flush=True)
+            print('REMOTION_RENDER_RESET', flush=True)
+            output.unlink(missing_ok=True)
+    # Style 4 v2: sample frames at actual visual changes and hold the
     # intervening intervals in FFmpeg. Preserve full Remotion as a safe fallback.
     # FINANCE_MATH_HYBRID=0 allows a deterministic old-vs-new benchmark.
     render_concurrency = ctx.get('render_concurrency', RENDER_CONCURRENCY)

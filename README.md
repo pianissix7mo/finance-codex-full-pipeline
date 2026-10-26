@@ -18,3 +18,5 @@ Windows 10 / Windows 11 x64 本地 Long-only 视频批量制作工具。`main` �
 - [历史静态审查记录](docs/PIPELINE_STATIC_AUDIT_2026-10-09.md)
 
 2026-10-11 审计修改保留在独立分支，未合并、未构建 EXE、未调用真实 Fish／YouTube。离线通过范围和 Windows 实机待验证项以审计文档为准。
+
+Style 3 English image slideshows now try a caption-sampled FFmpeg hybrid path: the same 6% full-frame push-in, original Remotion subtitle pixels and Fish timing, with full Remotion fallback for video slides or failed QA/encoding. Set FINANCE_STYLE3_HYBRID=0 for a baseline comparison. The Windows desktop launcher holds a process-scoped SystemRequired/ExecutionRequired power request throughout its UI lifetime (including idle queue and Processing), without requesting DisplayRequired: the monitor may power off, and explicit user-initiated sleep/shutdown or critical-battery hibernate is not overridden.

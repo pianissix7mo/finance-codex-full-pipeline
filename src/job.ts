@@ -99,6 +99,7 @@ export type Scene = {
 
 export type VideoJob = {
   audio: string;
+  captionOnly?: boolean;
   audioStartFrame?: number;
   visualTheme?: VisualThemeName;
   mathMode?: 'math_board_v2';

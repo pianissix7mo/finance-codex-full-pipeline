@@ -60,6 +60,8 @@ jobs:
           $binary.Directory.FullName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - name: Test English slideshow MP4 freeze and paired Fish profiles
         run: python -m unittest discover -s tests -p test_style3_slideshow.py -v
+      - name: Test Style3 caption-change hybrid and fallback
+        run: python -m unittest discover -s tests -p test_style3_hybrid.py -v
       - name: Test persisted Style3 controller checkpoints
         run: python -m unittest discover -s tests -p test_style3_controller_resume.py -v
       - name: Test Fish-timed math board ZIP mode
@@ -76,6 +78,8 @@ jobs:
           python scripts/smoke_math_board_v2.py
           node node_modules/@remotion/cli/remotion-cli.js render src/index.ts FinanceVideo math-hybrid-smoke-frames --props=math-v2-smoke-props.json --frames=0,300,345,450,468 --sequence --image-format=png --image-sequence-pattern=frame_[frame].[ext]
           python -c "from pathlib import Path; p=Path('math-hybrid-smoke-frames'); files=list(p.glob('frame_*.png')); assert len(files)==5, files; assert all(f.stat().st_size>1000 for f in files)"
+      - name: Smoke Style3 hybrid with real Remotion transparency and FFmpeg
+        run: python scripts/smoke_style3_hybrid.py
       - name: Build portable Windows x64 application (no test runs)
         run: python packaging/build_windows.py
       - name: Verify and archive main Windows portable package

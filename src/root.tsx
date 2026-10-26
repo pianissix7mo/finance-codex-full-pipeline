@@ -5,6 +5,8 @@ import {job} from './job';
 import type {VideoJob} from './job';
 
 const BackgroundMotionFinanceVideo: React.FC<VideoJob> = (props) => {
+  // Caption-only PNGs must retain alpha for FFmpeg compositing.
+  if (props.captionOnly) return <FinanceVideo {...props} />;
   const frame = useCurrentFrame();
   const activeScene = props.scenes.find(
     (scene) => frame >= scene.startFrame && frame < scene.startFrame + scene.durationInFrames,
