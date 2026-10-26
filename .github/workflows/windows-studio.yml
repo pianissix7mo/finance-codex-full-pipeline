@@ -51,7 +51,22 @@ jobs:
           $ProgressPreference = 'SilentlyContinue'
           $archive = Join-Path $env:RUNNER_TEMP 'ffmpeg-release-essentials.zip'
           $destination = Join-Path $env:RUNNER_TEMP 'ffmpeg-portable'
-          Invoke-WebRequest -Uri 'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip' -OutFile $archive -TimeoutSec 300
+          # Pinned GitHub-hosted Windows build; gyan.dev returned HTTP 503 in CI.
+          $sources = @(
+            'https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-04-30-13-44/ffmpeg-n8.1-11-g75d37c499d-win64-gpl-8.1.zip',
+            'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip'
+          )
+          $downloaded = $false
+          foreach ($source in $sources) {
+            try {
+              Invoke-WebRequest -Uri $source -OutFile $archive -TimeoutSec 300
+              $downloaded = $true
+              break
+            } catch {
+              Write-Warning "FFmpeg mirror failed: $source ($($_.Exception.Message))"
+            }
+          }
+          if (-not $downloaded) { throw 'Both Windows FFmpeg mirrors failed' }
           Expand-Archive -Path $archive -DestinationPath $destination -Force
           $binary = Get-ChildItem -Path $destination -Recurse -Filter ffmpeg.exe | Select-Object -First 1
           if (-not $binary) { throw 'ffmpeg.exe missing from archive' }
