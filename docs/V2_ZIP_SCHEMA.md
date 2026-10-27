@@ -18,7 +18,7 @@ ZIP 根目录必须包含 `finance_input.json`。所有路径为 ZIP 内相对�
 
 Scene 按原稿顺序连续编号。背景和缩略图必须为可读 16:9 图片；缩略图不得超过 50 MB（50,000,000 字节，符合 YouTube Data API `thumbnails.set` 当前上限）。小于或等于该上限的原始 PNG/JPEG 直接上传，不再按旧 2 MB 限制强制压缩。
 
-原稿 TXT 采用 UTF-8，原始完整标题置于首个非空行；每页包含明确的 `Slide 1｜标题` 等标题。保留原稿全部字节及情绪标签。开头总标题和副标题以及全部 Slide 标题仅在 Manifest 的 `excluded_heading_lines` 中列出，不能进入 TTS 或字幕。正文不能被排除。
+原稿 TXT 采用 UTF-8，原始完整标题置于首个非空行；每页包含明确的 `Slide 1｜标题` 等标题。**此处“原稿”特指按 `docs/WORK_AUTO_V5.md` 允许的无语义变更规则清理排版、剔除明确非口播页面材料后，完成冻结的 `original_narration.txt`。**冻结前可自动清理纯 Markdown/转义符号以及 `页面文字` / `口播稿` 等非口播标记，无需向用户再次确认；绝不能改写实际口播字词、数据、标点或 Fish tags。**冻结后**须保留 TXT 全部字节和情绪标签，`source_sha256` 与 `source_body_text` 均以该冻结文件为准；原始未清理稿不可替代冻结稿参与哈希比对。开头总标题和副标题以及全部 Slide 标题仅在 Manifest 的 `excluded_heading_lines` 中列出，不能进入 TTS 或字幕。正文不能被排除。此预处理许可不改变任何 V2 ZIP / JSON 字段或官方校验规则。
 
 最终 Fish Manifest：
 
