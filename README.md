@@ -11,8 +11,7 @@ Windows 10 / Windows 11 x64 本地 Long-only 视频批量制作工具。`main` �
 点击开始会调用收费 Fish Audio 并上传 YouTube。普通停止只阻止后续未启动任务；紧急清空在二次确认、所有相关进程退出后清除缓存和整个队列，保留原始 ZIP、授权、YouTube 视频和 `E:\FinanceVideo` 正式 MP4。清空防重回执后重新制作可能再次收费或重复上传。首次制作失败时，仅在没有不确定 Fish 请求或 YouTube 上传痕迹的条件下，清理该视频生成缓存并从头制作一次（最多两次完整执行）；第二次失败即停止，保留原始 ZIP、已选频道与预约时间。外部结果不确定的任务不自动重放，GUI 不提供手动 Resume；已确认上传的 Processing 在重启后仅继续只读核对。
 
 - [中文使用说明](docs/使用说明.md)
-- [V2 ZIP 输入契约](docs/V2_ZIP_SCHEMA.md)
-- [Long-only Work AUTO V5 生成端加速与 QA 流程](docs/WORK_AUTO_V5.md)
+- [V5 唯一生产与交付标准（含 ZIP 输入契约、QA 和官方验证）](docs/WORK_AUTO_V5.md)
 - [当前架构、审计及测试状态](docs/V2_AUDIT_AND_TESTS.md)
 - [两种视频视觉风格](docs/MULTICHANNEL_SCIENCE_PREVIEW.md)
 - [历史静态审查记录](docs/PIPELINE_STATIC_AUDIT_2026-10-09.md)
