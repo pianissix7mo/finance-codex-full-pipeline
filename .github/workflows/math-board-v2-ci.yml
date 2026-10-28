@@ -1,7 +1,7 @@
 name: Style 4 v2 Math Board CI
 on:
   push:
-    branches: [feat/math-board-v2-remotion, feat/math-board-15s-reading-page, feat/math-15s-narrated-intro-countdown-no-header]
+    branches: [feat/math-board-v2-remotion, feat/math-board-15s-reading-page, feat/math-15s-narrated-intro-countdown-no-header, feature/mathboard-visual-refresh-20261028]
   workflow_dispatch:
 permissions:
   contents: read

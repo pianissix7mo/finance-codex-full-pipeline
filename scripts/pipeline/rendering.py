@@ -234,7 +234,8 @@ def prepare_math_script_remotion(ctx):
             })
             continue
         page = b["page"]
-        if page != current_page:
+        page_entry = page != current_page
+        if page_entry:
             left, right, current_page = [], [], page
         active = []
         for action in b["actions"]:
@@ -269,6 +270,7 @@ def prepare_math_script_remotion(ctx):
                 "right": [dict(item) for item in right],
                 "activeIds": active,
                 "revealFrame": reveal_frame,
+                "pageEntry": page_entry,
                 "hasGraph": page_has_graph[page],
             },
         })

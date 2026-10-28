@@ -12,9 +12,11 @@ export const ActionPlayer: React.FC<{
   mathData: Record<string, MathSvgData>;
   fontSize?: number;
   reading?: boolean;
-}> = ({item, active, revealFrame, mathData, fontSize = 42, reading = false}) => {
+  instant?: boolean;
+}> = ({item, active, revealFrame, mathData, fontSize = 42, reading = false, instant = false}) => {
   const frame = useCurrentFrame();
-  const enter = active
+  // A new board page must never start with an empty/near-black flash.
+  const enter = active && !instant && item.kind !== 'svg'
     ? interpolate(frame, [revealFrame, revealFrame + 10], [0, 1], {
         easing: Easing.out(Easing.cubic),
         extrapolateLeft: 'clamp', extrapolateRight: 'clamp',
@@ -28,6 +30,7 @@ export const ActionPlayer: React.FC<{
     opacity: enter,
     transform: 'translateY(' + Math.round((1 - enter) * 12) + 'px)',
     minWidth: 0, width: '100%', position: 'relative',
+    height: diagram ? '100%' : undefined,
     boxSizing: 'border-box',
     padding: diagram || reading ? 0 : '8px 16px 9px 19px',
     borderLeft: focus ? '4px solid #8bdbf5' : diagram || reading
@@ -46,7 +49,7 @@ export const ActionPlayer: React.FC<{
     {item.kind === 'latex' && <LatexBlock latex={item.latex ?? ''}
       fontSize={fontSize + (reading ? 4 : 2)} />}
     {item.kind === 'text' && <TextBlock text={item.text ?? ''} fontSize={fontSize} />}
-    {diagram && <div style={{height: '100%', width: '100%', minHeight: 260}}>
+    {diagram && <div style={{height: '100%', width: '100%', minHeight: 0, display: 'flex', alignItems: 'center', justifyContent: 'center'}}>
       <SvgBoard data={mathData[item.data_ref ?? '']} />
     </div>}
   </div>;

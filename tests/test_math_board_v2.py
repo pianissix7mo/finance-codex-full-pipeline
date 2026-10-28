@@ -83,6 +83,9 @@ class MathBoardV2Tests(unittest.TestCase):
             first, second, third = [s["mathBoard"] for s in job_props["scenes"]]
             self.assertEqual(first["right"], [])
             self.assertEqual(first["revealFrame"], 30)
+            self.assertTrue(first["pageEntry"])
+            self.assertFalse(second["pageEntry"])
+            self.assertTrue(third["pageEntry"])
             self.assertEqual(len(second["left"]), 2)
             self.assertEqual(second["left"][1]["latex"], "(x-2)(x-3)=0")
             self.assertEqual([x["id"] for x in third["left"]], ["eq2"])
