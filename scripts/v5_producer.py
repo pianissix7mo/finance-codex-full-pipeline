@@ -80,6 +80,19 @@ def check_png(path, *, thumbnail=False):
     return {'sha256': sha256(path), 'width': w, 'height': h}
 
 
+def excluded_source_heading_lines(lines, first_slide):
+    """Exclude prelude titles and headings, never speech after a HOOK marker."""
+    from pipeline.io import is_narration_heading
+    from pipeline.visual_assets import hook_body, is_hook_heading
+
+    # Validate Hook placement/uniqueness before determining the title boundary.
+    hook = hook_body('\n'.join(lines))
+    title_end = next(i for i, line in enumerate(lines) if is_hook_heading(line)) if hook else first_slide
+    return {n for n, line in enumerate(lines, 1) if is_narration_heading(line)} | {
+        n for n in range(1, title_end + 1) if lines[n - 1].strip()
+    }
+
+
 def preflight(folder):
     """Reject semantic/text-contract errors before calling ImageGen."""
     from pipeline.io import is_narration_heading, slide_heading_number
@@ -99,8 +112,7 @@ def preflight(folder):
     ensure(starts, 'No valid Slide headings')
     ensure([slide_heading_number(lines[n]) for n in starts] == list(range(1, len(starts) + 1)),
            'Slide numbering must start at 1 and be continuous')
-    excluded_expected = {n for n, line in enumerate(lines, 1) if is_narration_heading(line)}
-    excluded_expected |= {n for n in range(1, starts[0] + 1) if lines[n - 1].strip()}
+    excluded_expected = excluded_source_heading_lines(lines, starts[0])
 
     manifest = load_json(folder / 'fish_manifest.json')
     ensure(isinstance(manifest, dict) and manifest.get('schema_version') == 2, 'Manifest schema_version must be 2')
@@ -188,8 +200,7 @@ def manifest_from_cuts(narration_path, cuts_path, output):
     numbered = [n for n, line in enumerate(lines) if slide_heading_number(line) is not None]
     ensure(numbered and [slide_heading_number(lines[n]) for n in numbered] == list(range(1, len(numbered)+1)),
            'Invalid Slide numbering')
-    excluded = sorted({i for i, line in enumerate(lines, 1) if is_narration_heading(line)} |
-                      {i for i in range(1, numbered[0]+1) if lines[i-1].strip()})
+    excluded = sorted(excluded_source_heading_lines(lines, numbered[0]))
     body = '\n'.join(line for i, line in enumerate(lines, 1) if i not in set(excluded))
     cuts = load_json(cuts_path)
     ensure(isinstance(cuts, dict) and set(cuts) == {'scenes', 'tts_replacements'},
@@ -450,3 +461,4 @@ def main():
 
 if __name__ == '__main__':
     raise SystemExit(main())
+

@@ -48,6 +48,51 @@ class V5ProducerTests(unittest.TestCase):
         changed = self.spec(content='第1页变化')
         self.assertFalse(v5.cache_get(self.root/'cache', changed, self.root/'clean-001.png')['cache_hit'])
 
+    def test_hook_speech_survives_manifest_and_preflight(self):
+        for with_hook in (True, False):
+            with self.subTest(with_hook=with_hook):
+                folder = self.root / ('hook' if with_hook else 'no-hook')
+                folder.mkdir()
+                hook = '【HOOK】\n\n[worried]开场第一段。\n\n[emphasis]开场第二段。\n\n' if with_hook else ''
+                beats = ['[confident]第一段。', '第二段。', '[emphasis]第三段。', '第四段。']
+                scene = '\n\n' + '\n\n'.join(beats) + '\n'
+                narration = '完整视频标题\n副标题\n\n' + hook + 'Slide 1｜测试\n' + scene
+                source = folder / 'original_narration.txt'
+                source.write_text(narration, encoding='utf-8')
+                frozen = source.read_bytes()
+                offsets = [scene.index(beat) for beat in beats[1:]]
+                cuts = folder / 'cuts.json'
+                cuts.write_text(json.dumps({'scenes': [{'id': 'scene-001', 'cuts': offsets}],
+                                            'tts_replacements': {}}), encoding='utf-8')
+                manifest_path = folder / 'fish_manifest.json'
+                # Uses the real official manifest validator, including tag integrity.
+                v5.manifest_from_cuts(source, cuts, manifest_path)
+                manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+                lines = narration.splitlines()
+                excluded = manifest['excluded_heading_lines']
+                for n, line in enumerate(lines, 1):
+                    if line.startswith(('[worried]', '[emphasis]开场')):
+                        self.assertNotIn(n, excluded)
+                        self.assertIn(line, manifest['source_body_text'])
+                self.assertEqual(manifest['segments'][0]['scene_id'], 'hook' if with_hook else 'scene-001')
+                if with_hook:
+                    self.assertEqual(manifest['segments'][0]['tts_text'],
+                                     '[worried]开场第一段。\n\n[emphasis]开场第二段。')
+                    (folder / 'hook.mp4').write_bytes(b'preflight checks presence only')
+                cards = {'schema_version': 1, 'scenes': [{'id': 'scene-001', 'cards': [
+                    {'text': text, 'fontSize': 38, 'emphasis_terms': [], 'count_up': False}
+                    for text in ('第一段', '第二段', '第三段', '第四段')]}]}
+                (folder / 'visual_cards.json').write_text(json.dumps(cards), encoding='utf-8')
+                self.assertEqual(v5.preflight(folder)['hook_required'], with_hook)
+                self.assertEqual(source.read_bytes(), frozen)
+
+                if with_hook:
+                    # Reject old manifests which silently exclude spoken Hook lines.
+                    manifest['excluded_heading_lines'].append(lines.index('[worried]开场第一段。') + 1)
+                    manifest_path.write_text(json.dumps(manifest), encoding='utf-8')
+                    with self.assertRaisesRegex(v5.GateError, 'Incorrect excluded_heading_lines'):
+                        v5.preflight(folder)
+
     def test_cache_never_overwrites_changed_asset(self):
         first = self.image('original.png')
         spec = self.spec()
@@ -153,3 +198,4 @@ class V5ProducerTests(unittest.TestCase):
 
 if __name__=='__main__':
     unittest.main()
+
