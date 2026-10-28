@@ -16,7 +16,7 @@ export const ActionPlayer: React.FC<{
 }> = ({item, active, revealFrame, mathData, fontSize = 42, reading = false, instant = false}) => {
   const frame = useCurrentFrame();
   // A new board page must never start with an empty/near-black flash.
-  const enter = active && !instant
+  const enter = active && !instant && item.kind !== 'svg'
     ? interpolate(frame, [revealFrame, revealFrame + 10], [0, 1], {
         easing: Easing.out(Easing.cubic),
         extrapolateLeft: 'clamp', extrapolateRight: 'clamp',
