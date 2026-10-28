@@ -11,7 +11,8 @@ export const ActionPlayer: React.FC<{
   revealFrame: number;
   mathData: Record<string, MathSvgData>;
   fontSize?: number;
-}> = ({item, active, revealFrame, mathData, fontSize = 42}) => {
+  reading?: boolean;
+}> = ({item, active, revealFrame, mathData, fontSize = 42, reading = false}) => {
   const frame = useCurrentFrame();
   const enter = active
     ? interpolate(frame, [revealFrame, revealFrame + 10], [0, 1], {
@@ -19,15 +20,33 @@ export const ActionPlayer: React.FC<{
         extrapolateLeft: 'clamp', extrapolateRight: 'clamp',
       })
     : 1;
+  const diagram = item.kind === 'svg';
+  const whyPrompt = item.kind === 'text' &&
+    /^\s*(why\b|but why\b|how could\b|what if\b)/i.test(item.text ?? '');
+  const focus = active && !reading && !diagram;
   return <div style={{
-    opacity: enter, transform: 'translateY(' + Math.round((1 - enter) * 12) + 'px)',
+    opacity: enter,
+    transform: 'translateY(' + Math.round((1 - enter) * 12) + 'px)',
     minWidth: 0, width: '100%', position: 'relative',
-    color: active ? '#f5fcff' : '#e3eefa',
-    filter: active ? 'drop-shadow(0 0 10px rgba(77,167,255,0.20))' : 'none',
+    boxSizing: 'border-box',
+    padding: diagram || reading ? 0 : '8px 16px 9px 19px',
+    borderLeft: focus ? '4px solid #8bdbf5' : diagram || reading
+      ? '0 solid transparent' : '4px solid transparent',
+    borderRadius: focus ? 11 : 0,
+    background: focus
+      ? 'linear-gradient(90deg, rgba(99,185,219,0.095), rgba(99,185,219,0.012) 82%)'
+      : 'transparent',
+    color: active ? '#f4faff' : '#dfebf8',
+    boxShadow: focus ? 'inset 0 1px 0 rgba(164,223,242,0.055)' : 'none',
   }}>
-    {item.kind === 'latex' && <LatexBlock latex={item.latex ?? ''} fontSize={fontSize + 2} />}
+    {whyPrompt && !reading && <div style={{
+      fontSize: 17, letterSpacing: 2.2, fontWeight: 800,
+      color: '#f5c979', marginBottom: 7,
+    }}>WHY THIS APPROACH?</div>}
+    {item.kind === 'latex' && <LatexBlock latex={item.latex ?? ''}
+      fontSize={fontSize + (reading ? 4 : 2)} />}
     {item.kind === 'text' && <TextBlock text={item.text ?? ''} fontSize={fontSize} />}
-    {item.kind === 'svg' && <div style={{height: '100%', width: '100%', minHeight: 260}}>
+    {diagram && <div style={{height: '100%', width: '100%', minHeight: 260}}>
       <SvgBoard data={mathData[item.data_ref ?? '']} />
     </div>}
   </div>;
