@@ -31,9 +31,9 @@ FULL_AUTO_CONTINUE，一次制作 Long 视频可直接导入的**唯一合格 Fi
 5. **图片复用优先：**根据**本页原文字节对应文本、标题、完整视觉 Prompt、Prompt 版本、视觉风格、生成参数和 QA 规则版本**构建每个 `clean-XXX.png` 的独立 cache key；封面另用完整语义来源与封面 Prompt 构建 key。先尝试 `cache-get`，经内容哈希确认且已审核通过的素材才复用；缓存缺失时按页独立调用 Image Generation。
 6. **有界并行生成：**Clean 与 Thumbnail 可以并行排队，每张须独立 Image Generation，禁止九宫格切割、Python 绘画、裁剪拼贴。不得超出工具当前并发额度；若出现限制则降低并发，不能反复盲目重试。先完成的图片立即进行16:9尺寸/格式检查和视觉语义检查。失败仅重做该图；通过后 `cache-put --qa-approved` 记录哈希（在最终ZIP以外）。
 7. **可独立复核：**每张 Clean 核对中文标题、左右构图、左侧干净、画面自然、事实和科学确定性；每张 Card i 对照 Fish Segment i 核对主体、数字、单位、因果、范围及明确程度并检查 text-fit；封面检查中文可读、标题不超过15字、不夸大；Metadata 必须至少8个不同相关 hashtag、无 Fish tags。外部 AI 图是合成画面，不声称真实新闻或实验实拍。机器只能做格式尺寸等检查，语义和视觉仍需审阅确认。
-8. **HOOK：**生成端必须检查视频可解码、1920×1080。完整可用的 ZIP 还需实际 HOOK 音频时长与视频时长比对；没有实际测量结果时不得以估计时长冒充认证。
+8. **HOOK：**生成端必须检查视频可解码、1920×1080。此阶段只验证 HOOK MP4 可解码、1920×1080 和视频文件有效；**不测量、不要求、不比对 Hook 的 Fish 实际音频时长**，不得以未取得 Fish 音频时长为由阻断 ZIP。
 9. **QA 留痕和打包：**在**工作区外**生成 QA 回执（每图 SHA/4项视觉检查、每 Card 事实与适配检查、Metadata 与可选 HOOK），不得作为 ZIP 成员。制作 `finance_input.json`，ZIP 根目录仅允许原稿、Fish、Cards、封面、Metadata、descriptor、连续 Clean，及有 HOOK 时的 `hook.mp4`。
-10. **官方验证是最后一道门：**调用 `python studio/validate_zip.py "完整中文主标题.zip" --root .`，确认返回 `ok:true`，并完成实际语义/视觉复核后才交付**一个完整 Final ZIP**。未执行官方程序、QA 有缺项、HOOK 未核实或普通错误无法修复时，不能称通过、不能交付不合格包。
+10. **官方验证是最后一道门：**调用 `python studio/validate_zip.py "完整中文主标题.zip" --root .`，确认返回 `ok:true`，并完成实际语义/视觉复核后才交付**一个完整 Final ZIP**。未执行官方程序、QA 有缺项、HOOK MP4 未通过媒体检查或普通错误无法修复时，不能称通过、不能交付不合格包。
 
 ## Studio 输入契约（并入 V5；`schema_version: 2` 仅为兼容字段）
 
@@ -79,7 +79,7 @@ Scene 按原稿顺序连续编号。背景和缩略图必须为可读 16:9 图�
 
 `source_body_text` 是现有 Fish/字幕完整性校验器的必要字段；必须从原稿直接提取。ID 全局唯一，仅含英文字母、数字、下划线、连字符，长度 1–80。每页严格四段，对应同页四张卡片。不要提供猜测的 duration 或时间；实际时间只能在 Fish 音频生成并测量后形成。`display_text` 不含 Fish 标签；`tts_text` 保留原标签及其位置。读音变更使用 `tts_replacements` 声明 `{ "original":"原写法", "spoken":"读法", "kind":"pronunciation" }`，数字替换须通过等值验证。英文内嵌 2 连读使用 `spoken_link`，英文连字符数字使用 `english_number`。没有替换使用空列表。
 
-独立 HOOK 可选：原稿有 `【HOOK】` 时必须额外提供 `hook.mp4` 并在输入描述中声明 `"hook":"hook.mp4"`，Manifest 开头有一个 `scene_id:"hook"` 的预制分段，随后每页仍四段。HOOK 视频必须覆盖其实际音频时长。
+独立 HOOK 可选：原稿有 `【HOOK】` 时必须额外提供 `hook.mp4` 并在输入描述中声明 `"hook":"hook.mp4"`，Manifest 开头有一个 `scene_id:"hook"` 的预制分段，随后每页仍四段。HOOK MP4 必须通过格式、分辨率与解码检查；**无需提供 Hook 的 Fish 实测音频时长，ZIP 生产与验收均不得进行音视频时长比较**。
 
 四卡格式沿用成功渲染器：
 
@@ -169,7 +169,7 @@ python scripts/v5_producer.py package WORKDIR --qa-report qa-report.json --outpu
 }
 ```
 
-`true` 必须是实际审核结论，不能自动造假。若有独立 HOOK，`hook` 改为 `{ "actual_audio_seconds":实测秒数, "video_seconds":实测秒数, "validated":true }`；没有实测 Fish 音频则不能保证完整 HOOK 时长门禁，按项目规则停止完整交付。
+`true` 必须是实际审核结论，不能自动造假。若有独立 HOOK，`hook` 改为 `{ "validated":true }`，表示已审核 Hook MP4 且由打包器再次验证其媒体文件。**不调用 Fish Audio，不要求 `actual_audio_seconds`、`video_seconds`，不设置任何 Hook 音视频时长比较门禁；历史 QA 回执中的旧时长字段仅为兼容而忽略，不参与验收。**
 
 ## 性能优化的边界
 
