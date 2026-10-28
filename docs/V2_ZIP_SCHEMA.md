@@ -1,4 +1,6 @@
-# Finance Video Studio V2 ZIP 输入契约
+# Windows Studio ZIP 接口技术参考（schema_version: 2）
+
+> **不是第二套生产标准。** Finance Image Pipeline 的唯一权威制作、质量、打包和交付规范为 [WORK_AUTO_V5.md](WORK_AUTO_V5.md)，该文档已完整并入下面的接口内容。这里保留旧文件路径以兼容历史链接和阅读习惯；`schema_version: 2` 是 Windows Studio 现行 JSON 数据接口版本号，并非与 V5 并列的工作流程。生产执行端应按 V5 一次完成、批量默认全做，继续使用 Studio 官方验证；不得修改 JSON 的 `schema_version` 为 5。
 
 ZIP 根目录必须包含 `finance_input.json`。所有路径为 ZIP 内相对路径，不能使用绝对路径、反斜杠或 `..`。必须提前提供完整最终素材；软件不生成或补齐内容。
 
