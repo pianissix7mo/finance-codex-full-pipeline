@@ -114,6 +114,33 @@ class V5ProducerTests(unittest.TestCase):
                 with self.assertRaises(v5.GateError):
                     v5.package(folder,qa,self.root/'out')
 
+    def test_hook_audio_duration_is_not_a_delivery_gate(self):
+        folder, qa_path = self.make_package()
+        (folder/'hook.mp4').write_bytes(b'mock-only video fixture')
+        report = json.loads(qa_path.read_text(encoding='utf-8'))
+        report['hook'] = {'validated': True}
+        result = {'hook_required': True, 'source_sha256': v5.sha256(folder/'original_narration.txt')}
+        segments = [{'id': f's1-b{i}', 'scene_id': 'scene-001'} for i in range(1, 5)]
+        with mock.patch('pipeline.visual_assets.inspect_hook', return_value={'duration': 2.0}) as inspector:
+            v5.validate_review(folder, report, result, ['clean-001.png', 'thumbnail.png'], segments)
+        inspector.assert_called_once_with(folder/'hook.mp4')
+
+        # Legacy reports remain importable even when old durations differ wildly:
+        # the producer must not compare those values or request Fish audio.
+        report['hook'] = {'validated': True, 'actual_audio_seconds': 900, 'video_seconds': 1}
+        with mock.patch('pipeline.visual_assets.inspect_hook', return_value={'duration': 2.0}):
+            v5.validate_review(folder, report, result, ['clean-001.png', 'thumbnail.png'], segments)
+
+    def test_hook_mp4_inspection_is_still_required(self):
+        folder, qa_path = self.make_package()
+        report = json.loads(qa_path.read_text(encoding='utf-8'))
+        report['hook'] = {'validated': True}
+        result = {'hook_required': True, 'source_sha256': v5.sha256(folder/'original_narration.txt')}
+        segments = [{'id': f's1-b{i}', 'scene_id': 'scene-001'} for i in range(1, 5)]
+        with mock.patch('pipeline.visual_assets.inspect_hook', side_effect=v5.GateError('invalid MP4')):
+            with self.assertRaisesRegex(v5.GateError, 'invalid MP4'):
+                v5.validate_review(folder, report, result, ['clean-001.png', 'thumbnail.png'], segments)
+
     def test_semantic_gate_rejects_changed_asset(self):
         folder,qa_path=self.make_package()
         report=json.loads(qa_path.read_text())
