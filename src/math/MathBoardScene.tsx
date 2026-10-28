@@ -3,10 +3,13 @@ import {useCurrentFrame} from 'remotion';
 import type {MathBoardState, MathSvgData, MathBoardLayout} from '../job';
 import {ActionPlayer} from './ActionPlayer';
 
-const BOARD_W = 1920;
-const BOARD_H = 1080;
-const X = 60;
-const FOOTER = 104;
+const W = 1920;
+const H = 1080;
+const MARGIN = 60;
+const FOOTER_H = 112;
+const INK = '#edf5ff';
+const MUTED = '#8fa7c0';
+const ACCENT = '#8bdbf5';
 
 export const MathBoardScene: React.FC<{
   board: MathBoardState;
@@ -14,80 +17,153 @@ export const MathBoardScene: React.FC<{
   data: Record<string, MathSvgData>;
 }> = ({board, layout, data}) => {
   const frame = useCurrentFrame();
-  const availableWidth = BOARD_W - X * 2;
-  const graphVisible = board.hasGraph;
-  const leftWidth = graphVisible
-    ? availableWidth * layout.left_ratio
-    : availableWidth * 0.92;
-  const mainHeight = BOARD_H - FOOTER;
-  const active = new Set(board.activeIds);
-  // The manually authored new_page action remains the explicit way to avoid
-  // excessively dense boards. Smaller typography accommodates longer pages.
   const reading = board.page === 0;
+  const graphVisible = !reading && board.hasGraph;
+  const titleHeight = Math.max(120, Math.min(170, layout.title_height || 150));
+  const mainHeight = H - FOOTER_H - titleHeight;
+  const availableWidth = W - 2 * MARGIN;
+  const leftWidth = graphVisible ? availableWidth * layout.left_ratio : availableWidth;
+  const active = new Set(board.activeIds);
   const countdownSeconds = board.readingCountdownSeconds ?? 0;
   const countdownStart = (15 - countdownSeconds) * 30;
-  const countdown = reading && countdownSeconds > 0
-    && frame >= countdownStart && frame < 450
+  const countdown = reading && countdownSeconds > 0 &&
+    frame >= countdownStart && frame < 450
     ? countdownSeconds - Math.floor((frame - countdownStart) / 30) : null;
-  const textSize = reading ? (board.left[0]?.text?.length ?? 0) > 470 ? 41 : 49
-    : Math.max(28, 43 - Math.max(0, board.left.length - 7) * 1.7);
-  const rowGap = Math.max(12, 24 - Math.max(0, board.left.length - 9) * 1.2);
+  const readingProgress = Math.max(0, Math.min(1, frame / 450));
+  const title = board.title || (reading ? 'Read the problem' : 'Mathematical reasoning');
+  const titleFont = title.length > 95 ? 32 : title.length > 62 ? 39 : 47;
+  const itemCount = board.left.length;
+  const textSize = reading
+    ? (board.left[0]?.text?.length ?? 0) > 470 ? 40 : 48
+    : Math.max(28, 42 - Math.max(0, itemCount - 7) * 1.7);
+  const rowGap = reading ? 26 : Math.max(9, 21 - Math.max(0, itemCount - 8) * 1.35);
+
   return <div style={{
-    width: BOARD_W, height: BOARD_H, position: 'relative', overflow: 'hidden',
-    background: 'linear-gradient(135deg, #101b2c 0%, #0b1423 56%, #0a1526 100%)',
-    fontFamily: '"Noto Sans SC", sans-serif', color: '#f2f7ff',
+    width: W, height: H, position: 'relative', overflow: 'hidden',
+    color: INK, fontFamily: '"Noto Sans SC", sans-serif',
+    background: 'radial-gradient(ellipse 930px 710px at 92% 34%, rgba(33,85,116,0.24), transparent 76%), linear-gradient(130deg, #0b1524 0%, #101e2e 52%, #091420 100%)',
   }}>
-    {/* No fixed heading strip: both the question and the derivation use the full board. */}
+    {/* Deterministic, very faint graph-paper texture: visual only. */}
+    <div aria-hidden="true" style={{
+      position: 'absolute', inset: 0, pointerEvents: 'none',
+      backgroundImage: 'linear-gradient(rgba(175,210,235,0.028) 1px, transparent 1px), linear-gradient(90deg, rgba(175,210,235,0.028) 1px, transparent 1px)',
+      backgroundSize: '64px 64px',
+      maskImage: 'linear-gradient(to right, transparent 4%, black 50%, black 95%)',
+    }}/>
+
+    {/* Use the authored title_height. Older Style 4 never drew board.title. */}
     <div style={{
-      display: 'flex', marginLeft: X, marginRight: X, height: mainHeight,
-      paddingTop: 23, boxSizing: 'border-box',
+      position: 'relative', height: titleHeight, boxSizing: 'border-box',
+      padding: '19px 65px 18px', display: 'flex', flexDirection: 'column',
+      justifyContent: 'center',
+      background: 'linear-gradient(90deg, rgba(8,17,30,0.96), rgba(10,24,38,0.86))',
+      borderBottom: '1px solid rgba(142,191,220,0.20)',
+    }}>
+      <div style={{display:'flex', alignItems:'center', gap:13, marginBottom:9}}>
+        <div style={{height:6, width:29, borderRadius:4, background: ACCENT,
+          boxShadow:'0 0 14px rgba(139,219,245,0.28)'}}/>
+        <span style={{fontSize:17, fontWeight:800, letterSpacing:3.0,
+          color: '#8ed1e8'}}>HARDMATHDECODED</span>
+        <span style={{fontSize:16, letterSpacing:2, color: '#688aa4'}}>
+          / {reading ? 'YOUR TURN' : 'THE REASONING'}
+        </span>
+        <div style={{flex:1}}/>
+        <span style={{fontSize:18, letterSpacing:1.8, color: MUTED, fontWeight:700}}>
+          {reading ? 'READ FIRST' : 'PAGE ' + String(board.page).padStart(2, '0')}
+        </span>
+      </div>
+      <div style={{
+        fontSize: titleFont, fontWeight: 800, lineHeight: 1.16,
+        color: '#f3f8ff', letterSpacing: -0.8, overflow: 'hidden',
+        maxWidth: 1760,
+      }}>{title}</div>
+      {reading && <div style={{
+        height: 3, position: 'absolute', bottom: 0, left: 0,
+        width: (readingProgress * 100) + '%',
+        background: 'linear-gradient(90deg, #78c4df, #bbebfb)',
+      }}/>}
+    </div>
+
+    <div style={{
+      position:'relative', display:'flex', marginLeft:MARGIN, marginRight:MARGIN,
+      height: mainHeight, boxSizing:'border-box', paddingTop:reading ? 25 : 23,
+      paddingBottom: 14,
     }}>
       <div style={{
-        width: reading ? '100%' : leftWidth, flexShrink: 0, boxSizing: 'border-box',
-        padding: reading ? '36px 60px 100px' : '12px 35px 10px 7px',
-        display: 'flex', flexDirection: 'column', gap: rowGap,
-        justifyContent: reading ? 'center' : 'flex-start', overflow: 'hidden',
-
+        width: leftWidth, flexShrink:0, minWidth:0, boxSizing:'border-box',
+        padding: reading ? '28px 82px 64px' : '9px 39px 7px 14px',
+        display:'flex', flexDirection:'column', gap:rowGap,
+        justifyContent: reading ? 'center' : 'flex-start',
+        overflow:'hidden',
       }}>
+        {reading && <div style={{
+          fontSize:22, color:'#9bbad0', fontWeight:700, letterSpacing:2.4,
+          textAlign:'center', marginBottom:15,
+        }}>TRY THE PROBLEM BEFORE THE SOLUTION</div>}
         {board.left.map((item) => <ActionPlayer key={item.id} item={item}
           active={active.has(item.id)} revealFrame={board.revealFrame}
-          mathData={data} fontSize={textSize} />)}
+          mathData={data} fontSize={textSize} reading={reading} />)}
       </div>
+
       {graphVisible && <>
-        <div style={{width: 2, marginTop: 10, marginBottom: 12, background: 'rgba(156,188,216,0.25)'}}/>
         <div style={{
-          flex: 1, display: 'flex', flexDirection: 'column',
-          padding: '22px 8px 15px 24px', gap: 16, minWidth: 0,
+          width:1, marginTop:17, marginBottom:20,
+          background:'linear-gradient(to bottom, transparent, rgba(131,193,220,0.32) 13%, rgba(131,193,220,0.25) 87%, transparent)',
+        }}/>
+        <div style={{
+          flex:1, minWidth:0, display:'flex', flexDirection:'column',
+          padding:'9px 8px 14px 26px', gap:14,
         }}>
+          <div style={{
+            color:'#8daec5', fontSize:19, fontWeight:700,
+            letterSpacing:2.1, paddingLeft:8,
+          }}>VISUAL EXPLANATION</div>
           {board.right.map((item) => <div key={item.id} style={{
-            flex: 1, minHeight: 0,
-            border: '1px solid rgba(125,165,197,0.23)',
-            background: 'rgba(6,21,37,0.37)',
-            borderRadius: 16, padding: 22,
+            flex:1, minHeight:0, position:'relative', overflow:'hidden',
+            border:'1px solid rgba(133,190,220,0.28)',
+            background:'linear-gradient(155deg, rgba(21,45,67,0.73), rgba(6,18,32,0.82))',
+            borderRadius:18, padding:22,
+            boxShadow:'0 12px 34px rgba(0,0,0,0.19), inset 0 1px 0 rgba(218,240,255,0.045)',
           }}>
-            <ActionPlayer item={item} active={active.has(item.id)}
-              revealFrame={board.revealFrame} mathData={data} />
+            <div aria-hidden="true" style={{
+              position:'absolute', inset:0, pointerEvents:'none',
+              backgroundImage:'linear-gradient(rgba(130,188,218,0.055) 1px, transparent 1px), linear-gradient(90deg, rgba(130,188,218,0.055) 1px, transparent 1px)',
+              backgroundSize:'38px 38px',
+            }}/>
+            <div style={{height:'100%', position:'relative'}}>
+              <ActionPlayer item={item} active={active.has(item.id)}
+                revealFrame={board.revealFrame} mathData={data} />
+            </div>
           </div>)}
         </div>
       </>}
     </div>
+
     {reading && <div style={{
-      position: 'absolute', bottom: 124, left: 80, right: 80,
-      textAlign: 'center', color: '#a6c6e2', fontSize: 27, fontWeight: 600,
+      position:'absolute', bottom: 137, left:90, right:90,
+      textAlign:'center', fontSize:25, color:'#a4c2d6',
+      fontWeight:600,
     }}>{board.readingPrompt}</div>}
     {countdown !== null && <div style={{
-      position: 'absolute', top: 52, right: 78,
-      width: 132, height: 132, borderRadius: '50%',
-      border: '3px solid rgba(123,190,240,0.82)',
-      background: 'rgba(29,75,112,0.56)',
-      display: 'flex', alignItems: 'center', justifyContent: 'center',
-      fontSize: 83, fontWeight: 800, color: '#f2f9ff',
-      boxShadow: '0 0 26px rgba(80,165,240,0.16)',
+      position:'absolute', right:87, top:titleHeight + 36,
+      width:118, height:118, borderRadius:'50%',
+      border:'2px solid rgba(151,216,243,0.85)',
+      background:'linear-gradient(145deg, rgba(49,103,136,0.85), rgba(16,46,72,0.93))',
+      display:'flex', alignItems:'center', justifyContent:'center',
+      fontSize:74, fontWeight:800, color:'#f5fbff',
+      boxShadow:'0 12px 44px rgba(0,0,0,0.21), 0 0 30px rgba(112,192,232,0.19)',
+      fontVariantNumeric:'tabular-nums',
     }}>{countdown}</div>}
+
+    {/* Keep the caption-safe bottom lane. CaptionLayer belongs to video.tsx. */}
     <div style={{
-      position: 'absolute', height: FOOTER, bottom: 0, width: '100%',
-      borderTop: '1px solid rgba(120,168,208,0.13)',
-      background: 'linear-gradient(to bottom, rgba(9,19,32,0.06), #071422)',
-    }}/>
+      position:'absolute', bottom:0, height:FOOTER_H, width:'100%',
+      background:'linear-gradient(to bottom, rgba(7,15,25,0.11), rgba(5,13,23,0.91))',
+      borderTop:'1px solid rgba(134,180,207,0.15)',
+      pointerEvents:'none',
+    }}>
+      <div style={{position:'absolute', left:60, bottom:26,
+        width:35, height:3, borderRadius:2, background:'#68aac6', opacity:0.7}}/>
+    </div>
   </div>;
 };
