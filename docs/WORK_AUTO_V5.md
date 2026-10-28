@@ -1,8 +1,8 @@
 # Finance Image Pipeline (Long-only) — V5 唯一生产与交付标准
 
-**唯一规范：**本文件 `main/docs/WORK_AUTO_V5.md` 是 Long 视频制作、素材验收、ZIP 格式和最终交付的唯一入口与完整标准。此前所谓「V2」仅指 Windows Studio 现有的 `schema_version: 2` ZIP/JSON **接口版本**，不构成第二套制作标准；完整接口字段和约束已并入本文下方「Studio 输入契约」一节。旧文件 `docs/V2_ZIP_SCHEMA.md` 仅保留作兼容性索引和历史技术参考，不作为并列权威。Studio 的实际解析/验证代码仍是实现约束；若发现本文与验证器不一致，应修订并统一本标准，**禁止通过跳过验证、削减字段或降低 QA 来回避冲突**。本次统一不修改 Windows Studio 或任何已有 JSON 字段。
+**唯一规范：**本文件 `main/docs/WORK_AUTO_V5.md` 是 Long 视频制作、素材验收、ZIP 格式和交付的唯一权威标准，涵盖生产流程、卡片/Fish、图片、元数据、ZIP 输入契约、官方验证和批量交付。仓库不保留第二份独立生产标准。Windows Studio 的实际解析/验证代码仍须兼容；文档与验证器不一致时，应修订并统一本标准，**不能通过跳过验证或降低质量要求解决冲突**。
 
-**使用原则：**执行端只需以最新版 `main/docs/WORK_AUTO_V5.md` 为唯一制作规范，并读取最新版 `scripts/v5_producer.py` 和 Studio 验证器等实现代码；不必再让用户在 V5 与 V2 之间做选择。冻结前允许无语义变更的排版清理；冻结后原稿绝对不可修改。
+**使用原则：**每次执行前读取最新版 `main/docs/WORK_AUTO_V5.md`、`scripts/v5_producer.py` 及 Studio 实际验证代码，按 FULL_AUTO_CONTINUE 一次执行完毕。冻结前允许无语义变更的排版清理；冻结后原稿不可修改。Studio JSON 中现行 `schema_version: 2` 仅表示数据接口版本，必须保持兼容，不代表另有一套制作标准。
 
 **批量视频默认规则：**如果用户一次提交多篇独立视频稿而没有另行限制，则自动**全部制作**，禁止反复询问「做一篇还是全部」。每篇分别制作一套可导入 Studio 的独立 Final ZIP、分别运行文本预检、图片 QA 和 Studio 官方 ZIP 验证；全部合格后将这些独立 ZIP 原封不动装进**一个外层合集 ZIP**，只向用户交付这个合集 ZIP。外层合集只用于分发，不是 Studio 可直接导入的视频 ZIP；解压后分别导入内层各包。任何一篇不能通过门禁时，不得谎称全批完成，也不得以不合格包凑数；明确报告阻断原因。
 
@@ -57,7 +57,7 @@ ZIP 根目录必须包含 `finance_input.json`。所有路径为 ZIP 内相对�
 
 Scene 按原稿顺序连续编号。背景和缩略图必须为可读 16:9 图片；缩略图不得超过 50 MB（50,000,000 字节，符合 YouTube Data API `thumbnails.set` 当前上限）。小于或等于该上限的原始 PNG/JPEG 直接上传，不再按旧 2 MB 限制强制压缩。
 
-原稿 TXT 采用 UTF-8，原始完整标题置于首个非空行；每页包含明确的 `Slide 1｜标题` 等标题。**此处“原稿”特指按 `docs/WORK_AUTO_V5.md` 允许的无语义变更规则清理排版、剔除明确非口播页面材料后，完成冻结的 `original_narration.txt`。**冻结前可自动清理纯 Markdown/转义符号以及 `页面文字` / `口播稿` 等非口播标记，无需向用户再次确认；绝不能改写实际口播字词、数据、标点或 Fish tags。**冻结后**须保留 TXT 全部字节和情绪标签，`source_sha256` 与 `source_body_text` 均以该冻结文件为准；原始未清理稿不可替代冻结稿参与哈希比对。开头总标题和副标题以及全部 Slide 标题仅在 Manifest 的 `excluded_heading_lines` 中列出，不能进入 TTS 或字幕。正文不能被排除。此预处理许可不改变任何 V2 ZIP / JSON 字段或官方校验规则。
+原稿 TXT 采用 UTF-8，原始完整标题置于首个非空行；每页包含明确的 `Slide 1｜标题` 等标题。**此处“原稿”特指按 `docs/WORK_AUTO_V5.md` 允许的无语义变更规则清理排版、剔除明确非口播页面材料后，完成冻结的 `original_narration.txt`。**冻结前可自动清理纯 Markdown/转义符号以及 `页面文字` / `口播稿` 等非口播标记，无需向用户再次确认；绝不能改写实际口播字词、数据、标点或 Fish tags。**冻结后**须保留 TXT 全部字节和情绪标签，`source_sha256` 与 `source_body_text` 均以该冻结文件为准；原始未清理稿不可替代冻结稿参与哈希比对。开头总标题和副标题以及全部 Slide 标题仅在 Manifest 的 `excluded_heading_lines` 中列出，不能进入 TTS 或字幕。正文不能被排除。此预处理许可不改变任何 Studio ZIP / JSON 字段或官方校验规则。
 
 最终 Fish Manifest：
 
