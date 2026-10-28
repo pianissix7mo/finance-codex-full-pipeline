@@ -1,6 +1,10 @@
-# Finance Image Pipeline (Long-only) — Work AUTO V5
+# Finance Image Pipeline (Long-only) — V5 唯一生产与交付标准
 
-**生产权威：**`main/docs/V2_ZIP_SCHEMA.md` 与当前 `main` 代码；本文件仅优化生成端的步骤和质量门禁，不修改 V2 JSON / ZIP 契约，不修改 Windows Studio。若有冲突，以 V2 契约为准；本规范明确允许**冻结前**无语义变更的排版清理，**冻结后**仍严格遵守原稿绝对不可修改。
+**唯一规范：**本文件 `main/docs/WORK_AUTO_V5.md` 是 Long 视频制作、素材验收、ZIP 格式和最终交付的唯一入口与完整标准。此前所谓「V2」仅指 Windows Studio 现有的 `schema_version: 2` ZIP/JSON **接口版本**，不构成第二套制作标准；完整接口字段和约束已并入本文下方「Studio 输入契约」一节。旧文件 `docs/V2_ZIP_SCHEMA.md` 仅保留作兼容性索引和历史技术参考，不作为并列权威。Studio 的实际解析/验证代码仍是实现约束；若发现本文与验证器不一致，应修订并统一本标准，**禁止通过跳过验证、削减字段或降低 QA 来回避冲突**。本次统一不修改 Windows Studio 或任何已有 JSON 字段。
+
+**使用原则：**执行端只需以最新版 `main/docs/WORK_AUTO_V5.md` 为唯一制作规范，并读取最新版 `scripts/v5_producer.py` 和 Studio 验证器等实现代码；不必再让用户在 V5 与 V2 之间做选择。冻结前允许无语义变更的排版清理；冻结后原稿绝对不可修改。
+
+**批量视频默认规则：**如果用户一次提交多篇独立视频稿而没有另行限制，则自动**全部制作**，禁止反复询问「做一篇还是全部」。每篇分别制作一套可导入 Studio 的独立 Final ZIP、分别运行文本预检、图片 QA 和 Studio 官方 ZIP 验证；全部合格后将这些独立 ZIP 原封不动装进**一个外层合集 ZIP**，只向用户交付这个合集 ZIP。外层合集只用于分发，不是 Studio 可直接导入的视频 ZIP；解压后分别导入内层各包。任何一篇不能通过门禁时，不得谎称全批完成，也不得以不合格包凑数；明确报告阻断原因。
 
 ## 目标和不可变约束
 
@@ -13,10 +17,10 @@ FULL_AUTO_CONTINUE，一次制作 Long 视频可直接导入的**唯一合格 Fi
 - **可清理的纯格式：** 多余的 Markdown 标题标记 `#` / `##`、粗体标记 `**`、缩进、列表排版符号、冗余空行；因粘贴或 Markdown 转义产生的 `\#`、`\*`、行末孤立 `\` 等**确认为转义/续行**的反斜杠；将这种转义换行恢复为实际换行，并把无歧义的 Slide 标题规范化为连续 `Slide N｜标题`。仅清除标记，不删除标记包裹的实际口播文字。反斜杠若属于内容本身（例如路径、公式、代码、单位），不能删除。
 - **混合页面文字与口播稿：** 如同一 Slide 同时有独立的 `页面文字` 段落、页面项目符号摘要和明确标注的 `口播稿` 段落，**以口播稿段落为唯一口播来源**。移除 `页面文字` 区块及其项目符号、`口播稿` / `页面文字` 等非口播标签，保留 Slide 标题和口播正文。不可将页面摘要重复拼入旁白，也不可误删口播段内的列表内容；界限必须清楚。
 - **绝对不可借机改写：** 保留全部实际口播文字、字词顺序、数字、单位、事实、正文标点及 Fish 情绪标签（如 `[confident]`、`[emphasis]`）的文本与位置。不得同义改写、润色、删句、补充论点、修改数据或把口播中的列表当作页面摘要删除。可以调整非语义空格、仅用于排版的换行与标题标记；不得把原稿的实际文字作为“排版”删掉。
-- **歧义处理：** 先优先采用能完整保留口播文字的非破坏性清理；若无法可靠判断某段是否口播、某个反斜杠是否内容，**保留原样**，仅处理其他无歧义处。只有确实无法形成可校验的 V2 输入时才按既有阻断规则报告具体问题；不要为了常见排版符号反复征求许可。
-- **冻结与核验：** 清理完成后再写入 UTF-8 `original_narration.txt` 并计算 SHA256；Manifest 的 `source_sha256`、`source_body_text`、Fish 切片和最终 V2 校验均严格基于**这份冻结后的完整文件**。原始输入与清理记录可留在 ZIP 外作为核对资料，不能混入 Final ZIP；冻结后不得再做任何清理或回写。
+- **歧义处理：** 先优先采用能完整保留口播文字的非破坏性清理；若无法可靠判断某段是否口播、某个反斜杠是否内容，**保留原样**，仅处理其他无歧义处。只有确实无法形成可校验的 Studio 输入时才按既有阻断规则报告具体问题；不要为了常见排版符号反复征求许可。
+- **冻结与核验：** 清理完成后再写入 UTF-8 `original_narration.txt` 并计算 SHA256；Manifest 的 `source_sha256`、`source_body_text`、Fish 切片和最终 Studio 校验均严格基于**这份冻结后的完整文件**。原始输入与清理记录可留在 ZIP 外作为核对资料，不能混入 Final ZIP；冻结后不得再做任何清理或回写。
 
-以上只改变**输入预处理许可**，不放宽 Fish 四段、Cards、图片独立生成、原稿哈希、V2 官方验证、质量检查或最终 ZIP 条件。
+以上只改变**输入预处理许可**，不放宽 Fish 四段、Cards、图片独立生成、原稿哈希、Studio 官方验证、质量检查或最终 ZIP 条件。
 
 ## 顺序与并发调度
 
@@ -30,6 +34,74 @@ FULL_AUTO_CONTINUE，一次制作 Long 视频可直接导入的**唯一合格 Fi
 8. **HOOK：**生成端必须检查视频可解码、1920×1080。完整可用的 ZIP 还需实际 HOOK 音频时长与视频时长比对；没有实际测量结果时不得以估计时长冒充认证。
 9. **QA 留痕和打包：**在**工作区外**生成 QA 回执（每图 SHA/4项视觉检查、每 Card 事实与适配检查、Metadata 与可选 HOOK），不得作为 ZIP 成员。制作 `finance_input.json`，ZIP 根目录仅允许原稿、Fish、Cards、封面、Metadata、descriptor、连续 Clean，及有 HOOK 时的 `hook.mp4`。
 10. **官方验证是最后一道门：**调用 `python studio/validate_zip.py "完整中文主标题.zip" --root .`，确认返回 `ok:true`，并完成实际语义/视觉复核后才交付**一个完整 Final ZIP**。未执行官方程序、QA 有缺项、HOOK 未核实或普通错误无法修复时，不能称通过、不能交付不合格包。
+
+## Studio 输入契约（并入 V5；`schema_version: 2` 仅为兼容字段）
+
+本节完整纳入当前 Windows Studio 使用的 ZIP/JSON 格式约束。所有制作与验证步骤仍统一属于 **V5**；不得为了名称统一而将 JSON 的 `schema_version: 2` 擅自改成 5，因为当前 Studio 按版本 2 读取。
+
+ZIP 根目录必须包含 `finance_input.json`。所有路径为 ZIP 内相对路径，不能使用绝对路径、反斜杠或 `..`。必须提前提供完整最终素材；软件不生成或补齐内容。
+
+```json
+{
+  "schema_version": 2,
+  "narration": "original_narration.txt",
+  "fish_manifest": "fish_manifest.json",
+  "visual_cards": "visual_cards.json",
+  "thumbnail": "thumbnail.png",
+  "metadata": "metadata.json",
+  "scenes": [
+    {"id": "scene-001", "clean_background": "clean1.png"}
+  ]
+}
+```
+
+Scene 按原稿顺序连续编号。背景和缩略图必须为可读 16:9 图片；缩略图不得超过 50 MB（50,000,000 字节，符合 YouTube Data API `thumbnails.set` 当前上限）。小于或等于该上限的原始 PNG/JPEG 直接上传，不再按旧 2 MB 限制强制压缩。
+
+原稿 TXT 采用 UTF-8，原始完整标题置于首个非空行；每页包含明确的 `Slide 1｜标题` 等标题。**此处“原稿”特指按 `docs/WORK_AUTO_V5.md` 允许的无语义变更规则清理排版、剔除明确非口播页面材料后，完成冻结的 `original_narration.txt`。**冻结前可自动清理纯 Markdown/转义符号以及 `页面文字` / `口播稿` 等非口播标记，无需向用户再次确认；绝不能改写实际口播字词、数据、标点或 Fish tags。**冻结后**须保留 TXT 全部字节和情绪标签，`source_sha256` 与 `source_body_text` 均以该冻结文件为准；原始未清理稿不可替代冻结稿参与哈希比对。开头总标题和副标题以及全部 Slide 标题仅在 Manifest 的 `excluded_heading_lines` 中列出，不能进入 TTS 或字幕。正文不能被排除。此预处理许可不改变任何 V2 ZIP / JSON 字段或官方校验规则。
+
+最终 Fish Manifest：
+
+```json
+{
+  "schema_version": 2,
+  "source_sha256": "原始TXT文件字节的SHA256",
+  "excluded_heading_lines": [1, 3],
+  "source_body_text": "原稿删除所列标题行后，其余行以换行连接的完整正文",
+  "closing_appended": false,
+  "segments": [
+    {"id":"s1-b1","scene_id":"scene-001","display_text":"第一段。","tts_text":"[emphasis]第一段。","tts_replacements":[]},
+    {"id":"s1-b2","scene_id":"scene-001","display_text":"第二段。","tts_text":"第二段。","tts_replacements":[]},
+    {"id":"s1-b3","scene_id":"scene-001","display_text":"第三段。","tts_text":"第三段。","tts_replacements":[]},
+    {"id":"s1-b4","scene_id":"scene-001","display_text":"第四段。","tts_text":"第四段。","tts_replacements":[]}
+  ]
+}
+```
+
+`source_body_text` 是现有 Fish/字幕完整性校验器的必要字段；必须从原稿直接提取。ID 全局唯一，仅含英文字母、数字、下划线、连字符，长度 1–80。每页严格四段，对应同页四张卡片。不要提供猜测的 duration 或时间；实际时间只能在 Fish 音频生成并测量后形成。`display_text` 不含 Fish 标签；`tts_text` 保留原标签及其位置。读音变更使用 `tts_replacements` 声明 `{ "original":"原写法", "spoken":"读法", "kind":"pronunciation" }`，数字替换须通过等值验证。英文内嵌 2 连读使用 `spoken_link`，英文连字符数字使用 `english_number`。没有替换使用空列表。
+
+独立 HOOK 可选：原稿有 `【HOOK】` 时必须额外提供 `hook.mp4` 并在输入描述中声明 `"hook":"hook.mp4"`，Manifest 开头有一个 `scene_id:"hook"` 的预制分段，随后每页仍四段。HOOK 视频必须覆盖其实际音频时长。
+
+四卡格式沿用成功渲染器：
+
+```json
+{"schema_version":1,"scenes":[{"id":"scene-001","cards":[
+  {"text":"卡片一","fontSize":38,"emphasis_terms":[],"count_up":false},
+  {"text":"卡片二","fontSize":38,"emphasis_terms":[],"count_up":false},
+  {"text":"卡片三","fontSize":38,"emphasis_terms":[],"count_up":false},
+  {"text":"卡片四","fontSize":38,"emphasis_terms":[],"count_up":false}
+]}]}
+```
+
+卡片每张 1–2 行。几何、颜色、飞入及实际音频绑定由渲染器负责，软件不重新生成卡片文字。Metadata 必须完整：
+
+```json
+{"long":{"title":"YouTube标题，最多100字符","description":"完整Description，最多5000字符"}}
+```
+
+无需旧模型规划文件。所有 Manifest、原稿、Metadata、卡片和图片验证在收费 Fish API 调用前完成；缺失或不一致时直接失败。
+
+
+---
 
 ## CLI 用法
 
