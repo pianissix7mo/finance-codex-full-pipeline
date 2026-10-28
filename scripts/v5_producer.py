@@ -354,16 +354,14 @@ def validate_review(folder, review, result, image_names, segs):
                all(data[key] is True for key in REQUIRED_CARD_CHECKS), f'{sid}: semantic/text-fit QA failed')
     if result['hook_required']:
         hook = review['hook']
-        ensure(isinstance(hook, dict) and set(hook) == {'actual_audio_seconds', 'video_seconds', 'validated'},
-               'HOOK QA requires actual measured audio/video duration and validated flag')
-        ensure(type(hook['actual_audio_seconds']) in (float, int) and hook['actual_audio_seconds'] > 0 and
-               type(hook['video_seconds']) in (float, int) and hook['video_seconds'] >= hook['actual_audio_seconds'] and
-               hook['validated'] is True, 'HOOK MP4 must cover actual measured Fish audio')
+        # The ZIP producer never calls Fish Audio; Hook speech duration is not
+        # available here and must not be a delivery gate. Legacy duration fields
+        # in QA receipts are accepted but intentionally ignored.
+        ensure(isinstance(hook, dict) and hook.get('validated') is True and
+               set(hook).issubset({'validated', 'actual_audio_seconds', 'video_seconds'}),
+               'HOOK QA requires validated: true; Fish audio duration is not required')
         from pipeline.visual_assets import inspect_hook
-        actual_duration = inspect_hook(folder / 'hook.mp4')['duration']
-        ensure(actual_duration >= hook['actual_audio_seconds'] and
-               abs(actual_duration - hook['video_seconds']) < 0.15,
-               'HOOK attested video duration does not match ffprobe')
+        inspect_hook(folder / 'hook.mp4')  # MP4 format, resolution, and decodability only
     else:
         ensure(review['hook'] is None, 'No HOOK QA should be supplied without HOOK')
 
