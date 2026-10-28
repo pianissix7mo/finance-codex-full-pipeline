@@ -32,6 +32,8 @@ export type MathBoardState = {
   right: MathBoardItem[];
   activeIds: string[];
   revealFrame: number;
+  // First beat of a new page: render content immediately, never fade from blank.
+  pageEntry?: boolean;
   hasGraph: boolean;
   readingPrompt?: string;
   readingCountdownSeconds?: number;
