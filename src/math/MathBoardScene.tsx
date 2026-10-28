@@ -8,7 +8,6 @@ const H = 1080;
 const MARGIN = 60;
 const FOOTER_H = 112;
 const INK = '#edf5ff';
-const MUTED = '#8fa7c0';
 const ACCENT = '#8bdbf5';
 
 export const MathBoardScene: React.FC<{
@@ -24,6 +23,9 @@ export const MathBoardScene: React.FC<{
   const availableWidth = W - 2 * MARGIN;
   const leftWidth = graphVisible ? availableWidth * layout.left_ratio : availableWidth;
   const active = new Set(board.activeIds);
+  // One focused diagram at a time: stacking tall SVG canvases caused clipped content.
+  // Older diagrams remain visible during their earlier narration beats.
+  const focusedDiagram = graphVisible ? board.right[board.right.length - 1] : undefined;
   const countdownSeconds = board.readingCountdownSeconds ?? 0;
   const countdownStart = (15 - countdownSeconds) * 30;
   const countdown = reading && countdownSeconds > 0 &&
@@ -68,9 +70,6 @@ export const MathBoardScene: React.FC<{
           / {reading ? 'YOUR TURN' : 'THE REASONING'}
         </span>
         <div style={{flex:1}}/>
-        <span style={{fontSize:18, letterSpacing:1.8, color: MUTED, fontWeight:700}}>
-          {reading ? 'READ FIRST' : 'PAGE ' + String(board.page).padStart(2, '0')}
-        </span>
       </div>
       <div style={{
         fontSize: titleFont, fontWeight: 800, lineHeight: 1.16,
@@ -102,7 +101,8 @@ export const MathBoardScene: React.FC<{
         }}>TRY THE PROBLEM BEFORE THE SOLUTION</div>}
         {board.left.map((item) => <ActionPlayer key={item.id} item={item}
           active={active.has(item.id)} revealFrame={board.revealFrame}
-          mathData={data} fontSize={textSize} reading={reading} />)}
+          mathData={data} fontSize={textSize} reading={reading}
+          instant={board.pageEntry === true} />)}
       </div>
 
       {graphVisible && <>
@@ -118,7 +118,7 @@ export const MathBoardScene: React.FC<{
             color:'#8daec5', fontSize:19, fontWeight:700,
             letterSpacing:2.1, paddingLeft:8,
           }}>VISUAL EXPLANATION</div>
-          {board.right.map((item) => <div key={item.id} style={{
+          {focusedDiagram && <div key={focusedDiagram.id} style={{
             flex:1, minHeight:0, position:'relative', overflow:'hidden',
             border:'1px solid rgba(133,190,220,0.28)',
             background:'linear-gradient(155deg, rgba(21,45,67,0.73), rgba(6,18,32,0.82))',
@@ -131,10 +131,11 @@ export const MathBoardScene: React.FC<{
               backgroundSize:'38px 38px',
             }}/>
             <div style={{height:'100%', position:'relative'}}>
-              <ActionPlayer item={item} active={active.has(item.id)}
-                revealFrame={board.revealFrame} mathData={data} />
+              <ActionPlayer item={focusedDiagram} active={active.has(focusedDiagram.id)}
+                revealFrame={board.revealFrame} mathData={data}
+                instant={board.pageEntry === true} />
             </div>
-          </div>)}
+          </div>}
         </div>
       </>}
     </div>
