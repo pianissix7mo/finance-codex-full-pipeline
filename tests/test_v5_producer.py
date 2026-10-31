@@ -27,9 +27,9 @@ class V5ProducerTests(unittest.TestCase):
 
     def spec(self, name='clean-001.png', content='原稿第1页'):
         spec = dict(name=name, source_slice=content, scene_heading='第一张图',
-                    visual_prompt='写实摄影，左侧留白，右侧人物', prompt_version='v5.0',
+                    visual_prompt='non-photorealistic editorial illustration; 左侧留白，右侧矢量图解', prompt_version='v5.1-nonphotoreal',
                     generator='ImageGen', generation_parameters={'aspect_ratio': '16:9'},
-                    style='realistic', qa_profile='long-clean-v1')
+                    style='editorial_illustration', qa_profile='yt-nonphotoreal-v2')
         file = self.root / 'spec.json'
         file.write_text(json.dumps(spec, ensure_ascii=False), encoding='utf-8')
         return file
@@ -47,6 +47,39 @@ class V5ProducerTests(unittest.TestCase):
         self.assertEqual(image.read_bytes(), (self.root/'clean-001.png').read_bytes())
         changed = self.spec(content='第1页变化')
         self.assertFalse(v5.cache_get(self.root/'cache', changed, self.root/'clean-001.png')['cache_hit'])
+
+    def test_image_cache_blocks_photorealistic_or_old_qa(self):
+        image = self.image('realistic.png')
+        spec_path = self.spec()
+        good = json.loads(spec_path.read_text(encoding='utf-8'))
+        for change in (
+            {'style': 'realistic'},
+            {'qa_profile': 'long-clean-v1'},
+            {'visual_prompt': '写实新闻摄影，办公室里人物正在开会'},
+        ):
+            with self.subTest(change=change):
+                spec_path.write_text(json.dumps({**good, **change}, ensure_ascii=False),
+                                     encoding='utf-8')
+                with self.assertRaises(v5.GateError):
+                    v5.cache_get(self.root/'cache', spec_path, self.root/'clean-001.png')
+                with self.assertRaises(v5.GateError):
+                    v5.cache_put(self.root/'cache', spec_path, image, approved=True)
+        spec_path.write_text(json.dumps(good, ensure_ascii=False), encoding='utf-8')
+
+    def test_visual_qa_rejects_fake_documentary_style(self):
+        folder, qa_path = self.make_package()
+        result = {'hook_required': False, 'source_sha256': v5.sha256(folder/'original_narration.txt')}
+        segments = [{'id': f's1-b{i}', 'scene_id': 'scene-001'} for i in range(1, 5)]
+        report = json.loads(qa_path.read_text(encoding='utf-8'))
+        for field in ('non_photorealistic_ok', 'no_fake_documentary_ok'):
+            with self.subTest(field=field):
+                bad = json.loads(json.dumps(report))
+                bad['images']['clean-001.png'][field] = False
+                with self.assertRaises(v5.GateError):
+                    v5.validate_review(folder, bad, result, ['clean-001.png', 'thumbnail.png'], segments)
+                del bad['images']['clean-001.png'][field]
+                with self.assertRaises(v5.GateError):
+                    v5.validate_review(folder, bad, result, ['clean-001.png', 'thumbnail.png'], segments)
 
     def test_hook_speech_survives_manifest_and_preflight(self):
         for with_hook in (True, False):
@@ -133,7 +166,8 @@ class V5ProducerTests(unittest.TestCase):
         qa = {
             'source_sha256': v5.sha256(folder/'original_narration.txt'),
             'images':{name: dict(sha256=v5.sha256(folder/name),
-                                 title_ok=True,composition_ok=True,topic_ok=True,science_ok=True)
+                                 title_ok=True,composition_ok=True,topic_ok=True,science_ok=True,
+                                 non_photorealistic_ok=True,no_fake_documentary_ok=True)
                       for name in ['clean-001.png','thumbnail.png']},
             'cards':{f's1-b{i}':{'facts_ok':True,'fit_ok':True} for i in range(1,5)},
             'metadata_ok':True,'hook':None,
