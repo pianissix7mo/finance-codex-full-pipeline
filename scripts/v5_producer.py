@@ -36,7 +36,14 @@ ASSET_SPEC_FIELDS = {
     'name', 'source_slice', 'scene_heading', 'visual_prompt',
     'prompt_version', 'generator', 'generation_parameters', 'style', 'qa_profile',
 }
-REQUIRED_IMAGE_CHECKS = ('title_ok', 'composition_ok', 'topic_ok', 'science_ok')
+# Generated images must be unambiguously illustrative, not synthetic news footage.
+# This cannot classify pixels; honest manual visual QA is still mandatory.
+SAFE_IMAGE_STYLES = {'editorial_illustration', 'data_infographic', 'technical_diagram'}
+SAFE_IMAGE_QA_PROFILE = 'yt-nonphotoreal-v2'
+REQUIRED_IMAGE_CHECKS = (
+    'title_ok', 'composition_ok', 'topic_ok', 'science_ok',
+    'non_photorealistic_ok', 'no_fake_documentary_ok',
+)
 REQUIRED_CARD_CHECKS = ('facts_ok', 'fit_ok')
 
 
@@ -277,6 +284,12 @@ def asset_key(spec):
            'Cache spec requires original slice, heading, exact prompt, style and version')
     ensure(isinstance(spec['generation_parameters'], dict), 'generation_parameters must be an object')
     ensure(re.fullmatch(r'(clean-\d{3}|thumbnail)\.png', spec['name']) is not None, 'Invalid asset name')
+    ensure(spec['style'] in SAFE_IMAGE_STYLES,
+           'ImageGen assets must use editorial_illustration, data_infographic or technical_diagram; photorealistic styles are blocked')
+    ensure(spec['qa_profile'] == SAFE_IMAGE_QA_PROFILE,
+           'Non-photorealistic QA profile is required; older approved caches are incompatible')
+    ensure('non-photorealistic' in spec['visual_prompt'].casefold(),
+           'Visual prompt must explicitly require non-photorealistic graphics')
     return hashlib.sha256(canonical(spec)).hexdigest()
 
 
