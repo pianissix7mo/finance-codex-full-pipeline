@@ -8,7 +8,18 @@
 
 ## 目标和不可变约束
 
-FULL_AUTO_CONTINUE，一次制作 Long 视频可直接导入的**唯一合格 Final ZIP**；没有合格包时只报告阻断原因。绝不生成 Short，不调用 Fish API，不执行 Remotion，不上传 YouTube；不得凭猜测替换研究事实，不提前伪造音频时长。独立 HOOK 一律需要用户提供有效 MP4，无 MP4 不交付。允许先执行下述**冻结前排版清理**（自动授权，不需向用户确认），随后冻结 `original_narration.txt`；从冻结时起其文件字节及 SHA256 必须不变。每个普通 Slide 仍四段 Fish / 四张 Cards、一页一张独立 ImageGen Clean，封面另行独立生成。Clean 左侧约40%供动态 Cards，右侧约60%自然写实主体、顶部居中本页标题。原有文字、视觉、科学与 Metadata 要求全部保留。
+FULL_AUTO_CONTINUE，一次制作 Long 视频可直接导入的**唯一合格 Final ZIP**；没有合格包时只报告阻断原因。绝不生成 Short，不调用 Fish API，不执行 Remotion，不上传 YouTube；不得凭猜测替换研究事实，不提前伪造音频时长。独立 HOOK 一律需要用户提供有效 MP4，无 MP4 不交付。允许先执行下述**冻结前排版清理**（自动授权，不需向用户确认），随后冻结 `original_narration.txt`；从冻结时起其文件字节及 SHA256 必须不变。每个普通 Slide 仍四段 Fish / 四张 Cards、一页一张独立 ImageGen Clean，封面另行独立生成。Clean 左侧约40%供动态 Cards，右侧约60%为明确非照片写实的编辑插画／数据图解／技术示意图、顶部居中本页标题。缩略图同样使用非照片级视觉风格。原有文字、视觉、科学与 Metadata 要求全部保留。
+
+## YouTube 合成内容视觉安全门（2026-10-31）
+**目的：**避免生成可能被误认作真实新闻、实拍企业活动或纪实影像的画面；不是规避应有的 AI 披露。YouTube 仍可自动检测合成内容，无法保证「不会被标记」。凡成片包含需要披露的逼真合成内容，必须如实披露，不能为去掉标签虚假选择 No。
+
+**默认硬规则，覆盖所有 Image Generation / Work 生成的 Clean Slide 与 Thumbnail：**
+1. **必须明显是图解：**使用专业编辑插画、二维矢量、低多边形／非写实等距 3D、抽象科技结构、数据图表、流程图、时间线等；有清楚可辨的插画视觉语言，不能有真实新闻摄影/纪录片截帧的错觉。保留 16:9、左侧约40% Cards 留白、右侧约60%主体、顶部居中中文标题、可读性和高质量质感；不是要求简陋卡通。
+2. **严禁照片级虚构场景：**禁止 AI 生成人物会议照片、新闻记者、真实人物活动、办公室、工厂、医院、真实新闻现场、事件现场、真实地标的仿实拍画面，也不得伪造企业高管出席会议、人物采访、实验实拍。不要以 cinematic photorealistic、documentary photography、DSLR、photojournalism 等风格作正面提示。
+3. **优先真实信息而非假场景：**通过准确文字、经核验的数字、技术结构与可视化讲述新闻；真正的真实场景如有必要，仅使用单独查证来源与授权的真实素材，不用 AI 图冒充。无法安全图解则改成抽象符号／对比图；不能为了填满画面返回写实 AI 画面。
+4. **Prompt 明示：**每一张 `visual_prompt` 必须包含英文原词 `non-photorealistic` 并清楚指明编辑插画、技术示意或信息图的具体主体和构图。任何画面视觉审核发现逼真虚构纪实场景立即重做；Thumbnail 与 Slide 同样严格。
+5. **缓存和 QA：**`spec.json` 的 `style` 只能是 `editorial_illustration`／`data_infographic`／`technical_diagram`；`qa_profile` 固定 `yt-nonphotoreal-v2`。旧 `realistic` / `long-clean-v1` 缓存禁止复用。逐图必须人工验收 `non_photorealistic_ok` 和 `no_fake_documentary_ok`，真实通过方可填 true；否则不得授权缓存、不得打包合格 ZIP。
+6. **全片例外：**用户提供 HOOK 或第三方视频仍需独立检查真实性和披露义务；图像安全门不能自动替整片作 YouTube 披露决定。Windows 播放器的「写实感」只是卡片 UI 主题，不授权创作逼真虚构影像。
 
 ## 冻结前排版清理：已获默认授权，不再询问
 
@@ -30,7 +41,7 @@ FULL_AUTO_CONTINUE，一次制作 Long 视频可直接导入的**唯一合格 Fi
 4. **免费文字预检：**在任何生图前调用 `python scripts/v5_producer.py preflight WORKDIR`，检查 SHA、排除行号、原文重建、标签和读音、四段顺序、四卡结构与适配。错误只修改未冻结的 Fish / Cards；如果确实不能四等合理段，停止并报告，不损坏原稿。
 5. **图片复用优先：**根据**本页原文字节对应文本、标题、完整视觉 Prompt、Prompt 版本、视觉风格、生成参数和 QA 规则版本**构建每个 `clean-XXX.png` 的独立 cache key；封面另用完整语义来源与封面 Prompt 构建 key。先尝试 `cache-get`，经内容哈希确认且已审核通过的素材才复用；缓存缺失时按页独立调用 Image Generation。
 6. **有界并行生成：**Clean 与 Thumbnail 可以并行排队，每张须独立 Image Generation，禁止九宫格切割、Python 绘画、裁剪拼贴。不得超出工具当前并发额度；若出现限制则降低并发，不能反复盲目重试。先完成的图片立即进行16:9尺寸/格式检查和视觉语义检查。失败仅重做该图；通过后 `cache-put --qa-approved` 记录哈希（在最终ZIP以外）。
-7. **可独立复核：**每张 Clean 核对中文标题、左右构图、左侧干净、画面自然、事实和科学确定性；每张 Card i 对照 Fish Segment i 核对主体、数字、单位、因果、范围及明确程度并检查 text-fit；封面检查中文可读、标题不超过15字、不夸大；Metadata 必须至少8个不同相关 hashtag、无 Fish tags。外部 AI 图是合成画面，不声称真实新闻或实验实拍。机器只能做格式尺寸等检查，语义和视觉仍需审阅确认。
+7. **可独立复核：**每张 Clean 核对中文标题、左右构图、左侧干净、非照片级图解风格、没有伪造的纪录片/新闻实拍感、事实和科学确定性；每张 Card i 对照 Fish Segment i 核对主体、数字、单位、因果、范围及明确程度并检查 text-fit；封面检查中文可读、标题不超过15字、不夸大；Metadata 必须至少8个不同相关 hashtag、无 Fish tags。外部 AI 图是合成画面，不声称真实新闻或实验实拍。机器只能做格式尺寸等检查，语义和视觉仍需审阅确认。
 8. **HOOK：**生成端必须检查视频可解码、1920×1080。此阶段只验证 HOOK MP4 可解码、1920×1080 和视频文件有效；**不测量、不要求、不比对 Hook 的 Fish 实际音频时长**，不得以未取得 Fish 音频时长为由阻断 ZIP。
 9. **QA 留痕和打包：**在**工作区外**生成 QA 回执（每图 SHA/4项视觉检查、每 Card 事实与适配检查、Metadata 与可选 HOOK），不得作为 ZIP 成员。制作 `finance_input.json`，ZIP 根目录仅允许原稿、Fish、Cards、封面、Metadata、descriptor、连续 Clean，及有 HOOK 时的 `hook.mp4`。
 10. **官方验证是最后一道门：**调用 `python studio/validate_zip.py "完整中文主标题.zip" --root .`，确认返回 `ok:true`，并完成实际语义/视觉复核后才交付**一个完整 Final ZIP**。未执行官方程序、QA 有缺项、HOOK MP4 未通过媒体检查或普通错误无法修复时，不能称通过、不能交付不合格包。
@@ -140,12 +151,12 @@ python scripts/v5_producer.py package WORKDIR --qa-report qa-report.json --outpu
   "name":"clean-001.png",
   "source_slice":"此处放本页真实完整源文本",
   "scene_heading":"此处放本页原始标题",
-  "visual_prompt":"完整生图指令（包括左40%留白、右60%主体与本页题材）",
-  "prompt_version":"clean-v5.0",
+  "visual_prompt":"non-photorealistic professional editorial illustration; left 40% empty for cards, right 60% illustrative subject, no synthetic documentary photograph; 添加本页具体主题及标题",
+  "prompt_version":"clean-v5.1-nonphotoreal",
   "generator":"Image Generation",
   "generation_parameters":{"aspect_ratio":"16:9"},
-  "style":"realistic",
-  "qa_profile":"long-clean-v1"
+  "style":"editorial_illustration",
+  "qa_profile":"yt-nonphotoreal-v2"
 }
 ```
 
@@ -155,8 +166,8 @@ python scripts/v5_producer.py package WORKDIR --qa-report qa-report.json --outpu
 {
   "source_sha256":"必须填原稿实际SHA256",
   "images":{
-    "clean-001.png":{"sha256":"图片实际SHA256","title_ok":true,"composition_ok":true,"topic_ok":true,"science_ok":true},
-    "thumbnail.png":{"sha256":"封面实际SHA256","title_ok":true,"composition_ok":true,"topic_ok":true,"science_ok":true}
+    "clean-001.png":{"sha256":"图片实际SHA256","title_ok":true,"composition_ok":true,"topic_ok":true,"science_ok":true,"non_photorealistic_ok":true,"no_fake_documentary_ok":true},
+    "thumbnail.png":{"sha256":"封面实际SHA256","title_ok":true,"composition_ok":true,"topic_ok":true,"science_ok":true,"non_photorealistic_ok":true,"no_fake_documentary_ok":true}
   },
   "cards":{
     "s1-b1":{"facts_ok":true,"fit_ok":true},
