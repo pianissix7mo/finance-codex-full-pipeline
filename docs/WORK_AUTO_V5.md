@@ -53,7 +53,7 @@ FULL_AUTO_CONTINUE，一次制作 Long 视频可直接导入的**唯一合格 Fi
 2. **先规划四段，再按原文切片：**按完整句、自然段和语义停顿选择每页3个切点。可用 `scripts/v5_producer.py manifest-from-cuts` 从冻结原文切出每页4段（Unicode 字符 offset，相对本页标题后的源文本，含原始换行和 Fish tags）。`display_text` 只去 tags，`tts_text` 原样保留 tags；如需发音替换，用声明的、语义等价的 `tts_replacements`。切点不能切开词、数字、单位或 Fish tags，不合理分四段就停止。
 3. **Cards：**严格逐一只概括本 Segment `display_text`，不跨段，最多两行；优先38号，文案先缩短再调字号。Metadata 可以根据已冻结内容并行准备。
 4. **免费文字预检及视觉规划预检：**在任何生图前调用 `python scripts/v5_producer.py preflight WORKDIR`，检查 SHA、排除行号、原文重建、标签和读音、四段顺序、四卡结构与适配。随后按整片逐页创建独立视觉 spec，调用 `python scripts/v5_producer.py visual-plan-check --spec-dir PLANS --narration WORKDIR/original_narration.txt`，拦截模板化配色、布局、通用光带/剪影等重复模式。错误仅修改未冻结的 Fish / Cards 或视觉规划；不能回写冻结稿。
-5. **图片复用优先：**根据**本页原文字节对应文本、标题、完整视觉 Prompt、Prompt 版本、视觉风格、生成参数和 QA 规则版本**构建每个 `clean-XXX.png` 的独立 cache key；封面另用完整语义来源与封面 Prompt 构建 key。先尝试 `cache-get`，经内容哈希确认且已审核通过的素材才复用；缓存缺失时按页独立调用 Image Generation。
+5. **图片复用优先：**`visual-plan-check` 先逐字对照冻结稿每页正文与 Clean spec 的 `source_slice`（包括正文标点、Fish tags 与换行），以及完整的 Slide 标题；标题相同但正文变化必须阻断，禁止用旧规划或旧缓存继续生产。随后根据**本页原文字节对应文本、标题、完整视觉 Prompt、Prompt 版本、视觉风格、生成参数和 QA 规则版本**构建每个 `clean-XXX.png` 的独立 cache key；封面另用完整语义来源与封面 Prompt 构建 key。先尝试 `cache-get`，经内容哈希确认且已审核通过的素材才复用；缓存缺失时按页独立调用 Image Generation。
 6. **有界并行生成：**Clean 与 Thumbnail 可以并行排队，每张须独立 Image Generation；题材决定是否采用可信的新闻素材、历史档案参考、摄影质感或编辑图解，只有经核验的 Clean 数值图表可用指定代码绘图／右侧叠加，禁止九宫格切割、任意 Python 插画、不同 Slide 拼贴。不得超出工具当前并发额度；若出现限制则降低并发，不能反复盲目重试。先完成的图片立即进行16:9尺寸/格式检查和视觉语义检查。失败仅重做该图；通过后 `cache-put --qa-approved` 记录哈希（在最终ZIP以外）。
 7. **可独立复核：**每张 Clean 核对中文完整标题**仅一行、位于 y=24–160、与 y=224 开始的 Cards 至少相隔64px**、左右构图、左侧干净、题材与视觉选型相符、事实和来源可追溯、精确数字图表比例正确、没有伪造纪实现场；审核每张图及连续多页的实际配色／光带／剪影／背景／拼贴重复度，失败只修该图；每张 Card i 对照 Fish Segment i 核对主体、数字、单位、因果、范围及明确程度并检查 text-fit；每张 Thumbnail 核对至少一位与新闻相关的真实公众人物头像、人物身份与肖像准确度、摄影质感、中文标题不超过15字、不夸大、不伪造新闻现场；Metadata 必须至少8个不同相关 hashtag、无 Fish tags。合成封面不能冒充真实新闻照片。机器只能做格式尺寸等检查，语义和视觉仍需审阅确认。
 8. **HOOK：**生成端必须检查视频可解码、1920×1080。此阶段只验证 HOOK MP4 可解码、1920×1080 和视频文件有效；**不测量、不要求、不比对 Hook 的 Fish 实际音频时长**，不得以未取得 Fish 音频时长为由阻断 ZIP。
@@ -215,7 +215,7 @@ python scripts/finance_chart_overlay.py --spec PLANS/clean-001.json --base BASE/
 python scripts/v5_producer.py cache-put --cache CACHE_DIR --spec PLANS/clean-001.json --image WORKDIR/clean-001.png --render-receipt OUTSIDE_ZIP/render-clean-001.json --qa-approved
 ```
 
-`visual-plan-check` 会在生图前检查每张 Clean Prompt 明确含 `single-line title`、`top 0-160px`、`cards y=224px`；生图后由独立逐图人工视觉 QA 核实实际文字是否为单行及其与 Cards 的净距。不能靠 Prompt 自称通过。`visual-plan-check` 使用 PLANS 目录内 `clean-001.json` ... `clean-NNN.json`，其 name 与冻结稿标题必须对应。只把最终 Clean PNG 打包，底图、spec、照片来源、审核记录和 render receipt 都留在 ZIP 外；`true` 仅在真实 QA 完成后填写。**单图试做只交付图片，不需要构建 Final ZIP。**
+`visual-plan-check` 会在生图前检查 `source_slice` 与冻结稿每页正文完整一致（标题不变但正文变更也必须拒绝），并检查每张 Clean Prompt 明确含 `single-line title`、`top 0-160px`、`cards y=224px`；生图后由独立逐图人工视觉 QA 核实实际文字是否为单行及其与 Cards 的净距。不能靠 Prompt 自称通过。`visual-plan-check` 使用 PLANS 目录内 `clean-001.json` ... `clean-NNN.json`，其 name 与冻结稿标题必须对应。只把最终 Clean PNG 打包，底图、spec、照片来源、审核记录和 render receipt 都留在 ZIP 外；`true` 仅在真实 QA 完成后填写。**单图试做只交付图片，不需要构建 Final ZIP。**
 
 `thumbnail.png` 应使用**不同于 Clean** 的独立 `spec.json`，例如：
 
