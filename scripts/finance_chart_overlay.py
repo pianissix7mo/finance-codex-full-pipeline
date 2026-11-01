@@ -59,7 +59,8 @@ def render(spec_path, base_path, output_path, receipt_path):
     ensure(sha256(base_path) != sha256(spec_path), 'Invalid source image')
     image = Image.open(base_path).convert('RGBA')
     width, height = image.size
-    ensure(width >= 1280 and height >= 720, 'Finance chart overlay requires >= 1280x720 base')
+    ensure((width, height) == (1920, 1080),
+           'Finance chart overlay requires normalized 1920x1080 Clean base')
     chart = plan['chart']
     draw = ImageDraw.Draw(image, 'RGBA')
     left, top = round(width * .435), round(height * .20)
@@ -134,7 +135,7 @@ def render(spec_path, base_path, output_path, receipt_path):
     output_path.parent.mkdir(parents=True,exist_ok=True)
     receipt_path.parent.mkdir(parents=True,exist_ok=True)
     image.convert('RGB').save(output_path,format='PNG',optimize=True)
-    check_png(output_path)
+    check_png(output_path, final_clean=True)
     proof={'spec_key':key, 'base_sha256':sha256(base_path),
            'final_sha256':sha256(output_path),
            'chart_data_sha256':hashlib.sha256(canonical(chart)).hexdigest(),
