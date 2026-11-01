@@ -67,7 +67,7 @@ CLEAN_SUBJECT_FORMATS = {
     'science': {'science_explainer', 'technology_system', 'news_context'},
 }
 CLEAN_IMAGE_STYLES = set(CLEAN_STYLE_FOR_FORMAT.values())
-CLEAN_IMAGE_QA_PROFILE = 'multigenre-clean-v4'
+CLEAN_IMAGE_QA_PROFILE = 'multigenre-clean-v5'
 CLEAN_PLAN_FORMATS = set(CLEAN_STYLE_FOR_FORMAT)
 CLEAN_RENDER_METHODS = {'imagegen_only', 'verified_chart_overlay'}
 CLEAN_VISUAL_LANGUAGES = {
@@ -92,6 +92,7 @@ REQUIRED_CLEAN_IMAGE_CHECKS = (
     'no_fake_documentary_ok', 'subject_visual_fit_ok', 'source_provenance_ok',
     'verified_figures_ok', 'chart_geometry_ok', 'legibility_ok',
     'no_generic_ai_art_ok', 'cross_slide_diversity_ok',
+    'single_line_title_ok', 'title_cards_clearance_ok',
 )
 REQUIRED_THUMBNAIL_IMAGE_CHECKS = (
     'title_ok', 'composition_ok', 'topic_ok', 'science_ok',
@@ -523,8 +524,11 @@ def asset_key(spec):
                'Clean images require multigenre-clean-v4 QA; old finance templates are invalid')
         prompt = spec['visual_prompt'].casefold()
         ensure('left 40%' in prompt and '16:9' in prompt and 'title' in prompt and
-               'no fabricated documentary' in prompt,
-               'Clean prompt must protect left 40%, 16:9, top title and factual documentary integrity')
+               'no fabricated documentary' in prompt and
+               'single-line title' in prompt and 'top 0-160px' in prompt and
+               'cards y=224px' in prompt,
+               'Clean prompt must enforce ONE-LINE full title inside top 0-160px, '
+               'cards y=224px with 64px separation, left 40%, 16:9 and factual integrity')
         validate_clean_visual_plan(spec)
     return hashlib.sha256(canonical(spec)).hexdigest()
 
