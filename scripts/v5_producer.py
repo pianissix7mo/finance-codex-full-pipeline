@@ -539,9 +539,16 @@ def asset_key(spec):
         ensure('left 40%' in prompt and '16:9' in prompt and 'title' in prompt and
                'no fabricated documentary' in prompt and
                'single-line title' in prompt and 'top 0-160px' in prompt and
-               'cards y=224px' in prompt,
-               'Clean prompt must enforce ONE-LINE full title inside top 0-160px, '
+               'x=80-1840px' in prompt and 'cards y=224px' in prompt and
+               '64px' in prompt,
+               'Clean prompt must enforce ONE-LINE title within x=80-1840px, top 0-160px, '
                'cards y=224px with 64px separation, left 40%, 16:9 and factual integrity')
+        # The exact frozen Slide title must appear in the actual generator prompt;
+        # a generic request to print a title may create the wrong headline.
+        slide_title = re.sub(r'^(?:#{1,6}\s*)?(?:Slide|Scene)\s*\d+\s*[｜|:：\-–—]\s*',
+                             '', spec['scene_heading'].strip(), flags=re.I).strip()
+        ensure(slide_title and slide_title in spec['visual_prompt'],
+               'Clean prompt must contain the exact frozen Chinese Slide title: '+slide_title)
         validate_clean_visual_plan(spec)
     return hashlib.sha256(canonical(spec)).hexdigest()
 
