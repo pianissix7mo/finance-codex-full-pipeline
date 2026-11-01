@@ -93,7 +93,7 @@ REQUIRED_CLEAN_IMAGE_CHECKS = (
     'no_fake_documentary_ok', 'subject_visual_fit_ok', 'source_provenance_ok',
     'verified_figures_ok', 'chart_geometry_ok', 'legibility_ok',
     'no_generic_ai_art_ok', 'cross_slide_diversity_ok',
-    'single_line_title_ok', 'title_cards_clearance_ok',
+    'single_line_title_ok', 'title_cards_clearance_ok', 'title_semantics_ok',
 )
 REQUIRED_THUMBNAIL_IMAGE_CHECKS = (
     'title_ok', 'composition_ok', 'topic_ok', 'science_ok',
