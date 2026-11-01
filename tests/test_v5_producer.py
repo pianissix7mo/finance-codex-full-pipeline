@@ -27,7 +27,7 @@ class V5ProducerTests(unittest.TestCase):
 
     def spec(self, name='clean-001.png', content='原稿第1页'):
         spec = dict(name=name, source_slice=content, scene_heading='第一张图',
-                    visual_prompt='16:9 editorial civic institutions; left 40% empty for cards; top title; single-line title in top 0-160px; cards y=224px; no fabricated documentary scenes',
+                    visual_prompt='16:9 editorial civic institutions; left 40% empty for cards; top title 第一张图; single-line title within x=80-1840px in top 0-160px; cards y=224px; 64px clear gap; no fabricated documentary scenes',
                     prompt_version='clean-v5.5-single-line', generator='Image Generation',
                     generation_parameters={'aspect_ratio': '16:9'},
                     style='news_editorial', qa_profile='multigenre-clean-v5',
