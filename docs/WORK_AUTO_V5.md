@@ -216,7 +216,7 @@ python scripts/finance_chart_overlay.py --spec PLANS/clean-001.json --base BASE/
 python scripts/v5_producer.py cache-put --cache CACHE_DIR --spec PLANS/clean-001.json --image WORKDIR/clean-001.png --render-receipt OUTSIDE_ZIP/render-clean-001.json --qa-approved
 ```
 
-`visual-plan-check` 会在生图前检查 `source_slice` 与冻结稿每页正文完整一致（标题不变但正文变更也必须拒绝），并检查 `scene_heading` 与原稿完整标题一致、`display_title` 是否符合单行长度门禁，Prompt 是否包含 `visible title: <display_title>`、`single-line title`、`x=80-1840px`、`top 0-160px`、`cards y=224px` 与 `64px`；生图后由独立逐图人工视觉 QA 核实实际文字是否为单行及其与 Cards 的净距。不能靠 Prompt 自称通过。`visual-plan-check` 使用 PLANS 目录内 `clean-001.json` ... `clean-NNN.json`，其 name 与冻结稿标题必须对应。只把最终 Clean PNG 打包，底图、spec、照片来源、审核记录和 render receipt 都留在 ZIP 外；`true` 仅在真实 QA 完成后填写。**单图试做只交付图片，不需要构建 Final ZIP。**
+`visual-plan-check` 会在生图前检查 `source_slice` 与冻结稿每页正文完整一致（标题不变但正文变更也必须拒绝），并检查 `scene_heading` 与原稿完整标题一致、`display_title` 是否符合单行长度门禁，Prompt 是否包含 `visible title: <display_title>`、`single-line title`、`top 0-160px`、`cards y=224px`；`x=80–1840` 的横向安全区和由 `160→224` 推得的 `64px` 间距属于**实际画面审核标准**，不再要求在每条 Prompt 中重复照抄英文坐标字样；生图后由独立逐图人工视觉 QA 核实实际文字是否为单行及其与 Cards 的净距。不能靠 Prompt 自称通过。`visual-plan-check` 使用 PLANS 目录内 `clean-001.json` ... `clean-NNN.json`，其 name 与冻结稿标题必须对应。只把最终 Clean PNG 打包，底图、spec、照片来源、审核记录和 render receipt 都留在 ZIP 外；`true` 仅在真实 QA 完成后填写。**单图试做只交付图片，不需要构建 Final ZIP。**
 
 `thumbnail.png` 应使用**不同于 Clean** 的独立 `spec.json`，例如：
 
