@@ -12,10 +12,10 @@ Windows 10 / Windows 11 x64 本地 Long-only 视频批量制作工具。`main` �
 
 - [中文使用说明](docs/使用说明.md)
 - [V5 唯一生产与交付标准（含 ZIP 输入契约、QA 和官方验证）](docs/WORK_AUTO_V5.md)
-- [当前架构、审计及测试状态](docs/V2_AUDIT_AND_TESTS.md)
+- [2026-10-11 历史架构审计（非现行生产标准）](docs/V2_AUDIT_AND_TESTS.md)
 - [两种视频视觉风格](docs/MULTICHANNEL_SCIENCE_PREVIEW.md)
 - [历史静态审查记录](docs/PIPELINE_STATIC_AUDIT_2026-10-09.md)
 
-2026-10-11 审计修改保留在独立分支，未合并、未构建 EXE、未调用真实 Fish／YouTube。离线通过范围和 Windows 实机待验证项以审计文档为准。
+2026-10-11 审计记录反映当时状态，不代表当前 `main` 的构建或测试结果。最新构建与自动化测试状态以 GitHub Actions 的 `main` 工作流为准。Long 素材制作及 ZIP 交付只遵循 `docs/WORK_AUTO_V5.md`；Studio 的 `schema_version: 2` 仅是兼容接口版本，不是第二套生产标准。
 
 Style 3 English image slideshows now try a caption-sampled FFmpeg hybrid path: the same 6% full-frame push-in, original Remotion subtitle pixels and Fish timing, with full Remotion fallback for video slides or failed QA/encoding. Set FINANCE_STYLE3_HYBRID=0 for a baseline comparison. The Windows desktop launcher holds a process-scoped SystemRequired/ExecutionRequired power request throughout its UI lifetime (including idle queue and Processing), without requesting DisplayRequired: the monitor may power off, and explicit user-initiated sleep/shutdown or critical-battery hibernate is not overridden.
