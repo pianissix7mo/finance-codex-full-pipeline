@@ -265,8 +265,9 @@ def check_image(path, *, clean=False):
     aspect_error = abs(width / height / target - 1) if width > 0 and height > 0 else float('inf')
     if clean:
         # Keep official ZIP acceptance identical to V5 producer's 5% Clean gate.
-        valid = (abs(width / 1920 - 1) <= 0.05 and
-                 abs(height / 1080 - 1) <= 0.05 and aspect_error <= 0.05)
+        valid = (abs(width - 1920) * 100 <= 5 * 1920 and
+                 abs(height - 1080) * 100 <= 5 * 1080 and
+                 abs(width * 9 - height * 16) * 100 <= 5 * (height * 16))
     else:
         valid = width > 0 and height > 0 and aspect_error <= 0.04
     if not valid:
