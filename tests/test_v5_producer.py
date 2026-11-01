@@ -27,10 +27,10 @@ class V5ProducerTests(unittest.TestCase):
 
     def spec(self, name='clean-001.png', content='原稿第1页'):
         spec = dict(name=name, source_slice=content, scene_heading='第一张图',
-                    visual_prompt='16:9 editorial civic institutions; left 40% empty for cards; top title; no fabricated documentary scenes',
-                    prompt_version='clean-v5.4-multigenre', generator='Image Generation',
+                    visual_prompt='16:9 editorial civic institutions; left 40% empty for cards; top title; single-line title in top 0-160px; cards y=224px; no fabricated documentary scenes',
+                    prompt_version='clean-v5.5-single-line', generator='Image Generation',
                     generation_parameters={'aspect_ratio': '16:9'},
-                    style='news_editorial', qa_profile='multigenre-clean-v4',
+                    style='news_editorial', qa_profile='multigenre-clean-v5',
                     visual_plan={'format':'news_context','subject':'politics','question':'如何监督政府？',
                                  'hero_fact':'国会、法院、选民和媒体监督',
                                  'render_method':'imagegen_only','chart':None,
@@ -80,7 +80,8 @@ class V5ProducerTests(unittest.TestCase):
         report = json.loads(qa_path.read_text(encoding='utf-8'))
         for field in ('no_fake_documentary_ok', 'subject_visual_fit_ok',
                       'source_provenance_ok', 'verified_figures_ok', 'chart_geometry_ok',
-                      'legibility_ok', 'no_generic_ai_art_ok', 'cross_slide_diversity_ok'):
+                      'legibility_ok', 'no_generic_ai_art_ok', 'cross_slide_diversity_ok',
+                      'single_line_title_ok', 'title_cards_clearance_ok'):
             with self.subTest(field=field):
                 bad = json.loads(json.dumps(report))
                 bad['images']['clean-001.png'][field] = False
@@ -181,7 +182,8 @@ class V5ProducerTests(unittest.TestCase):
                                     subject_visual_fit_ok=True,source_provenance_ok=True,
                                     verified_figures_ok=True,chart_geometry_ok=True,
                                     legibility_ok=True,no_generic_ai_art_ok=True,
-                                    cross_slide_diversity_ok=True),
+                                    cross_slide_diversity_ok=True,
+                                    single_line_title_ok=True,title_cards_clearance_ok=True),
                 'thumbnail.png':dict(sha256=v5.sha256(folder/'thumbnail.png'),**common,
                                      real_person_portrait_ok=True,identity_accuracy_ok=True,
                                      portrait_relevance_ok=True,photographic_quality_ok=True),
