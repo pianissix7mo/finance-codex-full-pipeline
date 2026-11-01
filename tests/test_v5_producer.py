@@ -156,7 +156,11 @@ class V5ProducerTests(unittest.TestCase):
                     {'text': text, 'fontSize': 38, 'emphasis_terms': [], 'count_up': False}
                     for text in ('第一段', '第二段', '第三段', '第四段')]}]}
                 (folder / 'visual_cards.json').write_text(json.dumps(cards), encoding='utf-8')
-                self.assertEqual(v5.preflight(folder)['hook_required'], with_hook)
+                # Even the placeholder hook fixture must exercise the early
+                # inspection path, without calling Fish or relying on audio timing.
+                with mock.patch('pipeline.visual_assets.inspect_hook') as inspect:
+                    self.assertEqual(v5.preflight(folder)['hook_required'], with_hook)
+                    self.assertEqual(inspect.call_count, 1 if with_hook else 0)
                 self.assertEqual(source.read_bytes(), frozen)
 
                 if with_hook:
