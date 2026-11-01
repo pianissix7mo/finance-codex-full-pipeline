@@ -74,6 +74,18 @@ class FinanceCleanVisualTests(unittest.TestCase):
         v5.cache_put(self.root/'cache',spec_path,out,approved=True,render_receipt=receipt)
         self.assertTrue(v5.cache_get(self.root/'cache',spec_path,self.root/'out'/'clean-001.png')['cache_hit'])
 
+    def test_chart_accepts_approved_near_target_resolution(self):
+        spec_path=self.root/'spec.json'
+        spec_path.write_text(json.dumps(self.spec(),ensure_ascii=False),encoding='utf-8')
+        base=self.root/'near-base.png'
+        Image.new('RGB',(1840,1035),'#1A2738').save(base)
+        out=self.root/'clean-001.png'
+        receipt=self.root/'near-receipt.json'
+        result=overlay.render(spec_path,base,out,receipt)
+        self.assertTrue(result['ok'])
+        self.assertEqual(Image.open(out).size,(1840,1035))
+        v5.cache_put(self.root/'cache',spec_path,out,approved=True,render_receipt=receipt)
+
     def test_line_chart_and_no_overwrite(self):
         spec_path=self.root/'spec.json'
         spec_path.write_text(json.dumps(self.spec(plot='line'),ensure_ascii=False),encoding='utf-8')
