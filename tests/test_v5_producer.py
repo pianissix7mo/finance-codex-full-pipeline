@@ -77,13 +77,18 @@ class V5ProducerTests(unittest.TestCase):
     def test_clean_prompt_requires_display_title_and_card_safe_zone(self):
         spec = json.loads(self.spec().read_text(encoding='utf-8'))
         v5.asset_key(spec)
-        for required in ('visible title: 简明标题', 'single-line title', 'x=80-1840px',
-                         'top 0-160px', 'cards y=224px', '64px'):
+        for required in ('visible title: 简明标题', 'single-line title',
+                         'top 0-160px', 'cards y=224px'):
             with self.subTest(required=required):
                 bad = json.loads(json.dumps(spec))
                 bad['visual_prompt'] = bad['visual_prompt'].replace(required, '')
                 with self.assertRaises(v5.GateError):
                     v5.asset_key(bad)
+
+    def test_redundant_prompt_literals_are_not_hard_gates(self):
+        spec = json.loads(self.spec().read_text(encoding='utf-8'))
+        spec['visual_prompt'] = spec['visual_prompt'].replace('x=80-1840px', '').replace('64px', '')
+        self.assertTrue(v5.asset_key(spec))
 
     def test_display_title_may_shorter_than_frozen_heading_but_not_overflow(self):
         good = json.loads(self.spec().read_text(encoding='utf-8'))
