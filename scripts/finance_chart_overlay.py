@@ -56,7 +56,6 @@ def render(spec_path, base_path, output_path, receipt_path):
     ensure(not Path(output_path).exists(), 'Refuse to overwrite existing image')
     ensure(not Path(receipt_path).exists(), 'Refuse to overwrite existing proof receipt')
     check_png(base_path, final_clean=True)
-    ensure(sha256(base_path) != sha256(spec_path), 'Invalid source image')
     image = Image.open(base_path).convert('RGBA')
     width, height = image.size
     # The overlay geometry is proportional to its base image; no exact
