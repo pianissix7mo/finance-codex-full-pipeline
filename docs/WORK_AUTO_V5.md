@@ -14,7 +14,7 @@ FULL_AUTO_CONTINUE，一次制作 Long 视频可直接导入的**唯一合格 Fi
 
 **目的：**避免捏造新闻纪实场景，同时让 Thumbnail 具备真实财经媒体的摄影质感和清晰的人物肖像。合成内容的使用不等于真实新闻照片；遇到 YouTube 要求披露的逼真合成内容必须如实披露，不允许为了避免标记而虚假选择 No。机器预检不能代替人工辨认人物身份与视觉事实。
 
-**Clean Slide 硬规则（多题材视觉版 multigenre-clean-v4，替代旧 finance-clean-v3 的统一财经美术约束）：**
+**Clean Slide 硬规则（多题材视觉版 multigenre-clean-v5，继承多题材自由构图并新增单行标题／Cards 防重叠门禁）：**
 
 1. **内容决定风格，不强套财经：**按财经（finance）、科技（technology）、政治（politics）、历史（history）、社会（social）、科学（science）逐页选择专业视觉。财经适合可核验图表和企业产业链；科技适合真实设备参考、工业结构和技术示意；政治适合可核验制度图、真实政经新闻资料；历史适合可信档案、报纸、历史地图和时间线；社会事件适合真实场景来源与制度/人物关系图；科学适合准确的技术、实验原理图。选项是语义分类而非必须以一种同类美术处理全片。不要把韩国民主或美丽岛事件强制画成金融报表。
 2. **真正自由的视觉构图：**只固定 16:9、顶部居中的本 Slide 完整标题、左侧约40%无主要视觉信息的 Cards 安全区。其余配色、材料、画面角度、摄影／档案／图解／地图／时间线／文字主导构图根据内容变化。不能默认连续深蓝金色、金色光带、人物背影剪影、虚拟楼群、模板化右侧拼贴和玻璃卡片。
@@ -23,7 +23,7 @@ FULL_AUTO_CONTINUE，一次制作 Long 视频可直接导入的**唯一合格 Fi
 3. **跨页多样性强制预检：**在**文本 Fish/Cards 预检后、生图前**，为每个 Slide 单独建立 visual_plan，包括 subject、format、question、hero_fact、visual_language、palette、composition、motifs、sources、render_method、chart；运行 `visual-plan-check` 检查连续编号、对应冻结稿标题、相邻重复配色和构图、重复通用元素与复用新闻照片来源。生成后仍须整片联系人审图：机器检查不能代替实际画面判断；相邻页面视觉相似时仅重做失败图，不降低标准。
 4. **真实的专业新闻视觉：**优先合法可用的真实、已核验新闻/档案/人物/建筑/设备资料；来源必须核实人物、日期、地点、事件、版权和许可。允许摄影质感，但**不能**把 ImageGen 合成的场景、暴力事件、会面、集会、口供或新闻事件充当纪实照片；不能凭空造史料、Logo 或未经发生的政治动作。真实照片/史料需要在 ZIP 外保留来源、合法使用依据和视觉审阅记录。没有合法可用照片时选清楚标注的编辑示意与可核验地图／时间轴，不要生成伪纪实。
 5. **数值图表严格真实：**财报、行情、宏观事实所需的精确 bar／line 由已验证来源与数值通过 `scripts/finance_chart_overlay.py` 计算画在独立 ImageGen Clean 底图的右侧；不得让 ImageGen 猜测刻度、收益率或涨跌方向。至少两组数值用于柱状图、三个真实时间点用于折线，标注单位、统计日期和来源。暂不支持的图型不能标记为已验证图表。单独允许该右侧数字图程序叠加，不许九宫格切割、跨页拼图、任意 Python 插画。
-6. **逐图 Prompt/QA：**spec 的 style 必须与本题材的 format 对应，Clean `qa_profile=multigenre-clean-v5`。Prompt 包含 `16:9`、`top title`、`left 40%` 及 `no fabricated documentary` 等实际语义约束，不强制 `financial editorial` 或 `non-photorealistic`。逐图 QA 保留原有标题、构图、主题、科学真实性和无伪纪录字段，另核对 `subject_visual_fit_ok`、`source_provenance_ok`、`verified_figures_ok`、`chart_geometry_ok`、`legibility_ok`、`no_generic_ai_art_ok`、`cross_slide_diversity_ok`、`single_line_title_ok`、`title_cards_clearance_ok`。必须真实审图，不得程序自动打全 true。旧 finance-clean-v3 缓存失效，按新 spec 和实际视觉审核才可复用。
+6. **逐图 Prompt/QA：**spec 的 style 必须与本题材的 format 对应，Clean `qa_profile=multigenre-clean-v5`。Prompt 包含 `16:9`、`top title`、`left 40%` 及 `no fabricated documentary` 等实际语义约束，不强制 `financial editorial` 或 `non-photorealistic`。逐图 QA 保留原有标题、构图、主题、科学真实性和无伪纪录字段，另核对 `subject_visual_fit_ok`、`source_provenance_ok`、`verified_figures_ok`、`chart_geometry_ok`、`legibility_ok`、`no_generic_ai_art_ok`、`cross_slide_diversity_ok`、`single_line_title_ok`、`title_cards_clearance_ok`。必须真实审图，不得程序自动打全 true。旧 finance-clean-v3 与 multigenre-clean-v4 的 Clean 缓存均失效，只有新版 spec 及真实单行标题安全区审核均通过才可复用。
 7. **尺寸与单图测试：**Image Generation 若输出略微偏离 16:9（比例偏差不超过 2%），可在不裁切的前提下规范化至 1920×1080，超过容差或造成文字失真则单图重新生成。只要求单张 Clean／Thumbnail 测试时只交付这一张图，不进入完整 Fish/Cards/Final ZIP 流程；完整视频仍必须执行完整预检和官方 ZIP 验证。
 8. **制作 Skill：**`skills/multigenre-clean-visuals/SKILL.md` 为实现指引，任何冲突以本 V5 文件为准。外部 Skills 只是素材设计方法参考，不自动安装不可信工具，不添加第二份权威规范。
 
