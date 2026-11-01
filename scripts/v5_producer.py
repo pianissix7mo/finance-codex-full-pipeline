@@ -30,6 +30,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / 'scripts'
 if SCRIPTS.exists():
     sys.path.insert(0, str(SCRIPTS))
+from pipeline.io import Blocked
 
 REQUIRED_TEXT = ('original_narration.txt', 'fish_manifest.json', 'visual_cards.json')
 REQUIRED_FINAL = (*REQUIRED_TEXT, 'thumbnail.png', 'metadata.json', 'finance_input.json')
@@ -252,7 +253,6 @@ def preflight(folder):
         ensure((folder / 'hook.mp4').is_file(), 'Independent HOOK requires hook.mp4 before generating images')
         # Validate the supplied media BEFORE any paid image work. This probes
         # video only; it never queries Fish or compares speech durations.
-        from pipeline.io import Blocked
         from pipeline.visual_assets import inspect_hook
         try:
             inspect_hook(folder / 'hook.mp4')
@@ -784,11 +784,11 @@ def main():
         elif args.command == 'normalize-clean': result = normalize_clean_image(args.input, args.output)
         else: result = package(args.folder, args.qa_report, args.output_dir)
         print(json.dumps(result, ensure_ascii=False))
-    except (ValueError, OSError, TimeoutError) as exc:
-        print(json.dumps({'ok': False, 'error': str(exc)}, ensure_ascii=False), file=sys.stderr)
-        return 2
-    except __import__('pipeline.io', fromlist=['Blocked']).Blocked as exc:
-        print(json.dumps({'ok': False, 'error': str(exc), 'code': exc.data.get('code')}, ensure_ascii=False), file=sys.stderr)
+    except (ValueError, OSError, TimeoutError, Blocked) as exc:
+        error = {'ok': False, 'error': str(exc)}
+        if isinstance(exc, Blocked):
+            error['code'] = exc.data.get('code')
+        print(json.dumps(error, ensure_ascii=False), file=sys.stderr)
         return 2
     return 0
 
