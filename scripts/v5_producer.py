@@ -22,6 +22,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import unicodedata
 import zipfile
 from pathlib import Path
 
@@ -515,7 +516,7 @@ def normalize_clean_image(source, output):
 
 def asset_key(spec):
     is_thumbnail = isinstance(spec, dict) and spec.get('name') == 'thumbnail.png'
-    expected_fields = ASSET_SPEC_FIELDS if is_thumbnail else ASSET_SPEC_FIELDS | {'visual_plan'}
+    expected_fields = ASSET_SPEC_FIELDS if is_thumbnail else ASSET_SPEC_FIELDS | {'visual_plan', 'display_title'}
     ensure(isinstance(spec, dict) and set(spec) == expected_fields,
            'Cache spec fields are incomplete or unexpected for the chosen image track')
     ensure(all(isinstance(spec[name], str) and spec[name].strip() for name in
@@ -535,6 +536,15 @@ def asset_key(spec):
         ensure(spec['style'] in CLEAN_IMAGE_STYLES, 'Unrecognized subject-based Clean style')
         ensure(spec['qa_profile'] == CLEAN_IMAGE_QA_PROFILE,
                'Clean images require multigenre-clean-v5 QA; legacy titles and caches are invalid')
+        display_title = spec['display_title']
+        ensure(isinstance(display_title, str) and display_title.strip() == display_title and display_title,
+               'Clean display_title must be nonempty and whitespace-trimmed')
+        ensure(not re.search(r'[\r\n]|\.\.\.|…', display_title),
+               'Clean display_title must be one line, without truncation or ellipses')
+        visual_units = sum(2 if unicodedata.east_asian_width(ch) in ('W', 'F') else 1
+                           for ch in display_title)
+        ensure(visual_units <= 80,
+               'Clean display_title too long for one readable line; shorten the on-image title without changing frozen narration')
         prompt = spec['visual_prompt'].casefold()
         ensure('left 40%' in prompt and '16:9' in prompt and 'title' in prompt and
                'no fabricated documentary' in prompt and
@@ -543,12 +553,11 @@ def asset_key(spec):
                '64px' in prompt,
                'Clean prompt must enforce ONE-LINE title within x=80-1840px, top 0-160px, '
                'cards y=224px with 64px separation, left 40%, 16:9 and factual integrity')
-        # The exact frozen Slide title must appear in the actual generator prompt;
-        # a generic request to print a title may create the wrong headline.
-        slide_title = re.sub(r'^(?:#{1,6}\s*)?(?:Slide|Scene)\s*\d+\s*[｜|:：\-–—]\s*',
-                             '', spec['scene_heading'].strip(), flags=re.I).strip()
-        ensure(slide_title and slide_title in spec['visual_prompt'],
-               'Clean prompt must contain the exact frozen Chinese Slide title: '+slide_title)
+        # The source heading remains exact for audit/cache; ONLY the independently
+        # authored, meaning-preserving display title should be drawn on the image.
+        # This avoids forcing a long original title into a 1920x1080 single line.
+        ensure(f'visible title: {display_title}'.casefold() in prompt,
+               'Clean prompt must explicitly print the one-line display_title as visible title: '+display_title)
         validate_clean_visual_plan(spec)
     return hashlib.sha256(canonical(spec)).hexdigest()
 
