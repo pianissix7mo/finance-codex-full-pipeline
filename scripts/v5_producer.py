@@ -149,7 +149,7 @@ def check_png(path, *, thumbnail=False, final_clean=False):
             ensure(w * 9 == h * 16, f'PNG must be exact 16:9: {path} ({w}x{h})')
         image.verify()
     if thumbnail:
-        ensure(path.stat().st_size < 50_000_000, 'thumbnail must be strictly under 50 MB')
+        ensure(path.stat().st_size <= 50_000_000, 'thumbnail must be at most 50 MB')
     return {'sha256': sha256(path), 'width': w, 'height': h}
 
 
@@ -553,7 +553,7 @@ def asset_key(spec):
         ensure(visual_units <= 80,
                'Clean display_title too long for one readable line; shorten the on-image title without changing frozen narration')
         prompt = spec['visual_prompt'].casefold()
-        ensure('left 40%' in prompt and '16:9' in prompt and 'title' in prompt and
+        ensure('left 40%' in prompt and '16:9' in prompt and
                'no fabricated documentary' in prompt and
                'single-line title' in prompt and 'top 0-160px' in prompt and
                'x=80-1840px' in prompt and 'cards y=224px' in prompt and
