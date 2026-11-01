@@ -8,7 +8,7 @@
 
 ## 目标和不可变约束
 
-FULL_AUTO_CONTINUE，一次制作 Long 视频可直接导入的**唯一合格 Final ZIP**；没有合格包时只报告阻断原因。绝不生成 Short，不调用 Fish API，不执行 Remotion，不上传 YouTube；不得凭猜测替换研究事实，不提前伪造音频时长。独立 HOOK 一律需要用户提供有效 MP4，无 MP4 不交付。允许先执行下述**冻结前排版清理**（自动授权，不需向用户确认），随后冻结 `original_narration.txt`；从冻结时起其文件字节及 SHA256 必须不变。每个普通 Slide 仍四段 Fish / 四张 Cards、一页一张独立 ImageGen Clean，封面另行独立生成。Clean 按财经、科技、政治、历史、社会、科学六类内容决定最佳视觉，左侧约40%供动态 Cards，顶部居中本页标题；右侧画面可用经核实新闻档案、专业图解、工业视觉、地图和代码绘制的精确数字图表，不强制统一财经插画或非写实画法。连续页面必须进行真实的视觉多样性检查，严禁伪造纪实现场或金融数据。**Thumbnail 则必须采用专业新闻摄影质感的人物肖像：每张至少一位与本期真实主题直接相关、身份真实可核验、面部清晰可辨的公众人物，配合符合该题材且已核实的视觉元素与短标题。**两种图片分别走独立视觉 QA 与缓存标准。原有文字、科学与 Metadata 要求全部保留。
+FULL_AUTO_CONTINUE，一次制作 Long 视频可直接导入的**唯一合格 Final ZIP**；没有合格包时只报告阻断原因。绝不生成 Short，不调用 Fish API，不执行 Remotion，不上传 YouTube；不得凭猜测替换研究事实，不提前伪造音频时长。独立 HOOK 一律需要用户提供有效 MP4，无 MP4 不交付。允许先执行下述**冻结前排版清理**（自动授权，不需向用户确认），随后冻结 `original_narration.txt`；从冻结时起其文件字节及 SHA256 必须不变。每个普通 Slide 仍四段 Fish / 四张 Cards、一页一张独立 ImageGen Clean，封面另行独立生成。Clean 按财经、科技、政治、历史、社会、科学六类内容决定最佳视觉，左侧约40%供动态 Cards，顶部居中本页语义一致的单行展示标题（过长须精简，但冻结原稿标题不变）；右侧画面可用经核实新闻档案、专业图解、工业视觉、地图和代码绘制的精确数字图表，不强制统一财经插画或非写实画法。连续页面必须进行真实的视觉多样性检查，严禁伪造纪实现场或金融数据。**Thumbnail 则必须采用专业新闻摄影质感的人物肖像：每张至少一位与本期真实主题直接相关、身份真实可核验、面部清晰可辨的公众人物，配合符合该题材且已核实的视觉元素与短标题。**两种图片分别走独立视觉 QA 与缓存标准。原有文字、科学与 Metadata 要求全部保留。
 
 ## YouTube 合成内容视觉安全门（2026-11-01；Clean 与 Thumbnail 分轨）
 
@@ -17,13 +17,13 @@ FULL_AUTO_CONTINUE，一次制作 Long 视频可直接导入的**唯一合格 Fi
 **Clean Slide 硬规则（多题材视觉版 multigenre-clean-v5，继承多题材自由构图并新增单行标题／Cards 防重叠门禁）：**
 
 1. **内容决定风格，不强套财经：**按财经（finance）、科技（technology）、政治（politics）、历史（history）、社会（social）、科学（science）逐页选择专业视觉。财经适合可核验图表和企业产业链；科技适合真实设备参考、工业结构和技术示意；政治适合可核验制度图、真实政经新闻资料；历史适合可信档案、报纸、历史地图和时间线；社会事件适合真实场景来源与制度/人物关系图；科学适合准确的技术、实验原理图。选项是语义分类而非必须以一种同类美术处理全片。不要把韩国民主或美丽岛事件强制画成金融报表。
-2. **真正自由的视觉构图：**只固定 16:9、顶部居中的本 Slide 完整标题、左侧约40%无主要视觉信息的 Cards 安全区。其余配色、材料、画面角度、摄影／档案／图解／地图／时间线／文字主导构图根据内容变化。不能默认连续深蓝金色、金色光带、人物背影剪影、虚拟楼群、模板化右侧拼贴和玻璃卡片。
+2. **真正自由的视觉构图：**只固定 16:9、顶部居中的本 Slide 单行展示标题（允许不改语义地精简原稿标题）、左侧约40%无主要视觉信息的 Cards 安全区。其余配色、材料、画面角度、摄影／档案／图解／地图／时间线／文字主导构图根据内容变化。不能默认连续深蓝金色、金色光带、人物背影剪影、虚拟楼群、模板化右侧拼贴和玻璃卡片。
 
-   **单行标题 + Cards 防重叠硬门禁（Clean 独有，所有题材通用）：**以 1920×1080 为统一坐标，Slide 的**完整原稿标题只允许顶部居中显示一行**，绝对禁止两行／自动换行／叠行／裁切／省略号／删改标题。标题必须完全处在 `x=80–1840、y=24–160` 的顶部标题安全区内（包含字形、描边、阴影及装饰）；**第一张 Card 从 y=224 开始**（四张 Card 坐标由 `scripts/pipeline/visual_cards.py` 定义），因此标题、背景标题装饰与 Card 的动态占位至少保留 **64px** 垂直净距。标题使用单行自适应字号，优先缩小字体直到完整文字一行放下；建议 30–60px，必须兼顾可读性；不能通过将标题移入 Cards 安全区、改为双行或删除标题来解决。连 30px 也无法一行容纳、或任何字形越界／与 Cards 重叠时，该 Clean 判为不合格，仅重新布局或重做该页图片，**不得带病缓存或打包**。冻结后的 narration 标题与 Fish tags 均不允许为此修改。Thumbnail 不受本条单行 Clean 标题规则约束。
+   **单行标题 + Cards 防重叠硬门禁（Clean 独有，所有题材通用）：**以 1920×1080 为统一坐标，区分两个标题：`scene_heading` 必须保留**冻结原稿完整 Slide 标题**（内容审计／缓存所用，绝不修改）；`display_title` 是**实际画在 Clean 图上的短标题**，允许删去赘词或压缩句式，但不得更改原意、主体、数字、日期、立场、因果或事实强度。原稿过长时应**自动精简展示标题，不用向用户询问**，绝不能为了塞进一行而修改冻结原稿。`display_title` 必须完整显示为**一行**，绝对禁止两行／自动换行／叠行／裁切／省略号；生成前限制视觉宽度为最多 80 个半角单位（中文宽字符计两个单位），渲染后仍须实际审图。展示标题必须完全处在 `x=80–1840、y=24–160` 的顶部标题安全区内（包括字形、描边、阴影和装饰）；**第一张 Card 从 y=224 开始**（四张 Card 坐标由 `scripts/pipeline/visual_cards.py` 定义），标题与 Cards 预留至少 **64px** 垂直净距。先简化展示文案，再自适应字号（一般 30–60px）；不得通过降到难以阅读的字号、将标题移入 Cards 区域或改成双行来解决。若展示标题不符合安全区或仍与 Cards 重叠，该 Clean 判定不合格，仅修复这一页图片。Thumbnail 不受本规则约束。
 3. **跨页多样性强制预检：**在**文本 Fish/Cards 预检后、生图前**，为每个 Slide 单独建立 visual_plan，包括 subject、format、question、hero_fact、visual_language、palette、composition、motifs、sources、render_method、chart；运行 `visual-plan-check` 检查连续编号、对应冻结稿标题、相邻重复配色和构图、重复通用元素与复用新闻照片来源。生成后仍须整片联系人审图：机器检查不能代替实际画面判断；相邻页面视觉相似时仅重做失败图，不降低标准。
 4. **真实的专业新闻视觉：**优先合法可用的真实、已核验新闻/档案/人物/建筑/设备资料；来源必须核实人物、日期、地点、事件、版权和许可。允许摄影质感，但**不能**把 ImageGen 合成的场景、暴力事件、会面、集会、口供或新闻事件充当纪实照片；不能凭空造史料、Logo 或未经发生的政治动作。真实照片/史料需要在 ZIP 外保留来源、合法使用依据和视觉审阅记录。没有合法可用照片时选清楚标注的编辑示意与可核验地图／时间轴，不要生成伪纪实。
 5. **数值图表严格真实：**财报、行情、宏观事实所需的精确 bar／line 由已验证来源与数值通过 `scripts/finance_chart_overlay.py` 计算画在独立 ImageGen Clean 底图的右侧；不得让 ImageGen 猜测刻度、收益率或涨跌方向。至少两组数值用于柱状图、三个真实时间点用于折线，标注单位、统计日期和来源。暂不支持的图型不能标记为已验证图表。单独允许该右侧数字图程序叠加，不许九宫格切割、跨页拼图、任意 Python 插画。
-6. **逐图 Prompt/QA：**spec 的 style 必须与本题材的 format 对应，Clean `qa_profile=multigenre-clean-v5`。Prompt 包含 `16:9`、`top title`、`left 40%` 及 `no fabricated documentary` 等实际语义约束，不强制 `financial editorial` 或 `non-photorealistic`。逐图 QA 保留原有标题、构图、主题、科学真实性和无伪纪录字段，另核对 `subject_visual_fit_ok`、`source_provenance_ok`、`verified_figures_ok`、`chart_geometry_ok`、`legibility_ok`、`no_generic_ai_art_ok`、`cross_slide_diversity_ok`、`single_line_title_ok`、`title_cards_clearance_ok`。必须真实审图，不得程序自动打全 true。旧 finance-clean-v3 与 multigenre-clean-v4 的 Clean 缓存均失效，只有新版 spec 及真实单行标题安全区审核均通过才可复用。
+6. **逐图 Prompt/QA：**spec 的 style 必须与本题材的 format 对应，Clean `qa_profile=multigenre-clean-v5`。Clean spec 额外必须有 `display_title`，其语义须与原稿 `scene_heading` 一致但可更简洁。Prompt 必须包含 `visible title: <display_title>`，**只渲染该展示标题**，不能无意把长篇 `scene_heading` 全部画上去；实际成图文字应由人核对一致性。Prompt 包含 `16:9`、`top title`、`left 40%` 及 `no fabricated documentary` 等实际语义约束，不强制 `financial editorial` 或 `non-photorealistic`。逐图 QA 保留原有标题、构图、主题、科学真实性和无伪纪录字段，另核对 `subject_visual_fit_ok`、`source_provenance_ok`、`verified_figures_ok`、`chart_geometry_ok`、`legibility_ok`、`no_generic_ai_art_ok`、`cross_slide_diversity_ok`、`single_line_title_ok`、`title_cards_clearance_ok`。必须真实审图，不得程序自动打全 true。旧 finance-clean-v3 与 multigenre-clean-v4 的 Clean 缓存均失效，只有新版 spec 及真实单行标题安全区审核均通过才可复用。
 7. **尺寸与单图测试：**所有**最终 Clean PNG 必须精确为 1920×1080**，否则 `cache-put` 和 Final ZIP 打包必须拒绝，以确保单行标题／Cards 安全区的像素坐标有效；不能仅验证 16:9 比例而接受低分辨率图片。Image Generation 若输出略微偏离 16:9（比例偏差不超过 2%），可在不裁切的前提下规范化至 1920×1080，超过容差或造成文字失真则单图重新生成。只要求单张 Clean／Thumbnail 测试时只交付这一张图，不进入完整 Fish/Cards/Final ZIP 流程；完整视频仍必须执行完整预检和官方 ZIP 验证。
 8. **制作 Skill：**`skills/multigenre-clean-visuals/SKILL.md` 为实现指引，任何冲突以本 V5 文件为准。外部 Skills 只是素材设计方法参考，不自动安装不可信工具，不添加第二份权威规范。
 
@@ -53,9 +53,9 @@ FULL_AUTO_CONTINUE，一次制作 Long 视频可直接导入的**唯一合格 Fi
 2. **先规划四段，再按原文切片：**按完整句、自然段和语义停顿选择每页3个切点。可用 `scripts/v5_producer.py manifest-from-cuts` 从冻结原文切出每页4段（Unicode 字符 offset，相对本页标题后的源文本，含原始换行和 Fish tags）。`display_text` 只去 tags，`tts_text` 原样保留 tags；如需发音替换，用声明的、语义等价的 `tts_replacements`。切点不能切开词、数字、单位或 Fish tags，不合理分四段就停止。
 3. **Cards：**严格逐一只概括本 Segment `display_text`，不跨段，最多两行；优先38号，文案先缩短再调字号。Metadata 可以根据已冻结内容并行准备。
 4. **免费文字预检及视觉规划预检：**在任何生图前调用 `python scripts/v5_producer.py preflight WORKDIR`，检查 SHA、排除行号、原文重建、标签和读音、四段顺序、四卡结构与适配。随后按整片逐页创建独立视觉 spec，调用 `python scripts/v5_producer.py visual-plan-check --spec-dir PLANS --narration WORKDIR/original_narration.txt`，拦截模板化配色、布局、通用光带/剪影等重复模式。错误仅修改未冻结的 Fish / Cards 或视觉规划；不能回写冻结稿。
-5. **图片复用优先：**`visual-plan-check` 先逐字对照冻结稿每页正文与 Clean spec 的 `source_slice`（包括正文标点、Fish tags 与换行），以及完整的 Slide 标题；标题相同但正文变化必须阻断，禁止用旧规划或旧缓存继续生产。随后根据**本页原文字节对应文本、标题、完整视觉 Prompt、Prompt 版本、视觉风格、生成参数和 QA 规则版本**构建每个 `clean-XXX.png` 的独立 cache key；封面另用完整语义来源与封面 Prompt 构建 key。先尝试 `cache-get`，经内容哈希确认且已审核通过的素材才复用；缓存缺失时按页独立调用 Image Generation。
+5. **图片复用优先：**`visual-plan-check` 先逐字对照冻结稿每页正文与 Clean spec 的 `source_slice`（包括正文标点、Fish tags 与换行），以及 `scene_heading` 中原稿完整 Slide 标题；`display_title` 另作为展示内容和缓存键的一部分，不更改冻结源；标题相同但正文变化必须阻断，禁止用旧规划或旧缓存继续生产。随后根据**本页原文字节对应文本、标题、完整视觉 Prompt、Prompt 版本、视觉风格、生成参数和 QA 规则版本**构建每个 `clean-XXX.png` 的独立 cache key；封面另用完整语义来源与封面 Prompt 构建 key。先尝试 `cache-get`，经内容哈希确认且已审核通过的素材才复用；缓存缺失时按页独立调用 Image Generation。
 6. **有界并行生成：**Clean 与 Thumbnail 可以并行排队，每张须独立 Image Generation；题材决定是否采用可信的新闻素材、历史档案参考、摄影质感或编辑图解，只有经核验的 Clean 数值图表可用指定代码绘图／右侧叠加，禁止九宫格切割、任意 Python 插画、不同 Slide 拼贴。不得超出工具当前并发额度；若出现限制则降低并发，不能反复盲目重试。先完成的图片立即进行16:9尺寸/格式检查和视觉语义检查。失败仅重做该图；通过后 `cache-put --qa-approved` 记录哈希（在最终ZIP以外）。
-7. **可独立复核：**每张 Clean 核对中文完整标题**仅一行、位于 y=24–160、与 y=224 开始的 Cards 至少相隔64px**、左右构图、左侧干净、题材与视觉选型相符、事实和来源可追溯、精确数字图表比例正确、没有伪造纪实现场；审核每张图及连续多页的实际配色／光带／剪影／背景／拼贴重复度，失败只修该图；每张 Card i 对照 Fish Segment i 核对主体、数字、单位、因果、范围及明确程度并检查 text-fit；每张 Thumbnail 核对至少一位与新闻相关的真实公众人物头像、人物身份与肖像准确度、摄影质感、中文标题不超过15字、不夸大、不伪造新闻现场；Metadata 必须至少8个不同相关 hashtag、无 Fish tags。合成封面不能冒充真实新闻照片。机器只能做格式尺寸等检查，语义和视觉仍需审阅确认。
+7. **可独立复核：**每张 Clean 核对**精简后的 `display_title` 与冻结原稿标题语义一致、画面一行完整显示、位于 y=24–160、与 y=224 开始的 Cards 至少相隔64px**、左右构图、左侧干净、题材与视觉选型相符、事实和来源可追溯、精确数字图表比例正确、没有伪造纪实现场；审核每张图及连续多页的实际配色／光带／剪影／背景／拼贴重复度，失败只修该图；每张 Card i 对照 Fish Segment i 核对主体、数字、单位、因果、范围及明确程度并检查 text-fit；每张 Thumbnail 核对至少一位与新闻相关的真实公众人物头像、人物身份与肖像准确度、摄影质感、中文标题不超过15字、不夸大、不伪造新闻现场；Metadata 必须至少8个不同相关 hashtag、无 Fish tags。合成封面不能冒充真实新闻照片。机器只能做格式尺寸等检查，语义和视觉仍需审阅确认。
 8. **HOOK：**生成端必须检查视频可解码、1920×1080。此阶段只验证 HOOK MP4 可解码、1920×1080 和视频文件有效；**不测量、不要求、不比对 Hook 的 Fish 实际音频时长**，不得以未取得 Fish 音频时长为由阻断 ZIP。
 9. **QA 留痕和打包：**在**工作区外**生成 QA 回执（每图 SHA/全部规定的视觉检查、跨页实际视觉审核、每 Card 事实与适配检查、Metadata 与可选 HOOK），不得作为 ZIP 成员。制作 `finance_input.json`，ZIP 根目录仅允许原稿、Fish、Cards、封面、Metadata、descriptor、连续 Clean，及有 HOOK 时的 `hook.mp4`。
 10. **官方验证是最后一道门：**调用 `python studio/validate_zip.py "完整中文主标题.zip" --root .`，确认返回 `ok:true`，并完成实际语义/视觉复核后才交付**一个完整 Final ZIP**。未执行官方程序、QA 有缺项、HOOK MP4 未通过媒体检查或普通错误无法修复时，不能称通过、不能交付不合格包。
@@ -171,8 +171,9 @@ Clean spec **每张单独规划，保留在 Final ZIP 外**。历史／政治（
   "name":"clean-001.png",
   "source_slice":"从冻结稿逐字提取的该页正文",
   "scene_heading":"Slide 1｜原稿真实完整标题",
-  "visual_prompt":"16:9 historical editorial concept; single-line title, exact full Chinese heading 原稿真实完整标题, centered in title safe zone x=80-1840px, top 0-160px, no wrapping; cards y=224px, keep at least 64px clear gap and left 40% empty for Cards; right 60% historical timeline; no fabricated documentary scenes or invented newspaper photos; 放入本页准确中文标题与事实",
-  "prompt_version":"clean-v5.5-single-line",
+  "display_title":"精简后的单行展示标题",
+  "visual_prompt":"16:9 historical editorial concept; top visible title: 精简后的单行展示标题; single-line title inside x=80-1840px and top 0-160px, no wrapping; cards y=224px, keep at least 64px clear gap and left 40% empty for Cards; right 60% historical timeline; no fabricated documentary scenes or invented newspaper photos; render ONLY the visible title as text and preserve factual meaning",
+  "prompt_version":"clean-v5.6-short-title", 
   "generator":"Image Generation",
   "generation_parameters":{"aspect_ratio":"16:9"},
   "style":"historical_editorial",
@@ -215,7 +216,7 @@ python scripts/finance_chart_overlay.py --spec PLANS/clean-001.json --base BASE/
 python scripts/v5_producer.py cache-put --cache CACHE_DIR --spec PLANS/clean-001.json --image WORKDIR/clean-001.png --render-receipt OUTSIDE_ZIP/render-clean-001.json --qa-approved
 ```
 
-`visual-plan-check` 会在生图前检查 `source_slice` 与冻结稿每页正文完整一致（标题不变但正文变更也必须拒绝），并检查每张 Clean Prompt **确实包含原稿本页完整标题**、`single-line title`、`x=80-1840px`、`top 0-160px`、`cards y=224px` 与 `64px`；生图后由独立逐图人工视觉 QA 核实实际文字是否为单行及其与 Cards 的净距。不能靠 Prompt 自称通过。`visual-plan-check` 使用 PLANS 目录内 `clean-001.json` ... `clean-NNN.json`，其 name 与冻结稿标题必须对应。只把最终 Clean PNG 打包，底图、spec、照片来源、审核记录和 render receipt 都留在 ZIP 外；`true` 仅在真实 QA 完成后填写。**单图试做只交付图片，不需要构建 Final ZIP。**
+`visual-plan-check` 会在生图前检查 `source_slice` 与冻结稿每页正文完整一致（标题不变但正文变更也必须拒绝），并检查 `scene_heading` 与原稿完整标题一致、`display_title` 是否符合单行长度门禁，Prompt 是否包含 `visible title: <display_title>`、`single-line title`、`x=80-1840px`、`top 0-160px`、`cards y=224px` 与 `64px`；生图后由独立逐图人工视觉 QA 核实实际文字是否为单行及其与 Cards 的净距。不能靠 Prompt 自称通过。`visual-plan-check` 使用 PLANS 目录内 `clean-001.json` ... `clean-NNN.json`，其 name 与冻结稿标题必须对应。只把最终 Clean PNG 打包，底图、spec、照片来源、审核记录和 render receipt 都留在 ZIP 外；`true` 仅在真实 QA 完成后填写。**单图试做只交付图片，不需要构建 Final ZIP。**
 
 `thumbnail.png` 应使用**不同于 Clean** 的独立 `spec.json`，例如：
 
