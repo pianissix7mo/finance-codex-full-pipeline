@@ -26,8 +26,8 @@ class FinanceCleanVisualTests(unittest.TestCase):
             chart['values']=[10.0,13.0,15.0]
         return {
             'name':'clean-001.png','source_slice':'上市公司季度财报',
-            'scene_heading':'Slide 1｜营收比较',
-            'visual_prompt':'16:9 finance chart; left 40% for cards; top title 营收比较; single-line title inside x=80-1840px in top 0-160px; cards y=224px with 64px clear gap; no fabricated documentary events',
+            'scene_heading':'Slide 1｜营收比较', 'display_title':'营收比较',
+            'visual_prompt':'16:9 finance chart; left 40% for cards; top visible title: 营收比较; single-line title inside x=80-1840px in top 0-160px; cards y=224px with 64px clear gap; no fabricated documentary events',
             'prompt_version':'clean-v5.5-single-line','generator':'Image Generation',
             'generation_parameters':{'aspect_ratio':'16:9'},
             'style':'financial_chart','qa_profile':'multigenre-clean-v5',
