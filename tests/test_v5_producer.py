@@ -20,7 +20,7 @@ class V5ProducerTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
 
-    def image(self, filename, color=(240, 240, 240), size=(320, 180)):
+    def image(self, filename, color=(240, 240, 240), size=(1920, 1080)):
         path = self.root / filename
         Image.new('RGB', size, color).save(path)
         return path
@@ -147,6 +147,11 @@ class V5ProducerTests(unittest.TestCase):
     def test_cache_refuses_wrong_ratio(self):
         source = self.image('original.png', size=(320, 200))
         with self.assertRaises(v5.GateError):
+            v5.cache_put(self.root/'cache', self.spec(), source, approved=True)
+
+    def test_cache_refuses_low_resolution_clean_even_if_16_9(self):
+        source = self.image('lowres.png', size=(1280, 720))
+        with self.assertRaisesRegex(v5.GateError, '1920x1080'):
             v5.cache_put(self.root/'cache', self.spec(), source, approved=True)
 
     def test_metadata_hashtag_gate(self):
