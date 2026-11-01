@@ -1,6 +1,6 @@
-# V2 架构审计及验证边界
+# V2 架构历史审计及验证边界（2026-10-11，非现行生产标准）
 
-本页是当前工程审计与验证状态的正式入口；操作步骤见 [使用说明](使用说明.md)，输入契约见 [V2 ZIP Schema](V2_ZIP_SCHEMA.md)，历史来源见 [迁移记录](MIGRATION_PROVENANCE.md)。
+本页仅保留 **2026-10-11 历史审计** 与当时的验证状态，**不得用作当前制作或交付标准**。当前唯一权威规范和完整 ZIP 输入契约统一见 [WORK_AUTO_V5.md](WORK_AUTO_V5.md)；Windows 操作见 [使用说明](使用说明.md)，历史来源见 [迁移记录](MIGRATION_PROVENANCE.md)。
 
 审计日期：2026-10-11。基线为当时最新 `main`：`015cb87f863d23c4a3cdb213d6bd5a9ccc432e6b`。修改保留在 `audit-v2-ui-offline-20261011`，尚未合并或构建 EXE。
 
