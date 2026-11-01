@@ -787,6 +787,9 @@ def main():
     except (ValueError, OSError, TimeoutError) as exc:
         print(json.dumps({'ok': False, 'error': str(exc)}, ensure_ascii=False), file=sys.stderr)
         return 2
+    except __import__('pipeline.io', fromlist=['Blocked']).Blocked as exc:
+        print(json.dumps({'ok': False, 'error': str(exc), 'code': exc.data.get('code')}, ensure_ascii=False), file=sys.stderr)
+        return 2
     return 0
 
 
