@@ -434,12 +434,20 @@ def visual_plan_check(spec_dir, narration_path=None):
     ensure([p.name for p in files] == [f'clean-{i:03d}.json' for i in range(1, len(files)+1)],
            'Visual spec filenames must be continuous and ordered')
     headings = None
+    source_slices = None
     if narration_path is not None:
         from pipeline.io import slide_heading_number
         lines = Path(narration_path).read_text(encoding='utf-8').splitlines()
-        headings = [line.strip() for line in lines if slide_heading_number(line) is not None]
+        heading_positions = [n for n, line in enumerate(lines)
+                             if slide_heading_number(line) is not None]
+        headings = [lines[n].strip() for n in heading_positions]
         ensure(len(headings) == len(files),
                'Visual plan must match every Slide of frozen original narration')
+        source_slices = [
+            '\n'.join(lines[start + 1:(heading_positions[i + 1]
+                                        if i + 1 < len(heading_positions) else len(lines))])
+            for i, start in enumerate(heading_positions)
+        ]
     previous = None
     palettes = []
     compositions = []
@@ -451,6 +459,8 @@ def visual_plan_check(spec_dir, narration_path=None):
         if headings is not None:
             ensure(spec['scene_heading'].strip() == headings[i-1],
                    'Visual spec heading differs from frozen source: '+path.name)
+            ensure(spec['source_slice'] == source_slices[i-1],
+                   'Visual spec source_slice differs from the exact frozen Slide body: '+path.name)
         current = spec['visual_plan']
         palettes.append(current['palette'])
         compositions.append(current['composition'])
