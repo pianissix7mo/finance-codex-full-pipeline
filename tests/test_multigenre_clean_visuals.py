@@ -20,10 +20,10 @@ class MultiGenreTests(unittest.TestCase):
     def spec(self,n,subject,format,style,palette,composition,motifs=None):
         return {'name':f'clean-{n:03d}.png','source_slice':f'Slide {n} 原稿内容',
                 'scene_heading':f'Slide {n}｜主题{n}',
-                'visual_prompt':'16:9 evidence-first editorial; top title; left 40% empty for Cards; no fabricated documentary scenes',
+                'visual_prompt':'16:9 evidence-first editorial; top title; single-line title in top 0-160px; cards y=224px; left 40% empty for Cards; no fabricated documentary scenes',
                 'prompt_version':'multigenre-v4','generator':'Image Generation',
                 'generation_parameters':{'aspect_ratio':'16:9'},
-                'style':style,'qa_profile':'multigenre-clean-v4',
+                'style':style,'qa_profile':'multigenre-clean-v5',
                 'visual_plan':{'subject':subject,'format':format,'question':'为什么重要？',
                                'hero_fact':'严格依据原稿的事实','render_method':'imagegen_only',
                                'chart':None,'visual_language':'conceptual_editorial',
