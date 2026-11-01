@@ -27,8 +27,9 @@ class V5ProducerTests(unittest.TestCase):
 
     def spec(self, name='clean-001.png', content='原稿第1页'):
         spec = dict(name=name, source_slice=content, scene_heading='第一张图',
-                    visual_prompt='16:9 editorial civic institutions; left 40% empty for cards; top title 第一张图; single-line title within x=80-1840px in top 0-160px; cards y=224px; 64px clear gap; no fabricated documentary scenes',
-                    prompt_version='clean-v5.5-single-line', generator='Image Generation',
+                    display_title='简明标题',
+                    visual_prompt='16:9 editorial civic institutions; left 40% empty for cards; top visible title: 简明标题; single-line title within x=80-1840px in top 0-160px; cards y=224px; 64px clear gap; no fabricated documentary scenes',
+                    prompt_version='clean-v5.6-short-title', generator='Image Generation',
                     generation_parameters={'aspect_ratio': '16:9'},
                     style='news_editorial', qa_profile='multigenre-clean-v5',
                     visual_plan={'format':'news_context','subject':'politics','question':'如何监督政府？',
@@ -73,14 +74,27 @@ class V5ProducerTests(unittest.TestCase):
                     v5.cache_put(self.root/'cache', spec_path, image, approved=True)
         spec_path.write_text(json.dumps(good, ensure_ascii=False), encoding='utf-8')
 
-    def test_clean_prompt_requires_exact_title_and_card_safe_zone(self):
+    def test_clean_prompt_requires_display_title_and_card_safe_zone(self):
         spec = json.loads(self.spec().read_text(encoding='utf-8'))
         v5.asset_key(spec)
-        for required in ('第一张图', 'single-line title', 'x=80-1840px',
+        for required in ('visible title: 简明标题', 'single-line title', 'x=80-1840px',
                          'top 0-160px', 'cards y=224px', '64px'):
             with self.subTest(required=required):
                 bad = json.loads(json.dumps(spec))
                 bad['visual_prompt'] = bad['visual_prompt'].replace(required, '')
+                with self.assertRaises(v5.GateError):
+                    v5.asset_key(bad)
+
+    def test_display_title_may_shorter_than_frozen_heading_but_not_overflow(self):
+        good = json.loads(self.spec().read_text(encoding='utf-8'))
+        self.assertEqual(good['scene_heading'], '第一张图')
+        self.assertEqual(good['display_title'], '简明标题')
+        self.assertTrue(v5.asset_key(good))
+        for bad_title in ('太长标题'*12, '标题\n第二行', '标题…'):
+            with self.subTest(bad_title=bad_title):
+                bad = json.loads(json.dumps(good))
+                bad['display_title'] = bad_title
+                bad['visual_prompt'] = bad['visual_prompt'].replace('简明标题', bad_title)
                 with self.assertRaises(v5.GateError):
                     v5.asset_key(bad)
 
