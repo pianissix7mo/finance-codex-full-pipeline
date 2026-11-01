@@ -36,13 +36,22 @@ ASSET_SPEC_FIELDS = {
     'name', 'source_slice', 'scene_heading', 'visual_prompt',
     'prompt_version', 'generator', 'generation_parameters', 'style', 'qa_profile',
 }
-# Generated images must be unambiguously illustrative, not synthetic news footage.
-# This cannot classify pixels; honest manual visual QA is still mandatory.
-SAFE_IMAGE_STYLES = {'editorial_illustration', 'data_infographic', 'technical_diagram'}
-SAFE_IMAGE_QA_PROFILE = 'yt-nonphotoreal-v2'
-REQUIRED_IMAGE_CHECKS = (
+# Clean backgrounds stay clearly illustrative. Thumbnails instead need a
+# photographic-quality portrait of a relevant, identifiable real public figure.
+# These gates validate manifests/receipts, not image pixels: honest manual QA
+# and synthetic-content disclosure remain mandatory.
+CLEAN_IMAGE_STYLES = {'editorial_illustration', 'data_infographic', 'technical_diagram'}
+CLEAN_IMAGE_QA_PROFILE = 'yt-nonphotoreal-v2'
+THUMBNAIL_IMAGE_STYLE = 'photoreal_editorial_portrait'
+THUMBNAIL_IMAGE_QA_PROFILE = 'yt-editorial-portrait-v1'
+REQUIRED_CLEAN_IMAGE_CHECKS = (
     'title_ok', 'composition_ok', 'topic_ok', 'science_ok',
     'non_photorealistic_ok', 'no_fake_documentary_ok',
+)
+REQUIRED_THUMBNAIL_IMAGE_CHECKS = (
+    'title_ok', 'composition_ok', 'topic_ok', 'science_ok',
+    'real_person_portrait_ok', 'identity_accuracy_ok', 'portrait_relevance_ok',
+    'photographic_quality_ok', 'no_fake_documentary_ok',
 )
 REQUIRED_CARD_CHECKS = ('facts_ok', 'fit_ok')
 
@@ -284,12 +293,21 @@ def asset_key(spec):
            'Cache spec requires original slice, heading, exact prompt, style and version')
     ensure(isinstance(spec['generation_parameters'], dict), 'generation_parameters must be an object')
     ensure(re.fullmatch(r'(clean-\d{3}|thumbnail)\.png', spec['name']) is not None, 'Invalid asset name')
-    ensure(spec['style'] in SAFE_IMAGE_STYLES,
-           'ImageGen assets must use editorial_illustration, data_infographic or technical_diagram; photorealistic styles are blocked')
-    ensure(spec['qa_profile'] == SAFE_IMAGE_QA_PROFILE,
-           'Non-photorealistic QA profile is required; older approved caches are incompatible')
-    ensure('non-photorealistic' in spec['visual_prompt'].casefold(),
-           'Visual prompt must explicitly require non-photorealistic graphics')
+    if spec['name'] == 'thumbnail.png':
+        ensure(spec['style'] == THUMBNAIL_IMAGE_STYLE,
+               'Thumbnail must use the photoreal_editorial_portrait style')
+        ensure(spec['qa_profile'] == THUMBNAIL_IMAGE_QA_PROFILE,
+               'Thumbnail requires yt-editorial-portrait-v1 QA; old illustration cache is incompatible')
+        prompt = spec['visual_prompt'].casefold()
+        ensure('photorealistic' in prompt and 'portrait' in prompt,
+               'Thumbnail prompt must request a photorealistic portrait of a relevant real public figure')
+    else:
+        ensure(spec['style'] in CLEAN_IMAGE_STYLES,
+               'Clean images must use editorial_illustration, data_infographic or technical_diagram')
+        ensure(spec['qa_profile'] == CLEAN_IMAGE_QA_PROFILE,
+               'Clean images require yt-nonphotoreal-v2 QA')
+        ensure('non-photorealistic' in spec['visual_prompt'].casefold(),
+               'Clean image prompt must explicitly require non-photorealistic graphics')
     return hashlib.sha256(canonical(spec)).hexdigest()
 
 
@@ -367,9 +385,11 @@ def validate_review(folder, review, result, image_names, segs):
     ensure(isinstance(images, dict) and set(images) == set(image_names), 'QA report must cover exactly all images')
     for name in image_names:
         data = images[name]
-        ensure(isinstance(data, dict) and set(data) == {'sha256', *REQUIRED_IMAGE_CHECKS}, f'{name}: QA fields invalid')
+        required_checks = (REQUIRED_THUMBNAIL_IMAGE_CHECKS if name == 'thumbnail.png'
+                           else REQUIRED_CLEAN_IMAGE_CHECKS)
+        ensure(isinstance(data, dict) and set(data) == {'sha256', *required_checks}, f'{name}: QA fields invalid')
         ensure(data['sha256'] == sha256(folder / name), f'{name}: QA SHA mismatch')
-        ensure(all(data[key] is True for key in REQUIRED_IMAGE_CHECKS), f'{name}: visual/science QA failed')
+        ensure(all(data[key] is True for key in required_checks), f'{name}: visual/science QA failed')
     expected_card_keys = {s['id'] for s in segs if s['scene_id'] != 'hook'}
     cards = review['cards']
     ensure(isinstance(cards, dict) and set(cards) == expected_card_keys, 'QA report must cover every Fish-linked Card')
