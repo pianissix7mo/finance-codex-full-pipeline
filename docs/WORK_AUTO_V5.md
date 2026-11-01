@@ -8,18 +8,24 @@
 
 ## 目标和不可变约束
 
-FULL_AUTO_CONTINUE，一次制作 Long 视频可直接导入的**唯一合格 Final ZIP**；没有合格包时只报告阻断原因。绝不生成 Short，不调用 Fish API，不执行 Remotion，不上传 YouTube；不得凭猜测替换研究事实，不提前伪造音频时长。独立 HOOK 一律需要用户提供有效 MP4，无 MP4 不交付。允许先执行下述**冻结前排版清理**（自动授权，不需向用户确认），随后冻结 `original_narration.txt`；从冻结时起其文件字节及 SHA256 必须不变。每个普通 Slide 仍四段 Fish / 四张 Cards、一页一张独立 ImageGen Clean，封面另行独立生成。Clean 左侧约40%供动态 Cards，右侧约60%为明确非照片写实的编辑插画／数据图解／技术示意图、顶部居中本页标题。缩略图同样使用非照片级视觉风格。原有文字、视觉、科学与 Metadata 要求全部保留。
+FULL_AUTO_CONTINUE，一次制作 Long 视频可直接导入的**唯一合格 Final ZIP**；没有合格包时只报告阻断原因。绝不生成 Short，不调用 Fish API，不执行 Remotion，不上传 YouTube；不得凭猜测替换研究事实，不提前伪造音频时长。独立 HOOK 一律需要用户提供有效 MP4，无 MP4 不交付。允许先执行下述**冻结前排版清理**（自动授权，不需向用户确认），随后冻结 `original_narration.txt`；从冻结时起其文件字节及 SHA256 必须不变。每个普通 Slide 仍四段 Fish / 四张 Cards、一页一张独立 ImageGen Clean，封面另行独立生成。Clean 左侧约40%供动态 Cards，右侧约60%仍用非照片写实的编辑插画／数据图解／技术示意图、顶部居中本页标题。**Thumbnail 则必须采用写实财经新闻肖像风：每张至少一位与本期主题直接相关、身份真实可核验、面部清晰可辨的公众人物，配合真实准确的财经符号和短标题。**两种图片分别走独立视觉 QA 与缓存标准。原有文字、科学与 Metadata 要求全部保留。
 
-## YouTube 合成内容视觉安全门（2026-10-31）
-**目的：**避免生成可能被误认作真实新闻、实拍企业活动或纪实影像的画面；不是规避应有的 AI 披露。YouTube 仍可自动检测合成内容，无法保证「不会被标记」。凡成片包含需要披露的逼真合成内容，必须如实披露，不能为去掉标签虚假选择 No。
+## YouTube 合成内容视觉安全门（2026-11-01；Clean 与 Thumbnail 分轨）
 
-**默认硬规则，覆盖所有 Image Generation / Work 生成的 Clean Slide 与 Thumbnail：**
-1. **必须明显是图解：**使用专业编辑插画、二维矢量、低多边形／非写实等距 3D、抽象科技结构、数据图表、流程图、时间线等；有清楚可辨的插画视觉语言，不能有真实新闻摄影/纪录片截帧的错觉。保留 16:9、左侧约40% Cards 留白、右侧约60%主体、顶部居中中文标题、可读性和高质量质感；不是要求简陋卡通。
-2. **严禁照片级虚构场景：**禁止 AI 生成人物会议照片、新闻记者、真实人物活动、办公室、工厂、医院、真实新闻现场、事件现场、真实地标的仿实拍画面，也不得伪造企业高管出席会议、人物采访、实验实拍。不要以 cinematic photorealistic、documentary photography、DSLR、photojournalism 等风格作正面提示。
-3. **优先真实信息而非假场景：**通过准确文字、经核验的数字、技术结构与可视化讲述新闻；真正的真实场景如有必要，仅使用单独查证来源与授权的真实素材，不用 AI 图冒充。无法安全图解则改成抽象符号／对比图；不能为了填满画面返回写实 AI 画面。
-4. **Prompt 明示：**每一张 `visual_prompt` 必须包含英文原词 `non-photorealistic` 并清楚指明编辑插画、技术示意或信息图的具体主体和构图。任何画面视觉审核发现逼真虚构纪实场景立即重做；Thumbnail 与 Slide 同样严格。
-5. **缓存和 QA：**`spec.json` 的 `style` 只能是 `editorial_illustration`／`data_infographic`／`technical_diagram`；`qa_profile` 固定 `yt-nonphotoreal-v2`。旧 `realistic` / `long-clean-v1` 缓存禁止复用。逐图必须人工验收 `non_photorealistic_ok` 和 `no_fake_documentary_ok`，真实通过方可填 true；否则不得授权缓存、不得打包合格 ZIP。
-6. **全片例外：**用户提供 HOOK 或第三方视频仍需独立检查真实性和披露义务；图像安全门不能自动替整片作 YouTube 披露决定。Windows 播放器的「写实感」只是卡片 UI 主题，不授权创作逼真虚构影像。
+**目的：**避免捏造新闻纪实场景，同时让 Thumbnail 具备真实财经媒体的摄影质感和清晰的人物肖像。合成内容的使用不等于真实新闻照片；遇到 YouTube 要求披露的逼真合成内容必须如实披露，不允许为了避免标记而虚假选择 No。机器预检不能代替人工辨认人物身份与视觉事实。
+
+**Clean Slide 硬规则（沿用非写实标准）：**
+1. **明显的专业图解：**采用编辑插画、二维矢量、非写实等距 3D、信息图、数据图表、技术示意、流程与时间线；16:9、左侧约40% Cards 留白、右侧约60%主题、顶部居中标题。不是简陋卡通，也不能冒充新闻纪实照片。
+2. **禁止逼真虚构现场：**不生成类似新闻摄影的虚构会议、采访、工厂、医院、实验、事故、真实人物现场和地标活动；不得合成未经发生的会面或事件。真实图像如需使用，必须另行验证来源与合法使用条件。
+3. **Prompt / 缓存 / QA：**每张 Clean 的 `visual_prompt` 必须包含英文 `non-photorealistic`；`style` 只能为 `editorial_illustration`／`data_infographic`／`technical_diagram`，`qa_profile` 为 `yt-nonphotoreal-v2`。人工必须验收 `non_photorealistic_ok`、`no_fake_documentary_ok` 和共通质量字段，旧 `realistic` / `long-clean-v1` 缓存不可复用。
+
+**Thumbnail 硬规则（改为写实真人肖像，区别于 Clean）：**
+1. **必须有人：**每张独立封面至少一位**现实中真实存在、身份可核验、与本期新闻或财经主题有直接关联**的公众人物（例如相关企业 CEO、央行行长或政治人物），采用清晰可识别的面部特写／半身肖像；人物应占据显著视觉面积。不得以虚构 AI 模特、无关路人、卡通形象、剪影或纯 Logo／芯片／抽象科技图替代。
+2. **高质量写实新闻封面：**16:9，优先真实摄影质感的财经新闻杂志式排版，皮肤、五官、眼睛、表情、光影与服装自然，不要塑料脸、游戏角色、动漫或过度科幻特效。可搭配经过核实的公司 Logo、股票走势、市场数字、产业物件和短中文标题；标题不超过15字，布局以手机端易读、强主题相关性为先。封面**不适用 Clean 左40%留白规则**。
+3. **真人肖像真实性：**优先在允许合法使用的前提下采用经过核验的真实人物肖像作为参考；使用 Image Generation 制作合成写实肖像时，必须人工核对人物身份、五官辨识度与主题关联，不能把合成人像描述为真正的现场新闻照片。身份核对失败、肖像失真或人物无关时只重做该封面，不以普通虚构人物顶替。
+4. **严禁伪造新闻事件：**写实人像可以是新闻封面的编辑合成肖像，但不能把未发生的握手、同框、发布会、采访、事故、疾病或犯罪行为做成仿真实拍；不虚构人物话语或表情暗示其正式立场，不制作可能被误认作真实事件记录的合成现场。必要时使用纯图形背景或明确的分割版式，并按平台规则披露合成内容。
+5. **Prompt / 缓存 / QA：**Thumbnail 的 `style` 固定为 `photoreal_editorial_portrait`、`qa_profile` 固定为 `yt-editorial-portrait-v1`，`visual_prompt` 必须包含英文 `photorealistic` 与 `portrait`，明确真实相关人物、中文标题、画面排版及不得伪造事件。旧非写实封面缓存不符合新规则，不能复用。人工逐张验收 `real_person_portrait_ok`、`identity_accuracy_ok`、`portrait_relevance_ok`、`photographic_quality_ok`、`no_fake_documentary_ok` 及共通 QA 字段，真实通过才允许缓存或打包。
+6. **全片说明：**独立 HOOK／第三方视频仍需单独核实真实性、版权与披露义务；Windows 播放器的「写实感」卡片主题不改变 Clean 规则，也不自动替整片做 YouTube 披露决定。
 
 ## 冻结前排版清理：已获默认授权，不再询问
 
@@ -41,7 +47,7 @@ FULL_AUTO_CONTINUE，一次制作 Long 视频可直接导入的**唯一合格 Fi
 4. **免费文字预检：**在任何生图前调用 `python scripts/v5_producer.py preflight WORKDIR`，检查 SHA、排除行号、原文重建、标签和读音、四段顺序、四卡结构与适配。错误只修改未冻结的 Fish / Cards；如果确实不能四等合理段，停止并报告，不损坏原稿。
 5. **图片复用优先：**根据**本页原文字节对应文本、标题、完整视觉 Prompt、Prompt 版本、视觉风格、生成参数和 QA 规则版本**构建每个 `clean-XXX.png` 的独立 cache key；封面另用完整语义来源与封面 Prompt 构建 key。先尝试 `cache-get`，经内容哈希确认且已审核通过的素材才复用；缓存缺失时按页独立调用 Image Generation。
 6. **有界并行生成：**Clean 与 Thumbnail 可以并行排队，每张须独立 Image Generation，禁止九宫格切割、Python 绘画、裁剪拼贴。不得超出工具当前并发额度；若出现限制则降低并发，不能反复盲目重试。先完成的图片立即进行16:9尺寸/格式检查和视觉语义检查。失败仅重做该图；通过后 `cache-put --qa-approved` 记录哈希（在最终ZIP以外）。
-7. **可独立复核：**每张 Clean 核对中文标题、左右构图、左侧干净、非照片级图解风格、没有伪造的纪录片/新闻实拍感、事实和科学确定性；每张 Card i 对照 Fish Segment i 核对主体、数字、单位、因果、范围及明确程度并检查 text-fit；封面检查中文可读、标题不超过15字、不夸大；Metadata 必须至少8个不同相关 hashtag、无 Fish tags。外部 AI 图是合成画面，不声称真实新闻或实验实拍。机器只能做格式尺寸等检查，语义和视觉仍需审阅确认。
+7. **可独立复核：**每张 Clean 核对中文标题、左右构图、左侧干净、非照片级图解风格、没有伪造纪实现场、事实和科学确定性；每张 Card i 对照 Fish Segment i 核对主体、数字、单位、因果、范围及明确程度并检查 text-fit；每张 Thumbnail 核对至少一位与新闻相关的真实公众人物头像、人物身份与肖像准确度、摄影质感、中文标题不超过15字、不夸大、不伪造新闻现场；Metadata 必须至少8个不同相关 hashtag、无 Fish tags。合成封面不能冒充真实新闻照片。机器只能做格式尺寸等检查，语义和视觉仍需审阅确认。
 8. **HOOK：**生成端必须检查视频可解码、1920×1080。此阶段只验证 HOOK MP4 可解码、1920×1080 和视频文件有效；**不测量、不要求、不比对 Hook 的 Fish 实际音频时长**，不得以未取得 Fish 音频时长为由阻断 ZIP。
 9. **QA 留痕和打包：**在**工作区外**生成 QA 回执（每图 SHA/4项视觉检查、每 Card 事实与适配检查、Metadata 与可选 HOOK），不得作为 ZIP 成员。制作 `finance_input.json`，ZIP 根目录仅允许原稿、Fish、Cards、封面、Metadata、descriptor、连续 Clean，及有 HOOK 时的 `hook.mp4`。
 10. **官方验证是最后一道门：**调用 `python studio/validate_zip.py "完整中文主标题.zip" --root .`，确认返回 `ok:true`，并完成实际语义/视觉复核后才交付**一个完整 Final ZIP**。未执行官方程序、QA 有缺项、HOOK MP4 未通过媒体检查或普通错误无法修复时，不能称通过、不能交付不合格包。
@@ -160,6 +166,22 @@ python scripts/v5_producer.py package WORKDIR --qa-report qa-report.json --outpu
 }
 ```
 
+`thumbnail.png` 应使用**不同于 Clean** 的独立 `spec.json`，例如：
+
+```json
+{
+  "name":"thumbnail.png",
+  "source_slice":"本期冻结原稿完整主题与相关事实依据",
+  "scene_heading":"本期完整中文视频标题",
+  "visual_prompt":"photorealistic financial-news editorial portrait of a specific verified real public figure relevant to the story; recognizable accurate face, clear close-up, natural photographic skin and lighting; compelling Chinese headline no longer than 15 characters; verified relevant market data and logos; no fabricated news event, meeting or documentary photo",
+  "prompt_version":"thumbnail-v5.2-real-person",
+  "generator":"Image Generation",
+  "generation_parameters":{"aspect_ratio":"16:9"},
+  "style":"photoreal_editorial_portrait",
+  "qa_profile":"yt-editorial-portrait-v1"
+}
+```
+
 `qa-report.json` 留在 ZIP 外，示例仅一页：
 
 ```json
@@ -167,7 +189,7 @@ python scripts/v5_producer.py package WORKDIR --qa-report qa-report.json --outpu
   "source_sha256":"必须填原稿实际SHA256",
   "images":{
     "clean-001.png":{"sha256":"图片实际SHA256","title_ok":true,"composition_ok":true,"topic_ok":true,"science_ok":true,"non_photorealistic_ok":true,"no_fake_documentary_ok":true},
-    "thumbnail.png":{"sha256":"封面实际SHA256","title_ok":true,"composition_ok":true,"topic_ok":true,"science_ok":true,"non_photorealistic_ok":true,"no_fake_documentary_ok":true}
+    "thumbnail.png":{"sha256":"封面实际SHA256","title_ok":true,"composition_ok":true,"topic_ok":true,"science_ok":true,"real_person_portrait_ok":true,"identity_accuracy_ok":true,"portrait_relevance_ok":true,"photographic_quality_ok":true,"no_fake_documentary_ok":true}
   },
   "cards":{
     "s1-b1":{"facts_ok":true,"fit_ok":true},
