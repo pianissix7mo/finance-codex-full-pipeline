@@ -106,7 +106,7 @@ class V5ProducerTests(unittest.TestCase):
         for field in ('no_fake_documentary_ok', 'subject_visual_fit_ok',
                       'source_provenance_ok', 'verified_figures_ok', 'chart_geometry_ok',
                       'legibility_ok', 'no_generic_ai_art_ok', 'cross_slide_diversity_ok',
-                      'single_line_title_ok', 'title_cards_clearance_ok'):
+                      'single_line_title_ok', 'title_cards_clearance_ok', 'title_semantics_ok'):
             with self.subTest(field=field):
                 bad = json.loads(json.dumps(report))
                 bad['images']['clean-001.png'][field] = False
@@ -213,7 +213,8 @@ class V5ProducerTests(unittest.TestCase):
                                     verified_figures_ok=True,chart_geometry_ok=True,
                                     legibility_ok=True,no_generic_ai_art_ok=True,
                                     cross_slide_diversity_ok=True,
-                                    single_line_title_ok=True,title_cards_clearance_ok=True),
+                                    single_line_title_ok=True,title_cards_clearance_ok=True,
+                                    title_semantics_ok=True),
                 'thumbnail.png':dict(sha256=v5.sha256(folder/'thumbnail.png'),**common,
                                      real_person_portrait_ok=True,identity_accuracy_ok=True,
                                      portrait_relevance_ok=True,photographic_quality_ok=True),
