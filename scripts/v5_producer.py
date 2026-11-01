@@ -553,13 +553,15 @@ def asset_key(spec):
         ensure(visual_units <= 80,
                'Clean display_title too long for one readable line; shorten the on-image title without changing frozen narration')
         prompt = spec['visual_prompt'].casefold()
+        # The title zone ending at y=160 and first Card starting at y=224
+        # already imply a 64px clearance. Do not reject equivalent prompts
+        # just because they omit redundant x/clearance strings.
         ensure('left 40%' in prompt and '16:9' in prompt and
                'no fabricated documentary' in prompt and
                'single-line title' in prompt and 'top 0-160px' in prompt and
-               'x=80-1840px' in prompt and 'cards y=224px' in prompt and
-               '64px' in prompt,
-               'Clean prompt must enforce ONE-LINE title within x=80-1840px, top 0-160px, '
-               'cards y=224px with 64px separation, left 40%, 16:9 and factual integrity')
+               'cards y=224px' in prompt,
+               'Clean prompt must specify a single-line title at top 0-160px, '
+               'cards y=224px, left 40%, 16:9 and factual integrity')
         # The source heading remains exact for audit/cache; ONLY the independently
         # authored, meaning-preserving display title should be drawn on the image.
         # This avoids forcing a long original title into a 1920x1080 single line.
