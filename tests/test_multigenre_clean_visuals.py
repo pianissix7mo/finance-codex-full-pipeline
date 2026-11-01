@@ -18,7 +18,7 @@ class MultiGenreTests(unittest.TestCase):
         self.plans.mkdir()
 
     def spec(self,n,subject,format,style,palette,composition,motifs=None):
-        return {'name':f'clean-{n:03d}.png','source_slice':f'Slide {n} 原稿内容',
+        return {'name':f'clean-{n:03d}.png','source_slice':'内容',
                 'scene_heading':f'Slide {n}｜主题{n}',
                 'visual_prompt':'16:9 evidence-first editorial; top title; single-line title in top 0-160px; cards y=224px; left 40% empty for Cards; no fabricated documentary scenes',
                 'prompt_version':'multigenre-v4','generator':'Image Generation',
@@ -50,6 +50,11 @@ class MultiGenreTests(unittest.TestCase):
         narration=self.root/'original_narration.txt'
         narration.write_text('整片标题\nSlide 1｜主题1\n内容\nSlide 2｜主题2\n内容\nSlide 3｜主题3\n内容\n',encoding='utf-8')
         self.assertEqual(v5.visual_plan_check(self.plans,narration)['scenes'],3)
+
+        # Changing narration while keeping its Slide title must invalidate all stale plans.
+        narration.write_text('整片标题\nSlide 1｜主题1\n正文已经变化\nSlide 2｜主题2\n内容\nSlide 3｜主题3\n内容\n',encoding='utf-8')
+        with self.assertRaisesRegex(v5.GateError,'source_slice'):
+            v5.visual_plan_check(self.plans,narration)
 
     def test_repeated_palette_or_layout_is_blocked(self):
         first=self.spec(1,'politics','institutional_analysis','institutional_editorial',
