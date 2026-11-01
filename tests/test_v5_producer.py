@@ -73,6 +73,17 @@ class V5ProducerTests(unittest.TestCase):
                     v5.cache_put(self.root/'cache', spec_path, image, approved=True)
         spec_path.write_text(json.dumps(good, ensure_ascii=False), encoding='utf-8')
 
+    def test_clean_prompt_requires_exact_title_and_card_safe_zone(self):
+        spec = json.loads(self.spec().read_text(encoding='utf-8'))
+        v5.asset_key(spec)
+        for required in ('第一张图', 'single-line title', 'x=80-1840px',
+                         'top 0-160px', 'cards y=224px', '64px'):
+            with self.subTest(required=required):
+                bad = json.loads(json.dumps(spec))
+                bad['visual_prompt'] = bad['visual_prompt'].replace(required, '')
+                with self.assertRaises(v5.GateError):
+                    v5.asset_key(bad)
+
     def test_visual_qa_rejects_fake_documentary_style(self):
         folder, qa_path = self.make_package()
         result = {'hook_required': False, 'source_sha256': v5.sha256(folder/'original_narration.txt')}
