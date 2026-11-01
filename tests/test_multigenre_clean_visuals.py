@@ -20,7 +20,7 @@ class MultiGenreTests(unittest.TestCase):
     def spec(self,n,subject,format,style,palette,composition,motifs=None):
         return {'name':f'clean-{n:03d}.png','source_slice':'内容',
                 'scene_heading':f'Slide {n}｜主题{n}',
-                'visual_prompt':'16:9 evidence-first editorial; top title; single-line title in top 0-160px; cards y=224px; left 40% empty for Cards; no fabricated documentary scenes',
+                'visual_prompt':f'16:9 evidence-first editorial; top title 主题{n}; single-line title inside x=80-1840px and top 0-160px; cards y=224px with 64px clear gap; left 40% empty for Cards; no fabricated documentary scenes',
                 'prompt_version':'multigenre-v4','generator':'Image Generation',
                 'generation_parameters':{'aspect_ratio':'16:9'},
                 'style':style,'qa_profile':'multigenre-clean-v5',
