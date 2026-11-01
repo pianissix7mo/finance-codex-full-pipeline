@@ -45,7 +45,7 @@ def load_input(folder, root, validation_dir, visual_theme=None):
     for i,item in enumerate(scene_data,1):
         if not isinstance(item,dict) or item.get('id') != f'scene-{i:03d}':
             raise Blocked('SCENES', 'Scene ID 必须从 scene-001 连续编号。')
-        p=file(item.get('clean_background'));check_image(p)
+        p=file(item.get('clean_background'));check_image(p, clean=True)
         sha=digest(p)
         scenes.append({'id':item['id'],'path':str(p),'sha256':sha,'clean_background':str(p),'clean_sha256':sha})
     from .visual_cards import fit_card
