@@ -521,7 +521,7 @@ def asset_key(spec):
     else:
         ensure(spec['style'] in CLEAN_IMAGE_STYLES, 'Unrecognized subject-based Clean style')
         ensure(spec['qa_profile'] == CLEAN_IMAGE_QA_PROFILE,
-               'Clean images require multigenre-clean-v4 QA; old finance templates are invalid')
+               'Clean images require multigenre-clean-v5 QA; legacy titles and caches are invalid')
         prompt = spec['visual_prompt'].casefold()
         ensure('left 40%' in prompt and '16:9' in prompt and 'title' in prompt and
                'no fabricated documentary' in prompt and
