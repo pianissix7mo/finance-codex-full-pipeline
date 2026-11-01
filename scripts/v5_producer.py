@@ -137,15 +137,16 @@ def check_png(path, *, thumbnail=False, final_clean=False):
         ensure(image.format == 'PNG', f'Only PNG is accepted: {path}')
         w, h = image.size
         ensure(w > 0 and h > 0, f'PNG must have positive dimensions: {path} ({w}x{h})')
-        aspect_error = abs((w / h) / (16 / 9) - 1)
+        # Compare as integers so exactly-5% boundary resolutions pass reliably.
         if final_clean:
-            # Allow <=5% independently in both dimensions and in the aspect ratio.
+            # Allow <=5% independently in both dimensions and in aspect ratio.
             # Visual QA checks the title/Card clearance at actual display scale.
-            ensure(abs(w / 1920 - 1) <= 0.05 and abs(h / 1080 - 1) <= 0.05
-                   and aspect_error <= 0.05,
+            ensure(abs(w - 1920) * 100 <= 5 * 1920 and
+                   abs(h - 1080) * 100 <= 5 * 1080 and
+                   abs(w * 9 - h * 16) * 100 <= 5 * (h * 16),
                    f'Final Clean must be within 5% of 1920x1080 and 16:9: {path} ({w}x{h})')
         else:
-            ensure(aspect_error == 0, f'PNG must be exact 16:9: {path} ({w}x{h})')
+            ensure(w * 9 == h * 16, f'PNG must be exact 16:9: {path} ({w}x{h})')
         image.verify()
     if thumbnail:
         ensure(path.stat().st_size < 50_000_000, 'thumbnail must be strictly under 50 MB')
@@ -510,8 +511,7 @@ def normalize_clean_image(source, output):
         ensure(img.format == 'PNG', 'Source image must be PNG')
         w, h = img.size
         ensure(w >= 1024 and h >= 576, 'Source resolution too small for Clean')
-        actual = w / h
-        ensure(abs(actual / (16/9) - 1) <= 0.05,
+        ensure(abs(w * 9 - h * 16) * 100 <= 5 * (h * 16),
                'Aspect ratio differs by more than 5%; cannot safely normalize without cropping')
         result = img.convert('RGB').resize((1920, 1080), Image.Resampling.LANCZOS)
         output.parent.mkdir(parents=True, exist_ok=True)
