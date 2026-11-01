@@ -176,8 +176,36 @@ class V5ProducerTests(unittest.TestCase):
 
     def test_cache_refuses_low_resolution_clean_even_if_16_9(self):
         source = self.image('lowres.png', size=(1280, 720))
-        with self.assertRaisesRegex(v5.GateError, '1920x1080'):
+        with self.assertRaisesRegex(v5.GateError, 'within 5%'):
             v5.cache_put(self.root/'cache', self.spec(), source, approved=True)
+
+    def test_near_16_9_clean_within_five_percent_is_accepted_and_reused(self):
+        # Do not force regeneration or resize for near-target clean images.
+        for i, (width, height) in enumerate(((1824, 1026), (2016, 1134), (1920, 1040)), 1):
+            with self.subTest(size=(width, height)):
+                source = self.image(f'acceptable-{i}.png', size=(width, height))
+                self.assertEqual(v5.check_png(source, final_clean=True)['width'], width)
+        source = self.root / 'acceptable-1.png'
+        spec = self.spec()
+        self.assertTrue(v5.cache_put(self.root/'cache', spec, source, approved=True)['ok'])
+        restored = self.root / 'out' / 'clean-001.png'
+        self.assertTrue(v5.cache_get(self.root/'cache', spec, restored)['cache_hit'])
+        self.assertEqual(Image.open(restored).size, (1824, 1026))
+
+    def test_clean_more_than_five_percent_from_target_is_rejected(self):
+        for i, dimensions in enumerate(((1823, 1026), (2017, 1134), (1920, 1025)), 1):
+            with self.subTest(dimensions=dimensions):
+                source = self.image(f'bad-{i}.png', size=dimensions)
+                with self.assertRaisesRegex(v5.GateError, 'within 5%'):
+                    v5.check_png(source, final_clean=True)
+
+    def test_official_zip_size_gate_matches_producer(self):
+        from pipeline.io import check_image, Blocked
+        passing = self.image('studio-allowed.png', size=(1920, 1040))
+        check_image(passing, clean=True)
+        blocked = self.image('studio-rejected.png', size=(1823, 1026))
+        with self.assertRaises(Blocked):
+            check_image(blocked, clean=True)
 
     def test_metadata_hashtag_gate(self):
         path = self.root/'metadata.json'
