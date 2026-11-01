@@ -8,17 +8,20 @@
 
 ## 目标和不可变约束
 
-FULL_AUTO_CONTINUE，一次制作 Long 视频可直接导入的**唯一合格 Final ZIP**；没有合格包时只报告阻断原因。绝不生成 Short，不调用 Fish API，不执行 Remotion，不上传 YouTube；不得凭猜测替换研究事实，不提前伪造音频时长。独立 HOOK 一律需要用户提供有效 MP4，无 MP4 不交付。允许先执行下述**冻结前排版清理**（自动授权，不需向用户确认），随后冻结 `original_narration.txt`；从冻结时起其文件字节及 SHA256 必须不变。每个普通 Slide 仍四段 Fish / 四张 Cards、一页一张独立 ImageGen Clean，封面另行独立生成。Clean 左侧约40%供动态 Cards，右侧约60%仍用非照片写实的编辑插画／数据图解／技术示意图、顶部居中本页标题。**Thumbnail 则必须采用写实财经新闻肖像风：每张至少一位与本期主题直接相关、身份真实可核验、面部清晰可辨的公众人物，配合真实准确的财经符号和短标题。**两种图片分别走独立视觉 QA 与缓存标准。原有文字、科学与 Metadata 要求全部保留。
+FULL_AUTO_CONTINUE，一次制作 Long 视频可直接导入的**唯一合格 Final ZIP**；没有合格包时只报告阻断原因。绝不生成 Short，不调用 Fish API，不执行 Remotion，不上传 YouTube；不得凭猜测替换研究事实，不提前伪造音频时长。独立 HOOK 一律需要用户提供有效 MP4，无 MP4 不交付。允许先执行下述**冻结前排版清理**（自动授权，不需向用户确认），随后冻结 `original_narration.txt`；从冻结时起其文件字节及 SHA256 必须不变。每个普通 Slide 仍四段 Fish / 四张 Cards、一页一张独立 ImageGen Clean，封面另行独立生成。Clean 采取财经数据优先的视觉选型：左侧约40%供动态 Cards、右侧约60%用于明确投资问题对应的财报、市场、宏观数据图或产业链信息图，顶部居中本页标题。精确数字由已核验数据的程序图层绘制并合成到该页独立 ImageGen 底图，禁止让 ImageGen 猜测图表比例。**Thumbnail 则必须采用写实财经新闻肖像风：每张至少一位与本期主题直接相关、身份真实可核验、面部清晰可辨的公众人物，配合真实准确的财经符号和短标题。**两种图片分别走独立视觉 QA 与缓存标准。原有文字、科学与 Metadata 要求全部保留。
 
 ## YouTube 合成内容视觉安全门（2026-11-01；Clean 与 Thumbnail 分轨）
 
 **目的：**避免捏造新闻纪实场景，同时让 Thumbnail 具备真实财经媒体的摄影质感和清晰的人物肖像。合成内容的使用不等于真实新闻照片；遇到 YouTube 要求披露的逼真合成内容必须如实披露，不允许为了避免标记而虚假选择 No。机器预检不能代替人工辨认人物身份与视觉事实。
 
-**Clean Slide 硬规则（沿用非写实标准）：**
-1. **明显的专业图解：**采用编辑插画、二维矢量、非写实等距 3D、信息图、数据图表、技术示意、流程与时间线；16:9、左侧约40% Cards 留白、右侧约60%主题、顶部居中标题。不是简陋卡通，也不能冒充新闻纪实照片。
-2. **禁止逼真虚构现场：**不生成类似新闻摄影的虚构会议、采访、工厂、医院、实验、事故、真实人物现场和地标活动；不得合成未经发生的会面或事件。真实图像如需使用，必须另行验证来源与合法使用条件。
-3. **Prompt / 缓存 / QA：**每张 Clean 的 `visual_prompt` 必须包含英文 `non-photorealistic`；`style` 只能为 `editorial_illustration`／`data_infographic`／`technical_diagram`，`qa_profile` 为 `yt-nonphotoreal-v2`。人工必须验收 `non_photorealistic_ok`、`no_fake_documentary_ok` 和共通质量字段，旧 `realistic` / `long-clean-v1` 缓存不可复用。
-
+**Clean Slide 硬规则（财经专业版 finance-clean-v3；原来非写实风格标准已取代）：**
+1. **先判断信息的工作，不凭空配图：**每个 Slide 必须明确一个投资分析问题 question、一个能够从本页原稿或经核验财务资料支持的主结论 hero_fact，并按 earnings_comparison（财报）、market_trend（市场走势）、industrial_chain（产业链）、macro_policy（宏观政策）、news_context（新闻背景）五类选型。视觉内容要能够帮助理解增长、估值、供需、风险、时间与因果，而非仅仅出现科技元素。
+2. **图表必须对得上数据：**对于时间序列、盈利比较、市场涨跌等具体数量，采用已核验数值的确定性图表。至少两组观察才画柱状图，至少三个真实按时间排序的数据点才画折线；准确注明单位、时间、来源、口径和实际／预期区别，柱形长度、坐标轴及涨跌方向与数据一致。没有核实数据时不得绘制或让 ImageGen 想象出带数字的股票曲线、财报柱、成交量及指数走势。
+3. **保留 Image Generation，允许仅数值图表使用代码：**每页必须先独立用 ImageGen 做 16:9 Clean 底图，顶部居中精确标题、左侧约40%干净留给 Cards，右侧约60%作为主体。只有已核验财务数字图表可使用 scripts/finance_chart_overlay.py 将程序按实际数值绘制的图层合成到其右侧；这项明确例外覆盖原来对 Python 绘图／裁剪拼贴的全面禁止，但**不能**用于拼接不同 Slide、伪造真实照片、删除标题或改写旁白。最终仍每页仅一张 Clean PNG，不向 ZIP 加额外图层。程序叠图需要在 ZIP 外留存 render receipt。代码当前支持 bar / line 两种严格图层，其余图表只有实际实现并经测试才允许。
+4. **专业财经视觉语言：**不再用廉价 AI 插画作为默认。使用机构研报／财经编辑图的安静底色、清晰信息层级、可读单位、准确公司与产业关系；不使用无关的机器人／太空城市／漂浮金币／滥用发光芯片。市场图适当学习 TradingView 的坐标和数值表达，数据图学习 Atlassian 的精简标注，信息图学习 EpicInfographics 的非模板化构图，禁止复制其品牌素材。
+5. **真实性与可读性：**禁止虚构纪实现场或使用未经核验且版权不明的照片；拒绝错误公司 Logo、错字、曲线与真实数据不符、刻度扭曲、手机／1080p 不可读的标签。非图表叙事图应明确为编辑信息图，保持 non-photorealistic。
+6. **Prompt、缓存与 QA：**Clean 必须使用 style=financial_chart／market_chart／supply_chain_diagram／macro_infographic／financial_editorial 之一，qa_profile=finance-clean-v3，Prompt 包含 non-photorealistic、financial editorial、left 40%，spec 增加明确的 visual_plan（format/question/hero_fact/render_method/chart）。纯 ImageGen 模式 chart=null，禁止 earnings_comparison 和 market_trend 假装有数字图；verified_chart_overlay 模式必须有带 HTTPS 来源、as_of、单位、真实 label/value 的数值集合及 render receipt。逐张 QA 必须确认 financial_visual_selection_ok、verified_figures_ok、chart_geometry_ok、legibility_ok、no_generic_ai_art_ok 及原有共通和安全字段。旧 yt-nonphotoreal-v2 缓存不可复用。仅将通过复核的最终独立 PNG 写入缓存。
+7. **产图 Skill：**仓库 skills/finance-clean-visuals/SKILL.md 提供执行指导，不是第二套权威标准；当其与本文件冲突以本文件为准。外部 Skill 仅作设计方法参考，不安装未审计运行时代码。
 **Thumbnail 硬规则（改为写实真人肖像，区别于 Clean）：**
 1. **必须有人：**每张独立封面至少一位**现实中真实存在、身份可核验、与本期新闻或财经主题有直接关联**的公众人物（例如相关企业 CEO、央行行长或政治人物），采用清晰可识别的面部特写／半身肖像；人物应占据显著视觉面积。不得以虚构 AI 模特、无关路人、卡通形象、剪影或纯 Logo／芯片／抽象科技图替代。
 2. **高质量写实新闻封面：**16:9，优先真实摄影质感的财经新闻杂志式排版，皮肤、五官、眼睛、表情、光影与服装自然，不要塑料脸、游戏角色、动漫或过度科幻特效。可搭配经过核实的公司 Logo、股票走势、市场数字、产业物件和短中文标题；标题不超过15字，布局以手机端易读、强主题相关性为先。封面**不适用 Clean 左40%留白规则**。
@@ -46,8 +49,8 @@ FULL_AUTO_CONTINUE，一次制作 Long 视频可直接导入的**唯一合格 Fi
 3. **Cards：**严格逐一只概括本 Segment `display_text`，不跨段，最多两行；优先38号，文案先缩短再调字号。Metadata 可以根据已冻结内容并行准备。
 4. **免费文字预检：**在任何生图前调用 `python scripts/v5_producer.py preflight WORKDIR`，检查 SHA、排除行号、原文重建、标签和读音、四段顺序、四卡结构与适配。错误只修改未冻结的 Fish / Cards；如果确实不能四等合理段，停止并报告，不损坏原稿。
 5. **图片复用优先：**根据**本页原文字节对应文本、标题、完整视觉 Prompt、Prompt 版本、视觉风格、生成参数和 QA 规则版本**构建每个 `clean-XXX.png` 的独立 cache key；封面另用完整语义来源与封面 Prompt 构建 key。先尝试 `cache-get`，经内容哈希确认且已审核通过的素材才复用；缓存缺失时按页独立调用 Image Generation。
-6. **有界并行生成：**Clean 与 Thumbnail 可以并行排队，每张须独立 Image Generation，禁止九宫格切割、Python 绘画、裁剪拼贴。不得超出工具当前并发额度；若出现限制则降低并发，不能反复盲目重试。先完成的图片立即进行16:9尺寸/格式检查和视觉语义检查。失败仅重做该图；通过后 `cache-put --qa-approved` 记录哈希（在最终ZIP以外）。
-7. **可独立复核：**每张 Clean 核对中文标题、左右构图、左侧干净、非照片级图解风格、没有伪造纪实现场、事实和科学确定性；每张 Card i 对照 Fish Segment i 核对主体、数字、单位、因果、范围及明确程度并检查 text-fit；每张 Thumbnail 核对至少一位与新闻相关的真实公众人物头像、人物身份与肖像准确度、摄影质感、中文标题不超过15字、不夸大、不伪造新闻现场；Metadata 必须至少8个不同相关 hashtag、无 Fish tags。合成封面不能冒充真实新闻照片。机器只能做格式尺寸等检查，语义和视觉仍需审阅确认。
+6. **有界并行生成：**Clean 与 Thumbnail 可以并行排队，每张须独立 Image Generation；仅允许在经核验的 Clean 数值图表上用指定代码绘图／右侧叠加，禁止九宫格切割、任意 Python 插画、不同 Slide 拼贴。不得超出工具当前并发额度；若出现限制则降低并发，不能反复盲目重试。先完成的图片立即进行16:9尺寸/格式检查和视觉语义检查。失败仅重做该图；通过后 `cache-put --qa-approved` 记录哈希（在最终ZIP以外）。
+7. **可独立复核：**每张 Clean 核对中文标题、左右构图、左侧干净、财经问题与可视化形式相符、精确数据来源与时间、图表比例与坐标、文字可读、没有通用 AI 科幻装饰、非照片级图解风格与没有伪造纪实现场；每张 Card i 对照 Fish Segment i 核对主体、数字、单位、因果、范围及明确程度并检查 text-fit；每张 Thumbnail 核对至少一位与新闻相关的真实公众人物头像、人物身份与肖像准确度、摄影质感、中文标题不超过15字、不夸大、不伪造新闻现场；Metadata 必须至少8个不同相关 hashtag、无 Fish tags。合成封面不能冒充真实新闻照片。机器只能做格式尺寸等检查，语义和视觉仍需审阅确认。
 8. **HOOK：**生成端必须检查视频可解码、1920×1080。此阶段只验证 HOOK MP4 可解码、1920×1080 和视频文件有效；**不测量、不要求、不比对 Hook 的 Fish 实际音频时长**，不得以未取得 Fish 音频时长为由阻断 ZIP。
 9. **QA 留痕和打包：**在**工作区外**生成 QA 回执（每图 SHA/4项视觉检查、每 Card 事实与适配检查、Metadata 与可选 HOOK），不得作为 ZIP 成员。制作 `finance_input.json`，ZIP 根目录仅允许原稿、Fish、Cards、封面、Metadata、descriptor、连续 Clean，及有 HOOK 时的 `hook.mp4`。
 10. **官方验证是最后一道门：**调用 `python studio/validate_zip.py "完整中文主标题.zip" --root .`，确认返回 `ok:true`，并完成实际语义/视觉复核后才交付**一个完整 Final ZIP**。未执行官方程序、QA 有缺项、HOOK MP4 未通过媒体检查或普通错误无法修复时，不能称通过、不能交付不合格包。
@@ -150,22 +153,44 @@ python scripts/v5_producer.py package WORKDIR --qa-report qa-report.json --outpu
 
 切点是每页标题之后的原始文本（含换行与 Fish tags）的**零基 Unicode 字符位置**，示例数字不可直接套用。切点由语义规划确定，程序只切片不重写；不同 Slide 必须有各自条目。
 
-`spec.json` 每图唯一，示例：
+Clean 的 spec.json 每图唯一。无足够实测数据时只能做非定量财经叙事图（不得画虚构财报数字或曲线）：
 
 ```json
 {
   "name":"clean-001.png",
   "source_slice":"此处放本页真实完整源文本",
   "scene_heading":"此处放本页原始标题",
-  "visual_prompt":"non-photorealistic professional editorial illustration; left 40% empty for cards, right 60% illustrative subject, no synthetic documentary photograph; 添加本页具体主题及标题",
-  "prompt_version":"clean-v5.1-nonphotoreal",
+  "visual_prompt":"non-photorealistic financial editorial infographic; left 40% empty for cards, right 60% factual financial context; no invented numerical graphs or fake documentary scenes; 本页真实主题与标题",
+  "prompt_version":"clean-v5.3-finance",
   "generator":"Image Generation",
   "generation_parameters":{"aspect_ratio":"16:9"},
-  "style":"editorial_illustration",
-  "qa_profile":"yt-nonphotoreal-v2"
+  "style":"financial_editorial",
+  "qa_profile":"finance-clean-v3",
+  "visual_plan":{"format":"news_context","question":"本页究竟发生了什么？","hero_fact":"本页真实核心事实","render_method":"imagegen_only","chart":null}
 }
 ```
 
+经来源核验并具备充分实测数值，才允许将 style 设为 financial_chart、format 设为 earnings_comparison、render_method 设为 verified_chart_overlay，同时提供 chart：
+
+```json
+"chart":{
+  "kind":"bar", "title":"季度营收比较", "unit":"亿美元",
+  "labels":["2025 Q3","2026 Q3"], "values":[10.4,14.7],
+  "source_label":"公司投资者关系公告（示例）",
+  "source_url":"https://example.com/investors/earnings", "as_of":"2026-10-30"
+}
+```
+
+注意上面 10.4／14.7 仅为 schema 演示，**绝不能直接当作真实营收用**；实际制作必须替换成经核对的真实数值、来源与日期。来源与原稿对不上时停止画量化图，改用合格的非定量叙事视觉选型，不得冒填审计结果。
+
+每张图单独调用 Image Generation 制作底图。对 verified_chart_overlay：
+
+```bash
+python scripts/finance_chart_overlay.py --spec spec.json --base WORKDIR/clean-001-base.png --output WORKDIR/clean-001.png --receipt OUTSIDE_ZIP/render-clean-001.json
+python scripts/v5_producer.py cache-put --cache CACHE_DIR --spec spec.json --image WORKDIR/clean-001.png --render-receipt OUTSIDE_ZIP/render-clean-001.json --qa-approved
+```
+
+只把最终 clean-001.png 放进 ZIP，底图、render receipt、spec 和来源证据均留在 ZIP 外。news_context/industrial_chain 等非量化模式仍用纯 ImageGen，但必须遵守 finance-clean-v3 的选型和 QA。**不要**用未验证的数字图冒充已渲染核验。
 `thumbnail.png` 应使用**不同于 Clean** 的独立 `spec.json`，例如：
 
 ```json
@@ -188,7 +213,7 @@ python scripts/v5_producer.py package WORKDIR --qa-report qa-report.json --outpu
 {
   "source_sha256":"必须填原稿实际SHA256",
   "images":{
-    "clean-001.png":{"sha256":"图片实际SHA256","title_ok":true,"composition_ok":true,"topic_ok":true,"science_ok":true,"non_photorealistic_ok":true,"no_fake_documentary_ok":true},
+    "clean-001.png":{"sha256":"图片实际SHA256","title_ok":true,"composition_ok":true,"topic_ok":true,"science_ok":true,"non_photorealistic_ok":true,"no_fake_documentary_ok":true,"financial_visual_selection_ok":true,"verified_figures_ok":true,"chart_geometry_ok":true,"legibility_ok":true,"no_generic_ai_art_ok":true},
     "thumbnail.png":{"sha256":"封面实际SHA256","title_ok":true,"composition_ok":true,"topic_ok":true,"science_ok":true,"real_person_portrait_ok":true,"identity_accuracy_ok":true,"portrait_relevance_ok":true,"photographic_quality_ok":true,"no_fake_documentary_ok":true}
   },
   "cards":{
@@ -206,7 +231,7 @@ python scripts/v5_producer.py package WORKDIR --qa-report qa-report.json --outpu
 
 ## 性能优化的边界
 
-- 生图**实际执行**仍需 ChatGPT Image Generation / Work；本脚本只管理预检、文字切片、复用、QA 与最终打包，**不自带**图片生成 API / Fish API、不能承诺后台排队，也不会改变 Image Generation 并发上限。
+- 生图**实际执行**仍需 ChatGPT Image Generation / Work；生产器管理预检、文字切片、复用、QA 与最终打包，数值图可由独立的 Pillow 右侧叠图工具从经验证数据渲染，**不自带**图片生成 API / Fish API、不能承诺后台排队，也不会改变 Image Generation 并发上限。
 - 已审核素材以 cache spec + 图片 SHA 双重确认；旧规格/旧 Prompt/旧 QA 策略不自动命中。单图失败不会清空别图的缓存，ZIP 根目录不夹带内部 Receipt。
 - 不为速度降低文字科学准确性，不跨 Segment 借事实；官方验证只能证明结构/程序校验通过，语义/视觉审阅不能免除。
 - ZIP 始终用原稿中文完整主标题命名，只替换 Windows 不合法字符；`scene-001`、`clean-001.png` 连续对应。Windows Studio 依旧作为最终导入者，不自动创作素材。

@@ -40,13 +40,28 @@ ASSET_SPEC_FIELDS = {
 # photographic-quality portrait of a relevant, identifiable real public figure.
 # These gates validate manifests/receipts, not image pixels: honest manual QA
 # and synthetic-content disclosure remain mandatory.
-CLEAN_IMAGE_STYLES = {'editorial_illustration', 'data_infographic', 'technical_diagram'}
-CLEAN_IMAGE_QA_PROFILE = 'yt-nonphotoreal-v2'
+# Each Clean is story-selected; chart geometry is deterministic, not ImageGen-estimated.
+CLEAN_IMAGE_STYLES = {
+    'financial_chart', 'market_chart', 'supply_chain_diagram',
+    'macro_infographic', 'financial_editorial',
+}
+CLEAN_STYLE_FOR_FORMAT = {
+    'earnings_comparison': 'financial_chart',
+    'market_trend': 'market_chart',
+    'industrial_chain': 'supply_chain_diagram',
+    'macro_policy': 'macro_infographic',
+    'news_context': 'financial_editorial',
+}
+CLEAN_IMAGE_QA_PROFILE = 'finance-clean-v3'
+CLEAN_PLAN_FORMATS = set(CLEAN_STYLE_FOR_FORMAT)
+CLEAN_RENDER_METHODS = {'imagegen_only', 'verified_chart_overlay'}
 THUMBNAIL_IMAGE_STYLE = 'photoreal_editorial_portrait'
 THUMBNAIL_IMAGE_QA_PROFILE = 'yt-editorial-portrait-v1'
 REQUIRED_CLEAN_IMAGE_CHECKS = (
     'title_ok', 'composition_ok', 'topic_ok', 'science_ok',
     'non_photorealistic_ok', 'no_fake_documentary_ok',
+    'financial_visual_selection_ok', 'verified_figures_ok',
+    'chart_geometry_ok', 'legibility_ok', 'no_generic_ai_art_ok',
 )
 REQUIRED_THUMBNAIL_IMAGE_CHECKS = (
     'title_ok', 'composition_ok', 'topic_ok', 'science_ok',
@@ -286,8 +301,61 @@ def manifest_from_cuts(narration_path, cuts_path, output):
             'scenes':len(numbered),'segments':len(segments)}
 
 
+
+def validate_financial_visual_plan(spec):
+    """Validate data/visualization intent before any ImageGen or cache use.
+
+    External-source truth requires manual review; these checks reject untraceable
+    series, made-up-looking numeric charts and mismatched production modes.
+    """
+    plan = spec['visual_plan']
+    ensure(isinstance(plan, dict) and set(plan) == {'format', 'question', 'hero_fact',
+                                                   'render_method', 'chart'},
+           'Clean visual_plan must define format/question/hero_fact/render_method/chart')
+    ensure(plan['format'] in CLEAN_PLAN_FORMATS, 'Unknown financial visual format')
+    ensure(spec['style'] == CLEAN_STYLE_FOR_FORMAT[plan['format']],
+           'Clean style and financial visual format disagree')
+    ensure(all(isinstance(plan[x], str) and plan[x].strip() for x in ('question', 'hero_fact')),
+           'Every Clean needs a specific analytical question and defensible hero fact')
+    ensure(plan['render_method'] in CLEAN_RENDER_METHODS, 'Unsupported Clean render method')
+    chart = plan['chart']
+    if plan['render_method'] == 'imagegen_only':
+        ensure(chart is None, 'Do not supply numeric chart data for an ImageGen-only illustration')
+        ensure(plan['format'] not in {'earnings_comparison', 'market_trend'},
+               'Earnings/market chart formats require verified numeric chart overlay')
+        return
+    ensure(spec['style'] in {'financial_chart', 'market_chart', 'macro_infographic'},
+           'Verified chart overlay is for factual earnings, market and macro charts')
+    ensure(isinstance(chart, dict) and set(chart) == {'kind', 'title', 'unit', 'labels', 'values',
+                                                      'source_label', 'source_url', 'as_of'},
+           'Chart requires exact kind/title/unit/labels/values/source_label/source_url/as_of')
+    ensure(chart['kind'] in {'bar', 'line'}, 'Only verified bar and line overlays are supported')
+    ensure(all(isinstance(chart[k], str) and chart[k].strip()
+               for k in ('title', 'unit', 'source_label')),
+           'Chart must include a title, unit and human-readable source')
+    ensure(isinstance(chart['source_url'], str) and
+           re.fullmatch(r'https://[^\s/]+\.[^\s/]+(?:/[^\s]*)?', chart['source_url']) is not None,
+           'Chart must cite a specific HTTPS source URL')
+    ensure(isinstance(chart['as_of'], str) and re.fullmatch(r'\d{4}-\d{2}-\d{2}', chart['as_of']) and
+           __import__('datetime').date.fromisoformat(chart['as_of']),
+           'Chart needs a real as-of calendar date')
+    labels, values = chart['labels'], chart['values']
+    ensure(isinstance(labels, list) and isinstance(values, list) and
+           len(labels) == len(values) and 2 <= len(labels) <= 12,
+           'Chart must have 2–12 matched labels and values')
+    if chart['kind'] == 'line':
+        ensure(len(labels) >= 3, 'A line chart needs at least three observations')
+    ensure(all(isinstance(x, str) and 0 < len(x.strip()) <= 28 for x in labels) and
+           len(set(labels)) == len(labels), 'Chart labels must be distinct and readable')
+    ensure(all(type(x) in (int, float) and __import__('math').isfinite(x) for x in values),
+           'Chart values must be finite real numbers, never guessed strings')
+    ensure(len(set(values)) > 1, 'Chart requires meaningful variation; use a KPI instead')
+
 def asset_key(spec):
-    ensure(isinstance(spec, dict) and set(spec) == ASSET_SPEC_FIELDS, 'Cache spec fields are incomplete or unexpected')
+    is_thumbnail = isinstance(spec, dict) and spec.get('name') == 'thumbnail.png'
+    expected_fields = ASSET_SPEC_FIELDS if is_thumbnail else ASSET_SPEC_FIELDS | {'visual_plan'}
+    ensure(isinstance(spec, dict) and set(spec) == expected_fields,
+           'Cache spec fields are incomplete or unexpected for the chosen image track')
     ensure(all(isinstance(spec[name], str) and spec[name].strip() for name in
                ('name', 'source_slice', 'scene_heading', 'visual_prompt', 'prompt_version', 'generator', 'style', 'qa_profile')),
            'Cache spec requires original slice, heading, exact prompt, style and version')
@@ -302,12 +370,14 @@ def asset_key(spec):
         ensure('photorealistic' in prompt and 'portrait' in prompt,
                'Thumbnail prompt must request a photorealistic portrait of a relevant real public figure')
     else:
-        ensure(spec['style'] in CLEAN_IMAGE_STYLES,
-               'Clean images must use editorial_illustration, data_infographic or technical_diagram')
+        ensure(spec['style'] in CLEAN_IMAGE_STYLES, 'Unrecognized finance-focused Clean style')
         ensure(spec['qa_profile'] == CLEAN_IMAGE_QA_PROFILE,
-               'Clean images require yt-nonphotoreal-v2 QA')
-        ensure('non-photorealistic' in spec['visual_prompt'].casefold(),
-               'Clean image prompt must explicitly require non-photorealistic graphics')
+               'Clean images require finance-clean-v3 QA; old illustration cache is invalid')
+        prompt = spec['visual_prompt'].casefold()
+        ensure('non-photorealistic' in prompt and 'left 40%' in prompt and
+               'financial editorial' in prompt,
+               'Clean prompt must require non-photorealistic financial editorial visuals and left 40% cards space')
+        validate_financial_visual_plan(spec)
     return hashlib.sha256(canonical(spec)).hexdigest()
 
 
@@ -317,11 +387,24 @@ def cached_paths(cache, spec):
     return directory / 'asset.png', directory / 'receipt.json'
 
 
-def cache_put(cache, spec_path, source, approved=False):
+def cache_put(cache, spec_path, source, approved=False, render_receipt=None):
     ensure(approved, 'Cache writes require explicit completed semantic/visual QA (--qa-approved)')
     spec = load_json(spec_path)
     info = check_png(source, thumbnail=spec.get('name') == 'thumbnail.png')
     asset, receipt = cached_paths(cache, spec)
+    overlay = None
+    if spec['name'] != 'thumbnail.png' and spec['visual_plan']['render_method'] == 'verified_chart_overlay':
+        ensure(render_receipt is not None, 'Verified finance chart requires an overlay render receipt')
+        overlay = load_json(render_receipt)
+        ensure(isinstance(overlay, dict) and set(overlay) ==
+               {'spec_key', 'base_sha256', 'final_sha256', 'chart_data_sha256', 'renderer'},
+               'Incorrect overlay receipt fields')
+        ensure(overlay['spec_key'] == asset_key(spec) and
+               overlay['final_sha256'] == info['sha256'] and
+               overlay['chart_data_sha256'] == hashlib.sha256(canonical(spec['visual_plan']['chart'])).hexdigest() and
+               overlay['renderer'] == 'finance_chart_overlay-v1' and
+               re.fullmatch(r'[0-9a-f]{64}', overlay['base_sha256']) is not None,
+               'Overlay receipt does not match chart spec and final PNG')
     asset.parent.mkdir(parents=True, exist_ok=True)
     if receipt.exists():
         old = load_json(receipt)
@@ -337,7 +420,8 @@ def cache_put(cache, spec_path, source, approved=False):
         os.replace(tmp_asset, asset)
         tmp_receipt = Path(temp) / 'receipt.json'
         tmp_receipt.write_text(json.dumps({'cache_key': asset_key(spec), 'sha256': info['sha256'],
-                                           'qa_approved': True, 'spec': spec}, ensure_ascii=False, indent=2), encoding='utf-8')
+                                           'qa_approved': True, 'spec': spec,
+                                           'overlay_receipt': overlay}, ensure_ascii=False, indent=2), encoding='utf-8')
         os.replace(tmp_receipt, receipt)
     return {'ok': True, 'cache_hit': False, 'key': asset_key(spec)}
 
@@ -350,6 +434,12 @@ def cache_get(cache, spec_path, output):
     data = load_json(receipt)
     ensure(data.get('cache_key') == asset_key(spec) and data.get('qa_approved') is True and
            data.get('sha256') == sha256(asset), 'Cached image is unapproved or corrupted')
+    if spec['name'] != 'thumbnail.png' and spec['visual_plan']['render_method'] == 'verified_chart_overlay':
+        overlay = data.get('overlay_receipt')
+        ensure(isinstance(overlay, dict) and overlay.get('spec_key') == asset_key(spec) and
+               overlay.get('final_sha256') == data['sha256'] and
+               overlay.get('chart_data_sha256') == hashlib.sha256(canonical(spec['visual_plan']['chart'])).hexdigest(),
+               'Verified chart cache is missing its integrity receipt')
     check_png(asset, thumbnail=spec['name'] == 'thumbnail.png')
     output = Path(output)
     ensure(output.name == spec['name'], 'Output filename must match cache spec')
@@ -474,6 +564,7 @@ def main():
     pre = sub.add_parser('preflight'); pre.add_argument('folder')
     put = sub.add_parser('cache-put'); put.add_argument('--cache', required=True); put.add_argument('--spec', required=True)
     put.add_argument('--image', required=True); put.add_argument('--qa-approved', action='store_true')
+    put.add_argument('--render-receipt', help='Required for verified chart overlays')
     get = sub.add_parser('cache-get'); get.add_argument('--cache', required=True); get.add_argument('--spec', required=True)
     get.add_argument('--output', required=True)
     pack = sub.add_parser('package'); pack.add_argument('folder'); pack.add_argument('--qa-report', required=True)
@@ -482,7 +573,7 @@ def main():
     try:
         if args.command == 'manifest-from-cuts': result = manifest_from_cuts(args.narration, args.cuts_json, args.output)
         elif args.command == 'preflight': result = preflight(args.folder)
-        elif args.command == 'cache-put': result = cache_put(args.cache, args.spec, args.image, args.qa_approved)
+        elif args.command == 'cache-put': result = cache_put(args.cache, args.spec, args.image, args.qa_approved, args.render_receipt)
         elif args.command == 'cache-get': result = cache_get(args.cache, args.spec, args.output)
         else: result = package(args.folder, args.qa_report, args.output_dir)
         print(json.dumps(result, ensure_ascii=False))

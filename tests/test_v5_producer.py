@@ -27,9 +27,12 @@ class V5ProducerTests(unittest.TestCase):
 
     def spec(self, name='clean-001.png', content='原稿第1页'):
         spec = dict(name=name, source_slice=content, scene_heading='第一张图',
-                    visual_prompt='non-photorealistic editorial illustration; 左侧留白，右侧矢量图解', prompt_version='v5.1-nonphotoreal',
-                    generator='ImageGen', generation_parameters={'aspect_ratio': '16:9'},
-                    style='editorial_illustration', qa_profile='yt-nonphotoreal-v2')
+                    visual_prompt='non-photorealistic financial editorial infographic; left 40% empty for cards; right 60% focused',
+                    prompt_version='clean-v5.3-finance', generator='Image Generation',
+                    generation_parameters={'aspect_ratio': '16:9'},
+                    style='financial_editorial', qa_profile='finance-clean-v3',
+                    visual_plan={'format':'news_context','question':'发生了什么？','hero_fact':'真实财经新闻主题',
+                                 'render_method':'imagegen_only','chart':None})
         file = self.root / 'spec.json'
         file.write_text(json.dumps(spec, ensure_ascii=False), encoding='utf-8')
         return file
@@ -71,7 +74,9 @@ class V5ProducerTests(unittest.TestCase):
         result = {'hook_required': False, 'source_sha256': v5.sha256(folder/'original_narration.txt')}
         segments = [{'id': f's1-b{i}', 'scene_id': 'scene-001'} for i in range(1, 5)]
         report = json.loads(qa_path.read_text(encoding='utf-8'))
-        for field in ('non_photorealistic_ok', 'no_fake_documentary_ok'):
+        for field in ('non_photorealistic_ok', 'no_fake_documentary_ok',
+                      'financial_visual_selection_ok', 'verified_figures_ok',
+                      'chart_geometry_ok', 'legibility_ok', 'no_generic_ai_art_ok'):
             with self.subTest(field=field):
                 bad = json.loads(json.dumps(report))
                 bad['images']['clean-001.png'][field] = False
@@ -167,7 +172,9 @@ class V5ProducerTests(unittest.TestCase):
             'source_sha256': v5.sha256(folder/'original_narration.txt'),
             'images':{name: dict(sha256=v5.sha256(folder/name),
                                  title_ok=True,composition_ok=True,topic_ok=True,science_ok=True,
-                                 non_photorealistic_ok=True,no_fake_documentary_ok=True)
+                                 non_photorealistic_ok=True,no_fake_documentary_ok=True,
+                                 financial_visual_selection_ok=True,verified_figures_ok=True,
+                                 chart_geometry_ok=True,legibility_ok=True,no_generic_ai_art_ok=True)
                       for name in ['clean-001.png','thumbnail.png']},
             'cards':{f's1-b{i}':{'facts_ok':True,'fit_ok':True} for i in range(1,5)},
             'metadata_ok':True,'hook':None,
