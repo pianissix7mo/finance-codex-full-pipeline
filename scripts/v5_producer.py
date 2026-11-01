@@ -250,6 +250,14 @@ def preflight(folder):
     ensure(result.get('ok') is True, 'Manifest validator did not pass')
     if hook:
         ensure((folder / 'hook.mp4').is_file(), 'Independent HOOK requires hook.mp4 before generating images')
+        # Validate the supplied media BEFORE any paid image work. This probes
+        # video only; it never queries Fish or compares speech durations.
+        from pipeline.io import Blocked
+        from pipeline.visual_assets import inspect_hook
+        try:
+            inspect_hook(folder / 'hook.mp4')
+        except Blocked as exc:
+            raise GateError('Independent HOOK MP4 invalid before image generation: ' + str(exc)) from exc
     return {'ok': True, 'source_sha256': sha256(folder / 'original_narration.txt'),
             'scenes': len(scene_ids), 'segments': len(segments), 'cards': len(scene_ids) * 4,
             'hook_required': bool(hook), 'title': first_nonempty.lstrip('# ').strip()}
@@ -686,8 +694,8 @@ def validate_review(folder, review, result, image_names, segs):
         ensure(isinstance(hook, dict) and hook.get('validated') is True and
                set(hook).issubset({'validated', 'actual_audio_seconds', 'video_seconds'}),
                'HOOK QA requires validated: true; Fish audio duration is not required')
-        from pipeline.visual_assets import inspect_hook
-        inspect_hook(folder / 'hook.mp4')  # MP4 format, resolution, and decodability only
+        # The package call already ran preflight(), which fully decoded the
+        # HOOK MP4 before any images were made; avoid a redundant second pass.
     else:
         ensure(review['hook'] is None, 'No HOOK QA should be supplied without HOOK')
 
