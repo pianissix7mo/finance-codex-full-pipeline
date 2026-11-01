@@ -36,11 +36,11 @@ ASSET_SPEC_FIELDS = {
     'name', 'source_slice', 'scene_heading', 'visual_prompt',
     'prompt_version', 'generator', 'generation_parameters', 'style', 'qa_profile',
 }
-# Clean backgrounds stay clearly illustrative. Thumbnails instead need a
-# photographic-quality portrait of a relevant, identifiable real public figure.
-# These gates validate manifests/receipts, not image pixels: honest manual QA
-# and synthetic-content disclosure remain mandatory.
-# Each Clean is story-selected; chart geometry is deterministic, not ImageGen-estimated.
+# Clean visuals are chosen by subject (including sourced photos/archives).
+# Thumbnails require a photographic-quality relevant real public figure.
+# Gates validate manifests/receipts, not image pixels; honest human semantic
+# and source-rights QA, synthetic-content disclosure remain mandatory.
+# Exact numeric chart geometry is deterministic, not ImageGen-estimated.
 # Multi-subject Clean visual routing. Styles are selected by topic, not universal finance art.
 # A distinct QA profile invalidates old homogeneous finance/non-photoreal caches.
 CLEAN_STYLE_FOR_FORMAT = {
