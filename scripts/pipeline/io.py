@@ -259,13 +259,20 @@ def image_info(path):
         raise Blocked('IMAGE_UNREADABLE', 'Need a readable PNG/JPEG/WebP and Pillow', path=str(path)) from exc
 
 
-def check_image(path):
+def check_image(path, *, clean=False):
     width, height = image_info(path)
     target = 16 / 9
-    if width <= 0 or height <= 0 or abs(width / height / target - 1) > 0.04:
-        raise Blocked('IMAGE_ASPECT_RATIO', 'Image does not match required aspect ratio',
+    aspect_error = abs(width / height / target - 1) if width > 0 and height > 0 else float('inf')
+    if clean:
+        # Keep official ZIP acceptance identical to V5 producer's 5% Clean gate.
+        valid = (abs(width / 1920 - 1) <= 0.05 and
+                 abs(height / 1080 - 1) <= 0.05 and aspect_error <= 0.05)
+    else:
+        valid = width > 0 and height > 0 and aspect_error <= 0.04
+    if not valid:
+        raise Blocked('IMAGE_ASPECT_RATIO', 'Image does not match required size/aspect tolerance',
                       path=str(path), width=width, height=height,
-                      expected='16:9')
+                      expected='Clean within 5% of 1920x1080 and 16:9' if clean else '16:9')
 
 
 def resolve_file(value, base):
