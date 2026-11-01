@@ -336,8 +336,12 @@ def validate_financial_visual_plan(spec):
     ensure(isinstance(chart['source_url'], str) and
            re.fullmatch(r'https://[^\s/]+\.[^\s/]+(?:/[^\s]*)?', chart['source_url']) is not None,
            'Chart must cite a specific HTTPS source URL')
-    ensure(isinstance(chart['as_of'], str) and re.fullmatch(r'\d{4}-\d{2}-\d{2}', chart['as_of']) and
-           __import__('datetime').date.fromisoformat(chart['as_of']),
+    try:
+        parsed_date = (__import__('datetime').date.fromisoformat(chart['as_of'])
+                       if isinstance(chart['as_of'], str) else None)
+    except ValueError:
+        parsed_date = None
+    ensure(parsed_date is not None and re.fullmatch(r'\d{4}-\d{2}-\d{2}', chart['as_of']),
            'Chart needs a real as-of calendar date')
     labels, values = chart['labels'], chart['values']
     ensure(isinstance(labels, list) and isinstance(values, list) and
