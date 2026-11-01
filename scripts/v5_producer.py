@@ -128,7 +128,7 @@ def canonical(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode('utf-8')
 
 
-def check_png(path, *, thumbnail=False):
+def check_png(path, *, thumbnail=False, final_clean=False):
     from PIL import Image
     path = Path(path)
     ensure(path.is_file() and not path.is_symlink(), f'PNG missing or linked: {path}')
@@ -136,6 +136,9 @@ def check_png(path, *, thumbnail=False):
         ensure(image.format == 'PNG', f'Only PNG is accepted: {path}')
         w, h = image.size
         ensure(w > 0 and h > 0 and w * 9 == h * 16, f'PNG must be exact 16:9: {path} ({w}x{h})')
+        if final_clean:
+            ensure((w, h) == (1920, 1080),
+                   f'Final Clean must be 1920x1080 so the title/Card safe zones remain pixel-accurate: {path} ({w}x{h})')
         image.verify()
     if thumbnail:
         ensure(path.stat().st_size < 50_000_000, 'thumbnail must be strictly under 50 MB')
@@ -505,7 +508,7 @@ def normalize_clean_image(source, output):
         result = img.convert('RGB').resize((1920, 1080), Image.Resampling.LANCZOS)
         output.parent.mkdir(parents=True, exist_ok=True)
         result.save(output, format='PNG')
-    check_png(output)
+    check_png(output, final_clean=True)
     return {'ok': True, 'image': str(output), 'source_resolution': [w,h],
             'output_resolution': [1920,1080], 'cropped': False}
 
@@ -552,7 +555,8 @@ def cached_paths(cache, spec):
 def cache_put(cache, spec_path, source, approved=False, render_receipt=None):
     ensure(approved, 'Cache writes require explicit completed semantic/visual QA (--qa-approved)')
     spec = load_json(spec_path)
-    info = check_png(source, thumbnail=spec.get('name') == 'thumbnail.png')
+    info = check_png(source, thumbnail=spec.get('name') == 'thumbnail.png',
+                     final_clean=spec.get('name') != 'thumbnail.png')
     asset, receipt = cached_paths(cache, spec)
     overlay = None
     if spec['name'] != 'thumbnail.png' and spec['visual_plan']['render_method'] == 'verified_chart_overlay':
@@ -602,7 +606,8 @@ def cache_get(cache, spec_path, output):
                overlay.get('final_sha256') == data['sha256'] and
                overlay.get('chart_data_sha256') == hashlib.sha256(canonical(spec['visual_plan']['chart'])).hexdigest(),
                'Verified chart cache is missing its integrity receipt')
-    check_png(asset, thumbnail=spec['name'] == 'thumbnail.png')
+    check_png(asset, thumbnail=spec['name'] == 'thumbnail.png',
+              final_clean=spec['name'] != 'thumbnail.png')
     output = Path(output)
     ensure(output.name == spec['name'], 'Output filename must match cache spec')
     if output.exists():
@@ -680,7 +685,8 @@ def package(folder, review_path, output_dir):
     ensure(actual == expected and all((folder / n).is_file() and not (folder / n).is_symlink() for n in expected),
            f'ZIP working directory must contain only required V2 files: missing={sorted(expected-actual)}, extra={sorted(actual-expected)}')
     for name in image_names:
-        check_png(folder / name, thumbnail=name == 'thumbnail.png')
+        check_png(folder / name, thumbnail=name == 'thumbnail.png',
+                  final_clean=name != 'thumbnail.png')
     validate_metadata(folder / 'metadata.json')
     manifest = load_json(folder / 'fish_manifest.json')
     validate_review(folder, load_json(review_path), result, image_names, manifest['segments'])
