@@ -27,10 +27,10 @@ class FinanceCleanVisualTests(unittest.TestCase):
         return {
             'name':'clean-001.png','source_slice':'上市公司季度财报',
             'scene_heading':'Slide 1｜营收比较',
-            'visual_prompt':'16:9 finance chart; left 40% for cards; top title; no fabricated documentary events',
-            'prompt_version':'clean-v5.4-multigenre','generator':'Image Generation',
+            'visual_prompt':'16:9 finance chart; left 40% for cards; top title; single-line title in top 0-160px; cards y=224px; no fabricated documentary events',
+            'prompt_version':'clean-v5.5-single-line','generator':'Image Generation',
             'generation_parameters':{'aspect_ratio':'16:9'},
-            'style':'financial_chart','qa_profile':'multigenre-clean-v4',
+            'style':'financial_chart','qa_profile':'multigenre-clean-v5',
             'visual_plan':{'format':'earnings_comparison','subject':'finance','question':'增速变化？',
                            'hero_fact':'营收同比增加','render_method':method,'chart':chart,
                            'visual_language':'data_visualization','palette':'slate_teal',
