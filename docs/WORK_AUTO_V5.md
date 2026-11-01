@@ -171,7 +171,7 @@ Clean spec **每张单独规划，保留在 Final ZIP 外**。历史／政治（
   "name":"clean-001.png",
   "source_slice":"从冻结稿逐字提取的该页正文",
   "scene_heading":"Slide 1｜原稿真实完整标题",
-  "visual_prompt":"16:9 historical editorial concept; single-line title, exact full Chinese heading, centered in title safe zone x=80-1840px, top 0-160px, no wrapping; cards y=224px, keep at least 64px clear gap and left 40% empty for Cards; right 60% historical timeline; no fabricated documentary scenes or invented newspaper photos; 放入本页准确中文标题与事实",
+  "visual_prompt":"16:9 historical editorial concept; single-line title, exact full Chinese heading 原稿真实完整标题, centered in title safe zone x=80-1840px, top 0-160px, no wrapping; cards y=224px, keep at least 64px clear gap and left 40% empty for Cards; right 60% historical timeline; no fabricated documentary scenes or invented newspaper photos; 放入本页准确中文标题与事实",
   "prompt_version":"clean-v5.5-single-line",
   "generator":"Image Generation",
   "generation_parameters":{"aspect_ratio":"16:9"},
@@ -215,7 +215,7 @@ python scripts/finance_chart_overlay.py --spec PLANS/clean-001.json --base BASE/
 python scripts/v5_producer.py cache-put --cache CACHE_DIR --spec PLANS/clean-001.json --image WORKDIR/clean-001.png --render-receipt OUTSIDE_ZIP/render-clean-001.json --qa-approved
 ```
 
-`visual-plan-check` 会在生图前检查 `source_slice` 与冻结稿每页正文完整一致（标题不变但正文变更也必须拒绝），并检查每张 Clean Prompt 明确含 `single-line title`、`top 0-160px`、`cards y=224px`；生图后由独立逐图人工视觉 QA 核实实际文字是否为单行及其与 Cards 的净距。不能靠 Prompt 自称通过。`visual-plan-check` 使用 PLANS 目录内 `clean-001.json` ... `clean-NNN.json`，其 name 与冻结稿标题必须对应。只把最终 Clean PNG 打包，底图、spec、照片来源、审核记录和 render receipt 都留在 ZIP 外；`true` 仅在真实 QA 完成后填写。**单图试做只交付图片，不需要构建 Final ZIP。**
+`visual-plan-check` 会在生图前检查 `source_slice` 与冻结稿每页正文完整一致（标题不变但正文变更也必须拒绝），并检查每张 Clean Prompt **确实包含原稿本页完整标题**、`single-line title`、`x=80-1840px`、`top 0-160px`、`cards y=224px` 与 `64px`；生图后由独立逐图人工视觉 QA 核实实际文字是否为单行及其与 Cards 的净距。不能靠 Prompt 自称通过。`visual-plan-check` 使用 PLANS 目录内 `clean-001.json` ... `clean-NNN.json`，其 name 与冻结稿标题必须对应。只把最终 Clean PNG 打包，底图、spec、照片来源、审核记录和 render receipt 都留在 ZIP 外；`true` 仅在真实 QA 完成后填写。**单图试做只交付图片，不需要构建 Final ZIP。**
 
 `thumbnail.png` 应使用**不同于 Clean** 的独立 `spec.json`，例如：
 
