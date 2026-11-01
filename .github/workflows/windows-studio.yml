@@ -33,6 +33,7 @@ jobs:
         run: |
           python -m unittest discover -s tests -p test_v5_producer.py -v
           python -m unittest discover -s tests -p test_finance_clean_visuals.py -v
+          python -m unittest discover -s tests -p test_multigenre_clean_visuals.py -v
           python -m unittest discover -s tests -p test_tts_normalization.py -v
           python -m unittest discover -s tests -p test_v2_cache_regression.py -v
           python -m unittest discover -s tests -p test_v2_async_processing.py -v

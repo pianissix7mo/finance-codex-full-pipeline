@@ -41,27 +41,57 @@ ASSET_SPEC_FIELDS = {
 # These gates validate manifests/receipts, not image pixels: honest manual QA
 # and synthetic-content disclosure remain mandatory.
 # Each Clean is story-selected; chart geometry is deterministic, not ImageGen-estimated.
-CLEAN_IMAGE_STYLES = {
-    'financial_chart', 'market_chart', 'supply_chain_diagram',
-    'macro_infographic', 'financial_editorial',
-}
+# Multi-subject Clean visual routing. Styles are selected by topic, not universal finance art.
+# A distinct QA profile invalidates old homogeneous finance/non-photoreal caches.
 CLEAN_STYLE_FOR_FORMAT = {
     'earnings_comparison': 'financial_chart',
     'market_trend': 'market_chart',
     'industrial_chain': 'supply_chain_diagram',
     'macro_policy': 'macro_infographic',
-    'news_context': 'financial_editorial',
+    'financial_news': 'financial_editorial',
+    'news_context': 'news_editorial',
+    'institutional_analysis': 'institutional_editorial',
+    'geopolitical_context': 'geopolitical_editorial',
+    'historical_timeline': 'historical_editorial',
+    'historical_context': 'historical_editorial',
+    'technology_system': 'technical_explainer',
+    'social_context': 'social_editorial',
+    'science_explainer': 'scientific_diagram',
 }
-CLEAN_IMAGE_QA_PROFILE = 'finance-clean-v3'
+CLEAN_SUBJECT_FORMATS = {
+    'finance': {'earnings_comparison', 'market_trend', 'industrial_chain', 'macro_policy', 'financial_news', 'news_context'},
+    'technology': {'technology_system', 'industrial_chain', 'news_context', 'financial_news'},
+    'politics': {'institutional_analysis', 'geopolitical_context', 'historical_timeline', 'news_context'},
+    'history': {'historical_timeline', 'historical_context', 'geopolitical_context', 'institutional_analysis'},
+    'social': {'social_context', 'institutional_analysis', 'historical_context', 'news_context'},
+    'science': {'science_explainer', 'technology_system', 'news_context'},
+}
+CLEAN_IMAGE_STYLES = set(CLEAN_STYLE_FOR_FORMAT.values())
+CLEAN_IMAGE_QA_PROFILE = 'multigenre-clean-v4'
 CLEAN_PLAN_FORMATS = set(CLEAN_STYLE_FOR_FORMAT)
 CLEAN_RENDER_METHODS = {'imagegen_only', 'verified_chart_overlay'}
+CLEAN_VISUAL_LANGUAGES = {
+    'conceptual_editorial', 'data_visualization', 'technical_drawing',
+    'document_spread', 'cartography', 'typographic_evidence',
+    'verified_news_photo', 'verified_archive',
+}
+CLEAN_LAYOUTS = {
+    'right_hero', 'split_comparison', 'timeline', 'map_focus',
+    'evidence_panel', 'diagram_network', 'document_spread',
+    'data_focus', 'editorial_spread', 'institutional_focus',
+}
+# Generic shortcuts that must not recur in adjacent slides.
+REPETITIVE_MOTIFS = {
+    'gold_light_trail', 'anonymous_silhouette', 'generic_city_skyline',
+    'glowing_chip', 'generic_card_grid', 'right_collage', 'neon_grid',
+}
 THUMBNAIL_IMAGE_STYLE = 'photoreal_editorial_portrait'
 THUMBNAIL_IMAGE_QA_PROFILE = 'yt-editorial-portrait-v1'
 REQUIRED_CLEAN_IMAGE_CHECKS = (
     'title_ok', 'composition_ok', 'topic_ok', 'science_ok',
-    'non_photorealistic_ok', 'no_fake_documentary_ok',
-    'financial_visual_selection_ok', 'verified_figures_ok',
-    'chart_geometry_ok', 'legibility_ok', 'no_generic_ai_art_ok',
+    'no_fake_documentary_ok', 'subject_visual_fit_ok', 'source_provenance_ok',
+    'verified_figures_ok', 'chart_geometry_ok', 'legibility_ok',
+    'no_generic_ai_art_ok', 'cross_slide_diversity_ok',
 )
 REQUIRED_THUMBNAIL_IMAGE_CHECKS = (
     'title_ok', 'composition_ok', 'topic_ok', 'science_ok',
@@ -302,30 +332,64 @@ def manifest_from_cuts(narration_path, cuts_path, output):
 
 
 
-def validate_financial_visual_plan(spec):
-    """Validate data/visualization intent before any ImageGen or cache use.
+def validate_clean_visual_plan(spec):
+    """Check multi-subject composition, fact provenance and programmatic-chart intent.
 
-    External-source truth requires manual review; these checks reject untraceable
-    series, made-up-looking numeric charts and mismatched production modes.
+    Source rights and journalistic truth still require human source/image review.
     """
     plan = spec['visual_plan']
-    ensure(isinstance(plan, dict) and set(plan) == {'format', 'question', 'hero_fact',
-                                                   'render_method', 'chart'},
-           'Clean visual_plan must define format/question/hero_fact/render_method/chart')
-    ensure(plan['format'] in CLEAN_PLAN_FORMATS, 'Unknown financial visual format')
+    required = {'format', 'subject', 'question', 'hero_fact', 'render_method', 'chart',
+                'visual_language', 'palette', 'composition', 'motifs', 'sources'}
+    ensure(isinstance(plan, dict) and set(plan) == required,
+           'Clean visual_plan must include topic, composition, palette, motifs and sources')
+    ensure(plan['subject'] in CLEAN_SUBJECT_FORMATS,
+           'Clean subject must be finance, technology, politics, history, social or science')
+    ensure(plan['format'] in CLEAN_PLAN_FORMATS and
+           plan['format'] in CLEAN_SUBJECT_FORMATS[plan['subject']],
+           'Clean format must fit the chosen subject; finance art is not a universal default')
     ensure(spec['style'] == CLEAN_STYLE_FOR_FORMAT[plan['format']],
-           'Clean style and financial visual format disagree')
-    ensure(all(isinstance(plan[x], str) and plan[x].strip() for x in ('question', 'hero_fact')),
-           'Every Clean needs a specific analytical question and defensible hero fact')
+           'Clean style must correspond to its subject-specific visual format')
+    ensure(all(isinstance(plan[x], str) and plan[x].strip()
+               for x in ('question', 'hero_fact')),
+           'Each slide must state a specific topic-relevant question and factual hero')
     ensure(plan['render_method'] in CLEAN_RENDER_METHODS, 'Unsupported Clean render method')
+    ensure(plan['visual_language'] in CLEAN_VISUAL_LANGUAGES, 'Unsupported visual language')
+    ensure(isinstance(plan['palette'], str) and
+           re.fullmatch(r'[a-z][a-z0-9_]{2,39}', plan['palette']),
+           'Choose a descriptive snake_case palette family for visual diversity')
+    ensure(plan['composition'] in CLEAN_LAYOUTS, 'Choose one clear editorial composition')
+    motifs = plan['motifs']
+    ensure(isinstance(motifs, list) and len(motifs) <= 5 and
+           all(isinstance(x, str) and re.fullmatch(r'[a-z][a-z0-9_]{2,39}', x)
+               for x in motifs) and len(set(motifs)) == len(motifs),
+           'Motifs must be distinct short identifiers, not decorative free text')
+    sources = plan['sources']
+    ensure(isinstance(sources, list) and len(sources) <= 12,
+           'Sources must be a short list of verified rights/provenance records')
+    for source in sources:
+        ensure(isinstance(source, dict) and set(source) == {'url', 'kind', 'rights', 'description'} and
+               source['kind'] in {'photo', 'document', 'data', 'reference'} and
+               source['rights'] in {'licensed', 'public_domain', 'owned', 'permission', 'reference_only'} and
+               isinstance(source['description'], str) and source['description'].strip() and
+               isinstance(source['url'], str) and
+               re.fullmatch(r'https://[^\s/]+\.[^\s/]+(?:/[^\s]*)?', source['url']),
+               'Evidence requires HTTPS source URL, category, rights and description')
+    if plan['visual_language'] in {'verified_news_photo', 'verified_archive'}:
+        ensure(any(s['kind'] in {'photo', 'document'} and s['rights'] != 'reference_only'
+                   for s in sources),
+               'Photographic or archival Clean requires a verified legally usable photo/document')
     chart = plan['chart']
     if plan['render_method'] == 'imagegen_only':
-        ensure(chart is None, 'Do not supply numeric chart data for an ImageGen-only illustration')
+        ensure(chart is None, 'ImageGen-only images cannot include quantitative chart data')
+        ensure(plan['visual_language'] != 'data_visualization',
+               'ImageGen may not fabricate numerical chart geometry')
         ensure(plan['format'] not in {'earnings_comparison', 'market_trend'},
-               'Earnings/market chart formats require verified numeric chart overlay')
+               'Dedicated market and earnings charts require verified numeric overlay')
         return
+    ensure(plan['visual_language'] == 'data_visualization',
+           'Programmatic chart overlays must use data_visualization language')
     ensure(spec['style'] in {'financial_chart', 'market_chart', 'macro_infographic'},
-           'Verified chart overlay is for factual earnings, market and macro charts')
+           'Verified chart overlay is supported for earnings, market and macro charts')
     ensure(isinstance(chart, dict) and set(chart) == {'kind', 'title', 'unit', 'labels', 'values',
                                                       'source_label', 'source_url', 'as_of'},
            'Chart requires exact kind/title/unit/labels/values/source_label/source_url/as_of')
@@ -355,6 +419,86 @@ def validate_financial_visual_plan(spec):
            'Chart values must be finite real numbers, never guessed strings')
     ensure(len(set(values)) > 1, 'Chart requires meaningful variation; use a KPI instead')
 
+
+def visual_plan_check(spec_dir, narration_path=None):
+    """Audit the full-slide design sequence BEFORE creating any images.
+
+    Filenames are clean-001.json ...; source spec and image names must match.
+    Pixel-level appearance still needs individual and cross-page human review.
+    """
+    directory = Path(spec_dir)
+    ensure(directory.is_dir(), 'Visual specs directory missing')
+    files = sorted(directory.glob('clean-*.json'))
+    ensure(files, 'No per-slide visual specs found')
+    ensure([p.name for p in files] == [f'clean-{i:03d}.json' for i in range(1, len(files)+1)],
+           'Visual spec filenames must be continuous and ordered')
+    headings = None
+    if narration_path is not None:
+        from pipeline.io import slide_heading_number
+        lines = Path(narration_path).read_text(encoding='utf-8').splitlines()
+        headings = [line.strip() for line in lines if slide_heading_number(line) is not None]
+        ensure(len(headings) == len(files),
+               'Visual plan must match every Slide of frozen original narration')
+    previous = None
+    palettes = []
+    compositions = []
+    for i, path in enumerate(files, 1):
+        spec = load_json(path)
+        ensure(spec.get('name') == f'clean-{i:03d}.png',
+               'Visual spec image name does not match Slide order')
+        asset_key(spec)
+        if headings is not None:
+            ensure(spec['scene_heading'].strip() == headings[i-1],
+                   'Visual spec heading differs from frozen source: '+path.name)
+        current = spec['visual_plan']
+        palettes.append(current['palette'])
+        compositions.append(current['composition'])
+        if previous is not None:
+            ensure(current['palette'] != previous['palette'],
+                   'Adjacent slides reuse the same palette: '+path.name)
+            ensure(current['composition'] != previous['composition'],
+                   'Adjacent slides reuse the same composition: '+path.name)
+            shared = set(current['motifs']) & set(previous['motifs']) & REPETITIVE_MOTIFS
+            ensure(not shared,
+                   'Adjacent slides repeat generic motifs '+str(sorted(shared))+': '+path.name)
+            current_photo = {x['url'] for x in current['sources'] if x['kind'] == 'photo'}
+            previous_photo = {x['url'] for x in previous['sources'] if x['kind'] == 'photo'}
+            ensure(not (current_photo & previous_photo),
+                   'Adjacent slides repeat the same photo source: '+path.name)
+        previous = current
+    for i in range(2, len(files)):
+        ensure(len(set(palettes[i-2:i+1])) >= 2 and
+               len(set(compositions[i-2:i+1])) >= 2,
+               'Three-slide sequence has insufficient visual diversity')
+    return {'ok': True, 'scenes': len(files),
+            'subjects': sorted({load_json(p)['visual_plan']['subject'] for p in files}),
+            'visual_sequence_checked': True}
+
+
+def normalize_clean_image(source, output):
+    """Fix ImageGen's small aspect-ratio rounding ONLY, without cropping text.
+
+    Significant ratio errors imply a faulty composition and must be regenerated.
+    """
+    from PIL import Image
+    source, output = Path(source), Path(output)
+    ensure(source.is_file() and output != source and not output.exists(),
+           'Normalization requires an existing distinct input and a new output')
+    with Image.open(source) as img:
+        ensure(img.format == 'PNG', 'Source image must be PNG')
+        w, h = img.size
+        ensure(w >= 1024 and h >= 576, 'Source resolution too small for Clean')
+        actual = w / h
+        ensure(abs(actual / (16/9) - 1) <= 0.02,
+               'Aspect ratio differs by more than 2%; regenerate instead of stretching or cropping')
+        result = img.convert('RGB').resize((1920, 1080), Image.Resampling.LANCZOS)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        result.save(output, format='PNG')
+    check_png(output)
+    return {'ok': True, 'image': str(output), 'source_resolution': [w,h],
+            'output_resolution': [1920,1080], 'cropped': False}
+
+
 def asset_key(spec):
     is_thumbnail = isinstance(spec, dict) and spec.get('name') == 'thumbnail.png'
     expected_fields = ASSET_SPEC_FIELDS if is_thumbnail else ASSET_SPEC_FIELDS | {'visual_plan'}
@@ -374,14 +518,14 @@ def asset_key(spec):
         ensure('photorealistic' in prompt and 'portrait' in prompt,
                'Thumbnail prompt must request a photorealistic portrait of a relevant real public figure')
     else:
-        ensure(spec['style'] in CLEAN_IMAGE_STYLES, 'Unrecognized finance-focused Clean style')
+        ensure(spec['style'] in CLEAN_IMAGE_STYLES, 'Unrecognized subject-based Clean style')
         ensure(spec['qa_profile'] == CLEAN_IMAGE_QA_PROFILE,
-               'Clean images require finance-clean-v3 QA; old illustration cache is invalid')
+               'Clean images require multigenre-clean-v4 QA; old finance templates are invalid')
         prompt = spec['visual_prompt'].casefold()
-        ensure('non-photorealistic' in prompt and 'left 40%' in prompt and
-               'financial editorial' in prompt,
-               'Clean prompt must require non-photorealistic financial editorial visuals and left 40% cards space')
-        validate_financial_visual_plan(spec)
+        ensure('left 40%' in prompt and '16:9' in prompt and 'title' in prompt and
+               'no fabricated documentary' in prompt,
+               'Clean prompt must protect left 40%, 16:9, top title and factual documentary integrity')
+        validate_clean_visual_plan(spec)
     return hashlib.sha256(canonical(spec)).hexdigest()
 
 
@@ -571,6 +715,10 @@ def main():
     put.add_argument('--render-receipt', help='Required for verified chart overlays')
     get = sub.add_parser('cache-get'); get.add_argument('--cache', required=True); get.add_argument('--spec', required=True)
     get.add_argument('--output', required=True)
+    vp = sub.add_parser('visual-plan-check'); vp.add_argument('--spec-dir', required=True)
+    vp.add_argument('--narration', required=True, help='Frozen original narration')
+    norm = sub.add_parser('normalize-clean'); norm.add_argument('--input', required=True)
+    norm.add_argument('--output', required=True)
     pack = sub.add_parser('package'); pack.add_argument('folder'); pack.add_argument('--qa-report', required=True)
     pack.add_argument('--output-dir', required=True)
     args = parser.parse_args()
@@ -579,6 +727,8 @@ def main():
         elif args.command == 'preflight': result = preflight(args.folder)
         elif args.command == 'cache-put': result = cache_put(args.cache, args.spec, args.image, args.qa_approved, args.render_receipt)
         elif args.command == 'cache-get': result = cache_get(args.cache, args.spec, args.output)
+        elif args.command == 'visual-plan-check': result = visual_plan_check(args.spec_dir, args.narration)
+        elif args.command == 'normalize-clean': result = normalize_clean_image(args.input, args.output)
         else: result = package(args.folder, args.qa_report, args.output_dir)
         print(json.dumps(result, ensure_ascii=False))
     except (ValueError, OSError, TimeoutError) as exc:

@@ -27,12 +27,14 @@ class FinanceCleanVisualTests(unittest.TestCase):
         return {
             'name':'clean-001.png','source_slice':'上市公司季度财报',
             'scene_heading':'Slide 1｜营收比较',
-            'visual_prompt':'non-photorealistic financial editorial; left 40% for cards; right 60% data plot',
-            'prompt_version':'clean-v5.3-finance','generator':'Image Generation',
+            'visual_prompt':'16:9 finance chart; left 40% for cards; top title; no fabricated documentary events',
+            'prompt_version':'clean-v5.4-multigenre','generator':'Image Generation',
             'generation_parameters':{'aspect_ratio':'16:9'},
-            'style':'financial_chart','qa_profile':'finance-clean-v3',
-            'visual_plan':{'format':'earnings_comparison','question':'增速变化？',
-                           'hero_fact':'营收同比增加','render_method':method,'chart':chart}
+            'style':'financial_chart','qa_profile':'multigenre-clean-v4',
+            'visual_plan':{'format':'earnings_comparison','subject':'finance','question':'增速变化？',
+                           'hero_fact':'营收同比增加','render_method':method,'chart':chart,
+                           'visual_language':'data_visualization','palette':'slate_teal',
+                           'composition':'data_focus','motifs':['earnings_bars'],'sources':[]}
         }
 
     def test_real_data_required_for_chart(self):
