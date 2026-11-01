@@ -74,6 +74,7 @@ class MultiGenreTests(unittest.TestCase):
     def test_source_rights_and_old_qa_block(self):
         spec=self.spec(1,'history','historical_context','historical_editorial',
                        'warm_archival','document_spread')
+        spec['visual_plan']['visual_language']='verified_archive'
         with self.assertRaises(v5.GateError): v5.asset_key(spec)
         spec['visual_plan']['sources']=[{'url':'https://example.org/archive/1','kind':'photo',
                                          'rights':'public_domain','description':'Verified archive photo'}]
