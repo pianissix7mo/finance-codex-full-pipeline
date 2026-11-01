@@ -168,14 +168,19 @@ class V5ProducerTests(unittest.TestCase):
         (folder/'fish_manifest.json').write_text(json.dumps({'segments':[
             {'id':f's1-b{i}','scene_id':'scene-001'} for i in range(1,5)
         ]}),encoding='utf-8')
+        common = dict(title_ok=True, composition_ok=True, topic_ok=True, science_ok=True,
+                      no_fake_documentary_ok=True)
         qa = {
             'source_sha256': v5.sha256(folder/'original_narration.txt'),
-            'images':{name: dict(sha256=v5.sha256(folder/name),
-                                 title_ok=True,composition_ok=True,topic_ok=True,science_ok=True,
-                                 non_photorealistic_ok=True,no_fake_documentary_ok=True,
-                                 financial_visual_selection_ok=True,verified_figures_ok=True,
-                                 chart_geometry_ok=True,legibility_ok=True,no_generic_ai_art_ok=True)
-                      for name in ['clean-001.png','thumbnail.png']},
+            'images':{
+                'clean-001.png':dict(sha256=v5.sha256(folder/'clean-001.png'),**common,
+                                    non_photorealistic_ok=True,financial_visual_selection_ok=True,
+                                    verified_figures_ok=True,chart_geometry_ok=True,
+                                    legibility_ok=True,no_generic_ai_art_ok=True),
+                'thumbnail.png':dict(sha256=v5.sha256(folder/'thumbnail.png'),**common,
+                                     real_person_portrait_ok=True,identity_accuracy_ok=True,
+                                     portrait_relevance_ok=True,photographic_quality_ok=True),
+            },
             'cards':{f's1-b{i}':{'facts_ok':True,'fit_ok':True} for i in range(1,5)},
             'metadata_ok':True,'hook':None,
         }
