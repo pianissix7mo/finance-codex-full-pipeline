@@ -1,7 +1,7 @@
 """Style 3 image-only hybrid rendering with original Remotion subtitle pixels.
 
-Chromium samples only frames where subtitle text changes; FFmpeg continuously
-performs the original 1.00x-1.06x center zoom and assembles exact 30fps video.
+Chromium samples only frames where subtitle text changes; FFmpeg performs
+fractional-pixel 1.00x-1.06x center zoom and assembles exact 30fps video.
 On any unsupported asset or failure, rendering.py runs full Remotion instead.
 """
 import json
@@ -102,8 +102,37 @@ def _validate_caption_plates(paths, frames, captions):
                 raise ValueError("Caption visibility differs from Remotion")
             
 
+def _scene_zoom_filter(index, frames, width=WIDTH, height=HEIGHT):
+    """Smooth 6% center zoom using fractional-pixel sampling, not zoompan.
+
+    zoompan rounds its crop origin to integer/chroma-aligned pixels, making a
+    slow zoom visibly hold and then jump. Perspective interpolates a fractional
+    source rectangle on every output frame. The repeated still gets an exact
+    30fps time base before the per-frame transform.
+    """
+    if type(frames) is not int or frames < 1:
+        raise ValueError("Invalid slideshow scene duration")
+    zoom = f"(1+0.06*on/{max(1, frames - 1)})"
+    left = f"W/2*(1-1/{zoom})"
+    top = f"H/2*(1-1/{zoom})"
+    return (
+        f"[{index}:v]scale={width}:{height}:"
+        "force_original_aspect_ratio=increase:flags=lanczos,"
+        f"crop={width}:{height},setsar=1,"
+        f"loop=loop={frames - 1}:size=1:start=0,"
+        f"settb=1/{FPS},setpts=N,fps={FPS},"
+        "perspective="
+        f"x0='{left}':y0='{top}':"
+        f"x1='W-({left})':y1='{top}':"
+        f"x2='{left}':y2='H-({top})':"
+        f"x3='W-({left})':y3='H-({top})':"
+        "sense=source:eval=frame:interpolation=linear,"
+        f"trim=end_frame={frames},setpts=PTS-STARTPTS,format=yuv420p[s{index}]"
+    )
+
+
 def _encode(ctx, props, images, concat, dest, use_gpu):
-    """FFmpeg zoompan reconstructs every frame, preserving smooth motion."""
+    """FFmpeg resamples every zoom frame at fractional pixel positions."""
     root = Path(ctx["root"])
     audio = _media_file(root, props.get("audio"), audio=True)
     if props.get("audioStartFrame", 0) != 0:
@@ -117,17 +146,8 @@ def _encode(ctx, props, images, concat, dest, use_gpu):
         cmd.extend(["-i", str(path)])
     cmd.extend(["-f", "concat", "-safe", "0", "-i", str(concat)])
     cmd.extend(["-i", str(audio)])
-    filters = []
-    for idx, scene in enumerate(props["scenes"]):
-        n = scene["durationInFrames"]
-        filters.append(
-            f"[{idx}:v]scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=increase:flags=lanczos,"
-            f"crop={WIDTH}:{HEIGHT},setsar=1,"
-            f"zoompan=z='1+0.06*on/{max(1,n-1)}':"
-            f"x='(iw-iw/zoom)/2':y='(ih-ih/zoom)/2':"
-            f"d={n}:s={WIDTH}x{HEIGHT}:fps={FPS},"
-            f"trim=end_frame={n},setpts=PTS-STARTPTS,format=yuv420p[s{idx}]"
-        )
+    filters = [_scene_zoom_filter(idx, scene["durationInFrames"])
+               for idx, scene in enumerate(props["scenes"])]
     filters.append("".join(f"[s{i}]" for i in range(count)) +
                    f"concat=n={count}:v=1:a=0[background]")
     filters.append(f"[{count}:v]fps={FPS},format=rgba[caption]")

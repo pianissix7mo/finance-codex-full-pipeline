@@ -442,7 +442,7 @@ const SlideshowVisual: React.FC<{scene: Scene}> = ({scene}) => {
   return <AbsoluteFill style={{backgroundColor:'#000', overflow:'hidden'}}>
     <Img src={staticFile(scene.background)} style={{
       width:'100%', height:'100%', objectFit:'cover',
-      transform:`scale(${(1+0.06*progress).toFixed(5)})`,
+      transform:`scale(${1 + 0.06 * progress})`,
       transformOrigin:'center center',
     }} />
   </AbsoluteFill>;
