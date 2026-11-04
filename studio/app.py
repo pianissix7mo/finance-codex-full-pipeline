@@ -15,6 +15,13 @@ from .store import Profiles, Vault
 from .schedule import evenly_spaced_publish_times
 from .engine import Engine, data_directory
 
+# One source of truth for new-job theme labels and stable persisted IDs.
+VISUAL_STYLE_LABEL_TO_ID = {
+    '图片+视频（中英）': 'style3',
+    '数学板书': 'style4',
+}
+
+
 class App:
     def __init__(self, root, directory=None, vault=None):
         from .theme import configure, COLORS
@@ -61,7 +68,7 @@ class App:
         # Keep the user's CURRENT channel selection, not the last uploaded channel.
         self.channel.bind('<<ComboboxSelected>>',lambda e:self.remember_channel())
         self.visual_theme=self.selector(slots[2],0,'视频视觉风格')
-        self.visual_theme['values']=['图片+视频（中英）','数学板书']
+        self.visual_theme['values']=list(VISUAL_STYLE_LABEL_TO_ID)
         saved_theme=self.profiles.data['last'].get('visual_theme')
         # Retired styles are never selected for new jobs. Frozen jobs retain their own theme.
         self.visual_theme.set('数学板书' if saved_theme == 'style4' else '图片+视频（中英）')
@@ -498,7 +505,7 @@ class App:
         fish=self.selection('fish',self.account);channel=self.selection('channels',self.channel)
         # Auto is a bounded starting point, not a benchmark result for the user's machine.
         count=min(8,max(1,(os.cpu_count() or 4)//2)) if self.concurrency.get()=='Auto' else int(self.concurrency.get())
-        visual_theme={'图片+视频（中英）':'style3','数学板书':'style4'}.get(self.visual_theme.get())
+        visual_theme=VISUAL_STYLE_LABEL_TO_ID.get(self.visual_theme.get())
         if visual_theme is None:raise ValueError('请选择有效的视频视觉风格。')
         if not fish.get('reference'):raise ValueError('此 Fish 配置缺少声音 Reference ID，请在管理中补齐。')
         return copy.deepcopy({'fish':fish,'voice':{'reference':fish.get('reference','')},'channel':channel,'gpu':self.gpu_mode.get(),'visual_theme':visual_theme,'concurrency':count})
@@ -512,7 +519,7 @@ class App:
     def validate_zip(self):
         paths=[t['zip'] for t in self.task_queue.tasks if t['status']=='queued']
         # Read Tk widgets only on the GUI thread, never from the validation worker.
-        theme={'图片+视频（中英）':'style3','数学板书':'style4'}.get(self.visual_theme.get())
+        theme=VISUAL_STYLE_LABEL_TO_ID.get(self.visual_theme.get())
         if theme is None:
             messagebox.showerror('风格','请选择有效的视频视觉风格。',parent=self.root)
             return
