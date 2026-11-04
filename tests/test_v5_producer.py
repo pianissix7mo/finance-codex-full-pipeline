@@ -287,9 +287,11 @@ class V5ProducerTests(unittest.TestCase):
         report['hook'] = {'validated': True}
         result = {'hook_required': True, 'source_sha256': v5.sha256(folder/'original_narration.txt')}
         segments = [{'id': f's1-b{i}', 'scene_id': 'scene-001'} for i in range(1, 5)]
-        with mock.patch('pipeline.visual_assets.inspect_hook', return_value={'duration': 2.0}) as inspector:
+        # Preflight has already decoded the HOOK MP4. Do not re-probe it
+        # during the QA review, and do not gate ZIP delivery on Fish duration.
+        with mock.patch('pipeline.visual_assets.inspect_hook') as inspector:
             v5.validate_review(folder, report, result, ['clean-001.png', 'thumbnail.png'], segments)
-        inspector.assert_called_once_with(folder/'hook.mp4')
+        inspector.assert_not_called()
 
         # Legacy reports remain importable even when old durations differ wildly:
         # the producer must not compare those values or request Fish audio.
@@ -297,15 +299,17 @@ class V5ProducerTests(unittest.TestCase):
         with mock.patch('pipeline.visual_assets.inspect_hook', return_value={'duration': 2.0}):
             v5.validate_review(folder, report, result, ['clean-001.png', 'thumbnail.png'], segments)
 
-    def test_hook_mp4_inspection_is_still_required(self):
+    def test_hook_review_rejects_unvalidated_qa(self):
+        # Actual HOOK media inspection is a preflight requirement, tested by
+        # test_hook_speech_survives_manifest_and_preflight. The review gate
+        # independently requires an affirmative QA result.
         folder, qa_path = self.make_package()
         report = json.loads(qa_path.read_text(encoding='utf-8'))
-        report['hook'] = {'validated': True}
+        report['hook'] = {'validated': False}
         result = {'hook_required': True, 'source_sha256': v5.sha256(folder/'original_narration.txt')}
         segments = [{'id': f's1-b{i}', 'scene_id': 'scene-001'} for i in range(1, 5)]
-        with mock.patch('pipeline.visual_assets.inspect_hook', side_effect=v5.GateError('invalid MP4')):
-            with self.assertRaisesRegex(v5.GateError, 'invalid MP4'):
-                v5.validate_review(folder, report, result, ['clean-001.png', 'thumbnail.png'], segments)
+        with self.assertRaisesRegex(v5.GateError, 'HOOK QA requires validated'):
+            v5.validate_review(folder, report, result, ['clean-001.png', 'thumbnail.png'], segments)
 
     def test_semantic_gate_rejects_changed_asset(self):
         folder,qa_path=self.make_package()
