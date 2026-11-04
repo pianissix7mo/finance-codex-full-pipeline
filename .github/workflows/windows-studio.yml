@@ -1,9 +1,7 @@
 name: Finance Video Studio Windows local-test build
 on:
   push:
-    branches: [main, 'feature/multichannel-science-themes-20261010', 'feature/math-board-style4-20261023', 'feature/style3-fish-only-two-styles-20261104']
-  pull_request:
-    branches: [main]
+    branches: [main, 'feature/multichannel-science-themes-20261010', 'feature/math-board-style4-20261023']
   workflow_dispatch:
 env:
   PYTHONUTF8: '1'
