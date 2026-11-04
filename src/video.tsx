@@ -423,7 +423,9 @@ const SlideshowVisual: React.FC<{scene: Scene}> = ({scene}) => {
   if (scene.layoutFamily !== 'slideshow') throw new Error('SLIDESHOW_LAYOUT_FAMILY');
   if (scene.mediaType === 'video') {
     const playing = Math.min(scene.durationInFrames, Math.max(1, scene.videoFrames ?? 1));
-    if (!scene.freezeImage) throw new Error('SLIDESHOW_FREEZE_MISSING');
+    if (playing < scene.durationInFrames && !scene.freezeImage) {
+      throw new Error('SLIDESHOW_FREEZE_MISSING');
+    }
     return (
       <AbsoluteFill style={{backgroundColor:'#000'}}>
         <Sequence from={0} durationInFrames={playing}>
