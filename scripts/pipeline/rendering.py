@@ -71,6 +71,7 @@ def _extend_hook_last_frame(source_hook, target, required_frames):
 
 def prepare_slideshow_remotion(ctx):
     """Create one image/video-only Remotion scene per Chinese or English Fish segment."""
+    from .slideshow import playable_video_frames
     timing = read_json(ctx['job']/'final-timing.json')
     plates = read_json(ctx['job']/'backgrounds.json')
     segments = timing['segments']
@@ -99,9 +100,11 @@ def prepare_slideshow_remotion(ctx):
             'mediaType':plate['media_type'],
         }
         if plate['media_type'] == 'video':
-            source_frames = max(1,math.floor(float(plate['media_duration'])*30)-1)
-            entry['videoFrames'] = min(scene_frames,source_frames)
-            entry['freezeImage'] = plate['freeze']
+            entry['videoFrames'] = playable_video_frames(plate['media_duration'], scene_frames)
+            if entry['videoFrames'] < scene_frames:
+                if not plate.get('freeze'):
+                    raise Blocked('SLIDESHOW_LAST_FRAME', '短 MP4 缺少冻结末帧')
+                entry['freezeImage'] = plate['freeze']
         scenes.append(entry)
         captions.append({
             'text':str(seg['display_text']),
