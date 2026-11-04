@@ -198,7 +198,7 @@ def load_slideshow_input(folder, root, validation_dir):
     # Run the original, strict Fish validator before any paid request. This
     # catches modified narration, misplaced tags and invalid numeric speech.
     try:
-        receipt = json.loads(script(root, 'validate_manifest.py', manifest_path))
+        receipt = json.loads(script(Path(root), 'validate_manifest.py', manifest_path))
     except (Blocked, ValueError) as exc:
         raise Blocked('SLIDESHOW_FISH_VALIDATION',
                       '图片+视频 Fish 原稿、情绪标签或读音替换未通过验证') from exc
