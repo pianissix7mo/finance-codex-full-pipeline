@@ -10,13 +10,15 @@ Windows 10 / Windows 11 x64 本地 Long-only 视频批量制作工具。`main` �
 
 点击开始会调用收费 Fish Audio 并上传 YouTube。普通停止只阻止后续未启动任务；紧急清空在二次确认、所有相关进程退出后清除缓存和整个队列，保留原始 ZIP、授权、YouTube 视频和 `E:\FinanceVideo` 正式 MP4。清空防重回执后重新制作可能再次收费或重复上传。首次制作失败时，仅在没有不确定 Fish 请求或 YouTube 上传痕迹的条件下，清理该视频生成缓存并从头制作一次（最多两次完整执行）；第二次失败即停止，保留原始 ZIP、已选频道与预约时间。外部结果不确定的任务不自动重放，GUI 不提供手动 Resume；已确认上传的 Processing 在重启后仅继续只读核对。
 
+- [当前 Style 3 制作与交付标准 V6](docs/WORK_AUTO_V6.md)
+- [Style 3 输入 ZIP V6 Skill](skills/style3-input-zip-v6/SKILL.md)
 - [中文使用说明](docs/使用说明.md)
 - [历史 V5 四卡生产标准（仅限旧 Style 1/2）](docs/WORK_AUTO_V5.md)
 - [2026-10-11 历史架构审计（非现行生产标准）](docs/V2_AUDIT_AND_TESTS.md)
-- [两种视频视觉风格](docs/MULTICHANNEL_SCIENCE_PREVIEW.md)
+- [历史双卡片视觉风格说明（非现行 Style 3/4）](docs/MULTICHANNEL_SCIENCE_PREVIEW.md)
 - [历史静态审查记录](docs/PIPELINE_STATIC_AUDIT_2026-10-09.md)
 
-2026-10-11 审计记录反映当时状态，不代表当前 `main` 的构建或测试结果。最新构建与自动化测试状态以 GitHub Actions 的 `main` 工作流为准。当前 Style 3/4 素材制作及 ZIP 交付遵循 `docs/使用说明.md` 与源码校验器；`docs/WORK_AUTO_V5.md` 只作为冻结四卡任务的历史参考，不能指导新 Style 3/4 ZIP。
+2026-10-11 审计记录反映当时状态，不代表当前 `main` 的构建或测试结果。最新构建与自动化测试状态以 GitHub Actions 的 `main` 工作流为准。新 Style 3（非数学）素材生产与 ZIP 交付遵循 `docs/WORK_AUTO_V6.md`、`skills/style3-input-zip-v6/SKILL.md`，输入契约以 `docs/使用说明.md` 与实际源码校验器为准。数学 Style 4 单独遵循自身规则，不适用 V6；`docs/WORK_AUTO_V5.md` 只作为冻结四卡任务的历史参考。
 
 Style 3 bilingual (Chinese/English) image-only slideshows use a caption-sampled FFmpeg hybrid path: the same 6% full-frame push-in, original Remotion subtitle pixels and Fish timing, with full Remotion fallback for MP4 slides or failed hybrid QA/encoding. Short MP4 clips extract a final hold frame only when the voice runs longer than the clip. Set FINANCE_STYLE3_HYBRID=0 for a baseline comparison. The Windows desktop launcher holds a process-scoped SystemRequired/ExecutionRequired power request throughout its UI lifetime (including idle queue and Processing), without requesting DisplayRequired: the monitor may power off, and explicit user-initiated sleep/shutdown or critical-battery hibernate is not overridden.
 
