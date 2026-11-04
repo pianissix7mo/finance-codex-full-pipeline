@@ -432,7 +432,7 @@ const SlideshowVisual: React.FC<{scene: Scene}> = ({scene}) => {
           <OffthreadVideo src={staticFile(scene.background)} muted
             style={{width:'100%',height:'100%',objectFit:'cover'}} />
         </Sequence>
-        {playing < scene.durationInFrames && <Sequence from={playing}
+        {playing < scene.durationInFrames && scene.freezeImage && <Sequence from={playing}
           durationInFrames={scene.durationInFrames - playing}>
           <Img src={staticFile(scene.freezeImage)}
             style={{width:'100%',height:'100%',objectFit:'cover'}} />
