@@ -1,5 +1,6 @@
 """Deterministic media operations for the local V2 controller."""
 import json
+import math
 from pathlib import Path
 import shutil
 from concurrent.futures import ThreadPoolExecutor
@@ -32,8 +33,24 @@ def bind_slideshow(ctx):
     OffthreadVideo(muted). Source hashes are checked before every copy.
     """
     import subprocess
+    from .slideshow import playable_video_frames
+
+    # Stage 5 has already frozen the Fish timings. Only short MP4 clips
+    # need an extracted hold frame; long clips will be trimmed directly.
+    timing = read_json(ctx['job'] / 'final-timing.json')
+    scenes = ctx['input']['scenes']
+    segments = timing['segments']
+    if len(scenes) != len(segments) or any(
+        scene['id'] != segment.get('scene_id') for scene, segment in zip(scenes, segments)
+    ):
+        raise Blocked('SLIDESHOW_TIMING', '图片素材与 Fish 时间轴不一致')
+    starts = [0] + [round(seg['final_start'] * 30) for seg in segments[1:]]
+    ends = starts[1:] + [math.ceil(float(timing['final_duration']) * 30)]
     plates, outputs = [], []
-    for scene in ctx['input']['scenes']:
+    for scene, start, end in zip(scenes, starts, ends):
+        scene_frames = end - start
+        if scene_frames <= 0:
+            raise Blocked('SLIDESHOW_TIMING', '图片素材配音不足一帧')
         source = Path(scene['path'])
         if digest(source) != scene['sha256']:
             raise Blocked('SLIDESHOW_STALE', '图片类素材在输入验证后发生变化')
@@ -46,7 +63,8 @@ def bind_slideshow(ctx):
             'media_type':scene['media_type'],
             'media_duration':scene['media_duration'],
         }
-        if scene['media_type'] == 'video':
+        if (scene['media_type'] == 'video'
+                and playable_video_frames(scene['media_duration'], scene_frames) < scene_frames):
             frame = ctx['public'] / (scene['id'] + '-last.jpg')
             # Seek near the file's end, reverse only the short remaining tail,
             # and save the last decodable frame (no looping or slowed playback).
