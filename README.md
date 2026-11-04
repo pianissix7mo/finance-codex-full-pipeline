@@ -18,7 +18,7 @@ Windows 10 / Windows 11 x64 本地 Long-only 视频批量制作工具。`main` �
 - [历史双卡片视觉风格说明（非现行 Style 3/4）](docs/MULTICHANNEL_SCIENCE_PREVIEW.md)
 - [历史静态审查记录](docs/PIPELINE_STATIC_AUDIT_2026-10-09.md)
 
-2026-10-11 审计记录反映当时状态，不代表当前 `main` 的构建或测试结果。最新构建与自动化测试状态以 GitHub Actions 的 `main` 工作流为准。新 Style 3（非数学）素材生产与 ZIP 交付遵循 `docs/WORK_AUTO_V6.md`、`skills/style3-input-zip-v6/SKILL.md`，输入契约以 `docs/使用说明.md` 与实际源码校验器为准。数学 Style 4 单独遵循自身规则，不适用 V6；`docs/WORK_AUTO_V5.md` 只作为冻结四卡任务的历史参考。
+2026-10-11 审计记录反映当时状态，不代表当前 `main` 的构建或测试结果。最新构建与自动化测试状态以 GitHub Actions 的 `main` 工作流为准。新 Style 3（非数学）素材生产与 ZIP 交付遵循 `docs/WORK_AUTO_V6.md`、`skills/style3-input-zip-v6/SKILL.md`：**用户只需提供完整口播稿，制作方默认调用 Image Generation 生成未提供的每页图片和封面，并自行编写 metadata.json、打包验证 ZIP；EXE 自动完成每页一段 Fish、TTS、时长绑定和渲染。** 用户已提供对应页的图片/视频则优先使用。输入契约以 `docs/使用说明.md` 与实际源码校验器为准。数学 Style 4 单独遵循自身规则，不适用 V6；`docs/WORK_AUTO_V5.md` 只作为冻结四卡任务的历史参考。
 
 Style 3 bilingual (Chinese/English) image-only slideshows use a caption-sampled FFmpeg hybrid path: the same 6% full-frame push-in, original Remotion subtitle pixels and Fish timing, with full Remotion fallback for MP4 slides or failed hybrid QA/encoding. Short MP4 clips extract a final hold frame only when the voice runs longer than the clip. Set FINANCE_STYLE3_HYBRID=0 for a baseline comparison. The Windows desktop launcher holds a process-scoped SystemRequired/ExecutionRequired power request throughout its UI lifetime (including idle queue and Processing), without requesting DisplayRequired: the monitor may power off, and explicit user-initiated sleep/shutdown or critical-battery hibernate is not overridden.
 
