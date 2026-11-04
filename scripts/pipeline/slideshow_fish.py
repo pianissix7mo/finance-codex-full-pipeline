@@ -14,10 +14,11 @@ from validate_manifest import (
 from .io import Blocked, read_json
 
 
-def load_slide_pronunciations(folder, slide_count):
-    """Optional user-authored overrides; no hand-built Fish manifest needed."""
-    files = [p for p in folder.rglob("*") if p.is_file()
-             and p.name.casefold() == "fish_pronunciation.json"]
+def load_slide_pronunciations(folder, slide_count, *, files=None):
+    """Optional overrides; a supplied ZIP file inventory avoids redundant scans."""
+    if files is None:
+        files = [p for p in folder.rglob("*") if p.is_file()]
+    files = [p for p in files if p.name.casefold() == "fish_pronunciation.json"]
     if len(files) > 1:
         raise Blocked("SLIDESHOW_PRONUNCIATION", "fish_pronunciation.json 只能有一个")
     if not files:
