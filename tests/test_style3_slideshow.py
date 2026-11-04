@@ -194,12 +194,6 @@ class SlideshowContractTests(unittest.TestCase):
             # The production renderer resolves media relative to ROOT/public.
             # A fixture context can use base/public with base as the root.
             ctx={'input':inputs,'root':base,'job':job,'public':public}
-            outputs=bind_slideshow(ctx)
-            self.assertTrue(all(Path(p).is_file() for p in outputs))
-            plates=read_json(job/'backgrounds.json')
-            self.assertEqual(plates[0]['media_type'],'video')
-            self.assertTrue((base/'public'/plates[0]['freeze']).is_file())
-            self.assertEqual(plates[1]['media_type'],'image')
             write_json(job/'final-timing.json', {
                 'final_duration':5.0,
                 'segments':[
@@ -211,6 +205,13 @@ class SlideshowContractTests(unittest.TestCase):
                      'final_start':2.0,'final_end':5.0},
                 ],
             })
+            outputs=bind_slideshow(ctx)
+            self.assertTrue(all(Path(p).is_file() for p in outputs))
+            plates=read_json(job/'backgrounds.json')
+            self.assertEqual(plates[0]['media_type'],'video')
+            self.assertTrue((base/'public'/plates[0]['freeze']).is_file())
+            self.assertEqual(plates[1]['media_type'],'image')
+
             props_path=prepare_remotion(ctx)[0]
             props=read_json(props_path)
             self.assertEqual(props['visualTheme'],'style3')
@@ -224,6 +225,35 @@ class SlideshowContractTests(unittest.TestCase):
             self.assertNotIn('hook',props)
             self.assertEqual(len(props['captions']),2)
 
+
+
+    def test_mp4_longer_than_narration_skips_unused_hold_frame(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            folder = fixture(base/'input', first_video=True)
+            job = base/'job'
+            inputs = load_input(folder, ROOT, job, visual_theme='style3')
+            public = base/'public'/'jobs'/'test'
+            public.mkdir(parents=True)
+            ctx = {'input': inputs, 'root': base, 'job': job, 'public': public}
+            write_json(job/'final-timing.json', {
+                'final_duration': 1.0,
+                'segments': [
+                    {'id': 'seg-001', 'scene_id': 'scene-001',
+                     'display_text': 'First.', 'final_start': 0.0, 'final_end': 0.5},
+                    {'id': 'seg-002', 'scene_id': 'scene-002',
+                     'display_text': 'Second.', 'final_start': 0.5, 'final_end': 1.0},
+                ],
+            })
+            outputs = bind_slideshow(ctx)
+            plates = read_json(job/'backgrounds.json')
+            self.assertEqual(len(outputs), 3)  # manifest + two assets, no freeze JPEG
+            self.assertNotIn('freeze', plates[0])
+            self.assertFalse((public/'scene-001-last.jpg').exists())
+            props = read_json(prepare_remotion(ctx)[0])
+            self.assertEqual(props['scenes'][0]['videoFrames'], 15)
+            self.assertNotIn('freezeImage', props['scenes'][0])
+            self.assertTrue(all(Path(path).is_file() for path in outputs))
 
     def test_auto_fish_pronunciation_and_strict_source_validation(self):
         with tempfile.TemporaryDirectory() as temp:
