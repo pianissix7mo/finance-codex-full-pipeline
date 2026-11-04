@@ -412,8 +412,11 @@ class QueueAndGuiEfficiency(unittest.TestCase):
         app=App.__new__(App);app.selection=lambda kind,box:({'id':kind,'reference':'test-voice'} if kind=='fish' else {'id':kind})
         app.account=app.channel=None;app.concurrency=Mock();app.concurrency.get.return_value='4'
         app.gpu_mode=Mock();app.gpu_mode.get.return_value='Auto';app.visual_theme=Mock()
-        for label,ident in (('科技感','style1'),('写实感','style2'),('数学板书','style4'),('图片+视频（中英）','style3')):
+        for label,ident in (('图片+视频（中英）','style3'),('数学板书','style4')):
             app.visual_theme.get.return_value=label;self.assertEqual(app.config()['visual_theme'],ident)
+        for retired in ('科技感', '写实感'):
+            app.visual_theme.get.return_value=retired
+            with self.assertRaises(ValueError):app.config()
         from pipeline import rendering
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp);out=root/'final.mp4';monitor=Mock();monitor.report.return_value={}

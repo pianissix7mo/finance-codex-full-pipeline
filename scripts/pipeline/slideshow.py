@@ -1,7 +1,7 @@
 """Bilingual slideshow ZIP: original narration + one numbered image/video per Slide.
 
-This mode is explicitly selected by the Studio's style3 choice. The existing
-four-beat finance ZIP contract is never relaxed for style1/style2.
+This mode handles new finance, science and story videos with one Fish beat
+per slide. Retired four-card jobs can resume using their frozen checkpoints.
 """
 import json
 import math
@@ -11,7 +11,8 @@ import subprocess
 
 from PIL import Image, ImageOps
 
-from .io import Blocked, check_image, digest, object_digest, read_json, write_json
+from .io import Blocked, check_image, digest, object_digest, read_json, write_json, script
+from .slideshow_fish import build_slide_segment, load_slide_pronunciations
 
 MEDIA_EXTENSIONS = {'.png', '.jpg', '.jpeg', '.webp', '.mp4'}
 VIDEO_EXTENSIONS = {'.mp4'}
@@ -143,8 +144,10 @@ def load_slideshow_input(folder, root, validation_dir):
     if set(sources) != set(range(1, len(headings) + 1)):
         raise Blocked('SLIDESHOW_MEDIA_COUNT', '每个 Slide 必须对应一张图片或一个 MP4 视频，不得缺少或多出',
                       expected=len(headings), actual=sorted(sources))
+    pronunciations, pronunciation_files = load_slide_pronunciations(folder, len(headings))
     segments = []
     scenes = []
+    source_bodies = []
     for index, (start, number) in enumerate(headings):
         end = headings[index + 1][0] if index + 1 < len(headings) else len(lines)
         body = '\n'.join(lines[start + 1:end]).strip()
@@ -153,9 +156,8 @@ def load_slideshow_input(folder, root, validation_dir):
         if any(SLIDE_HEADING.match(line) for line in body.splitlines()):
             raise Blocked('SLIDESHOW_BODY', f'Slide {number} 正文中包含标题')
         scene_id = f'scene-{number:03d}'
-        segments.append({'id':f'seg-{number:03d}', 'scene_id':scene_id,
-                         'display_text':FISH_TAG.sub('', body), 'tts_text':body,
-                         'tts_replacements':[]})
+        segments.append(build_slide_segment(number, body, pronunciations.get(number, ())))
+        source_bodies.append(body)
         source = sources[number]
         if source.suffix.lower() in VIDEO_EXTENSIONS:
             duration = _video_duration(source)
@@ -189,13 +191,19 @@ def load_slideshow_input(folder, root, validation_dir):
     manifest = {
         'schema_version':3, 'source_sha256':digest(narration),
         'closing_appended':False, 'mode':'slideshow', 'language':language,
-        'segments':segments,
+        'source_body_text':'\n\n'.join(source_bodies), 'segments':segments,
     }
     manifest_path = job/'manifest.json'
     write_json(manifest_path, manifest, compact=True)
-    write_json(job/'manifest-validation.json',
-               {'ok':True, 'mode':'slideshow', 'segments':len(segments),
-                'manifest_sha256':digest(manifest_path)}, compact=True)
+    # Run the original, strict Fish validator before any paid request. This
+    # catches modified narration, misplaced tags and invalid numeric speech.
+    try:
+        receipt = json.loads(script(Path(root), 'validate_manifest.py', manifest_path))
+    except (Blocked, ValueError) as exc:
+        raise Blocked('SLIDESHOW_FISH_VALIDATION',
+                      '图片+视频 Fish 原稿、情绪标签或读音替换未通过验证') from exc
+    receipt.update({'mode':'slideshow', 'manifest_sha256':digest(manifest_path)})
+    write_json(job/'manifest-validation.json', receipt, compact=True)
     thumbnails = [p for p in folder.rglob('*') if p.is_file()
                   and p.stem.casefold() == 'thumbnail' and p.suffix.lower() in {'.png','.jpg','.jpeg'}]
     if len(thumbnails) > 1:
@@ -205,7 +213,8 @@ def load_slideshow_input(folder, root, validation_dir):
     check_image(thumbnail)
     if thumbnail.stat().st_size > 50_000_000:
         raise Blocked('SLIDESHOW_THUMBNAIL', '缩略图不能超过 50 MB')
-    originals = [narration, *sources.values(), *metadata_files, *thumbnails]
+    originals = [narration, *sources.values(), *metadata_files, *thumbnails,
+                 *pronunciation_files]
     identities = {str(path):digest(path) for path in originals}
     # Freeze generated files too, so resume cannot silently use modified content.
     identities[str(manifest_path)] = digest(manifest_path)

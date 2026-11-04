@@ -210,6 +210,85 @@ class SlideshowContractTests(unittest.TestCase):
             self.assertEqual(len(props['captions']),2)
 
 
+    def test_auto_fish_pronunciation_and_strict_source_validation(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            folder = fixture(base/'input')
+            slide = '[emphasis]2026年，GLP-1与GPT-4引起关注，P2P平台使用RTX5090，增长0.25%。'
+            (folder/'original_narration.txt').write_text(
+                '# 财经技术新闻\n\n'
+                '### Slide 1｜口播测试\n' + slide + '\n\n'
+                '### Slide 2｜结论\n[confident]公司正在扩张。\n', encoding='utf-8')
+            inputs = load_input(folder, ROOT, base/'job', visual_theme='style3')
+            manifest = read_json(base/'job'/'manifest.json')
+            receipt = read_json(base/'job'/'manifest-validation.json')
+            self.assertTrue(receipt['body_integrity'])
+            self.assertTrue(receipt['fish_tags_preserved'])
+            self.assertTrue(receipt['tts_equivalence_valid'])
+            self.assertEqual(manifest['source_sha256'], inputs['narration_sha256'])
+            first = manifest['segments'][0]
+            self.assertIn('GLP-1', first['display_text'])
+            self.assertIn('GPT-4', first['display_text'])
+            self.assertIn('P2P', first['display_text'])
+            self.assertIn('GLP-one', first['tts_text'])
+            self.assertIn('GPT-four', first['tts_text'])
+            self.assertIn('PtoP', first['tts_text'])
+            self.assertIn('[emphasis]', first['tts_text'])
+            spoken = fish_tts.request_body(
+                first['tts_text'], 'voice', display_text=first['display_text'],
+                language='zh')['text']
+            self.assertIn('二零二六年', spoken)
+            self.assertIn('百分之零点二五', spoken)
+            self.assertEqual(len(manifest['segments']), 2)
+
+    def test_optional_pronunciation_override_is_frozen_and_checked(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            folder = fixture(base/'input')
+            (folder/'original_narration.txt').write_text(
+                '# 简单财经报道\n\n'
+                '### Slide 1｜公司\n[confident]NVIDIA公布了业绩。\n\n'
+                '### Slide 2｜结论\n下一季度继续增长。\n', encoding='utf-8')
+            overrides = folder/'fish_pronunciation.json'
+            overrides.write_text(json.dumps({
+                'slides': {'1': [{'original': 'NVIDIA', 'spoken': '英伟达',
+                                  'kind': 'pronunciation'}]}
+            }, ensure_ascii=False), encoding='utf-8')
+            inputs = load_input(folder, ROOT, base/'job', visual_theme='style3')
+            manifest = read_json(base/'job'/'manifest.json')
+            self.assertIn('NVIDIA', manifest['segments'][0]['display_text'])
+            self.assertIn('英伟达', manifest['segments'][0]['tts_text'])
+            self.assertTrue(read_json(base/'job'/'manifest-validation.json')['ok'])
+            overrides.write_text('{"slides":{}}', encoding='utf-8')
+            with self.assertRaises(Blocked):
+                verify_snapshot(inputs)
+
+    def test_numeric_mispronunciation_override_blocks_before_paid_fish(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            folder = fixture(base/'input')
+            (folder/'original_narration.txt').write_text(
+                '# 财报\n\n'
+                '### Slide 1｜年份\n2026年营收增长。\n\n'
+                '### Slide 2｜结论\n没有进一步调整。\n', encoding='utf-8')
+            (folder/'fish_pronunciation.json').write_text(json.dumps({
+                'slides': {'1': [{'original': '2026', 'spoken': '2025'}]}
+            }), encoding='utf-8')
+            with self.assertRaises(Blocked) as blocked:
+                load_input(folder, ROOT, base/'job', visual_theme='style3')
+            self.assertEqual(blocked.exception.data['code'], 'SLIDESHOW_FISH_VALIDATION')
+
+    def test_only_style3_and_style4_allowed_for_new_pipeline_runs(self):
+        from run_pipeline import checked_visual_theme
+        self.assertEqual(checked_visual_theme('style3'), 'style3')
+        self.assertEqual(checked_visual_theme('style4'), 'style4')
+        for theme in ('style1', 'style2'):
+            with self.assertRaises(Blocked):
+                checked_visual_theme(theme)
+            self.assertEqual(checked_visual_theme(theme, resumed=True), theme)
+
+
+
 class FishPairedConfigTests(unittest.TestCase):
     def test_legacy_account_voice_migration_keeps_credential_and_both_voices(self):
         with tempfile.TemporaryDirectory() as temp:
