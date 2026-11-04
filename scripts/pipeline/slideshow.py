@@ -1,4 +1,4 @@
-"""English slideshow ZIP: original narration + one numbered image/video per Slide.
+"""Bilingual slideshow ZIP: original narration + one numbered image/video per Slide.
 
 This mode is explicitly selected by the Studio's style3 choice. The existing
 four-beat finance ZIP contract is never relaxed for style1/style2.
@@ -24,6 +24,21 @@ MEDIA_NAME = re.compile(
     re.I,
 )
 FISH_TAG = re.compile(r'\[[A-Za-z_-]+\]')
+HAN_CHARACTER = re.compile(r'[\u3400-\u9fff]')
+LATIN_WORD = re.compile(r"[A-Za-z]+(?:['-][A-Za-z]+)*")
+
+
+def detect_slideshow_language(segments) -> str:
+    """Infer the speech language from bodies, not headings or emotion tags.
+
+    Chinese narration can mention English model names; English narration may
+    mention Chinese proper nouns. The metadata.json language override resolves
+    deliberately ambiguous mixed-language narration.
+    """
+    speech = FISH_TAG.sub('', '\n'.join(seg['display_text'] for seg in segments))
+    han_count = len(HAN_CHARACTER.findall(speech))
+    latin_words = len(LATIN_WORD.findall(speech))
+    return 'zh' if han_count >= 8 and han_count >= latin_words else 'en'
 
 
 def _video_duration(source: Path) -> float:
@@ -48,7 +63,7 @@ def _video_duration(source: Path) -> float:
             raise ValueError('video duration must be positive and <= 2h')
         return min(durations)
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
-        raise Blocked('SLIDESHOW_VIDEO', '图片类素材视频无法解析或格式不合格：' + source.name) from exc
+        raise Blocked('SLIDESHOW_VIDEO', 'MP4 素材无法解析或格式不合格：' + source.name) from exc
 
 
 def _image_valid(path: Path) -> None:
@@ -58,7 +73,7 @@ def _image_valid(path: Path) -> None:
                 raise ValueError('image too small')
             img.verify()
     except (OSError, ValueError, SyntaxError) as exc:
-        raise Blocked('SLIDESHOW_IMAGE', '图片类素材损坏或尺寸太小：' + path.name) from exc
+        raise Blocked('SLIDESHOW_IMAGE', '图片素材损坏或尺寸太小：' + path.name) from exc
 
 
 def _thumbnail(path: Path, target: Path) -> Path:
@@ -90,25 +105,25 @@ def load_slideshow_input(folder, root, validation_dir):
     ]
     if len(narration_candidates) != 1:
         raise Blocked('SLIDESHOW_NARRATION',
-                      '图片类 ZIP 必须包含唯一的 original_narration.txt 或 narration.txt')
+                      '图片+视频 ZIP 必须包含唯一的 original_narration.txt 或 narration.txt')
     narration = narration_candidates[0]
     try:
         lines = narration.read_text(encoding='utf-8-sig').splitlines()
     except UnicodeError as exc:
-        raise Blocked('SLIDESHOW_NARRATION', '英文口播稿必须使用 UTF-8') from exc
+        raise Blocked('SLIDESHOW_NARRATION', '口播稿必须使用 UTF-8') from exc
     title_index = next((i for i, line in enumerate(lines) if line.strip()), None)
     if title_index is None:
-        raise Blocked('SLIDESHOW_NARRATION', '英文口播稿为空')
+        raise Blocked('SLIDESHOW_NARRATION', '口播稿为空')
     title = lines[title_index].strip().lstrip('#').strip()
     if not title or len(title) > 100 or SLIDE_HEADING.match(lines[title_index]):
-        raise Blocked('SLIDESHOW_TITLE', '第一非空行必须是最多 100 字符的英文视频主标题')
+        raise Blocked('SLIDESHOW_TITLE', '第一非空行必须是最多 100 字符的视频主标题')
     if any(re.search(r'(?i)\bHOOK\b', line) and re.match(r'^\s*(?:#+\s*)?[【\[]?\s*HOOK', line)
            for line in lines):
-        raise Blocked('SLIDESHOW_HOOK', '图片类不使用独立 HOOK')
+        raise Blocked('SLIDESHOW_HOOK', '图片+视频模式不使用独立 HOOK')
     headings = [(i, int(match.group(1)))
                 for i, line in enumerate(lines) if (match := SLIDE_HEADING.match(line))]
     if not headings or [num for _, num in headings] != list(range(1, len(headings) + 1)):
-        raise Blocked('SLIDESHOW_SCENES', '英文稿必须包含连续编号的 Slide 1、Slide 2……标题')
+        raise Blocked('SLIDESHOW_SCENES', '口播稿必须包含连续编号的 Slide 1、Slide 2……标题')
     if any(line.strip() and not re.fullmatch(r'\s*[-*_]{3,}\s*', line)
            for line in lines[title_index + 1:headings[0][0]]):
         raise Blocked('SLIDESHOW_PRELUDE', '标题与 Slide 1 之间不能有未归属的口播（本模式无 HOOK）')
@@ -120,7 +135,7 @@ def load_slideshow_input(folder, root, validation_dir):
         if not match:
             if p.stem.casefold() == 'thumbnail':
                 continue
-            raise Blocked('SLIDESHOW_MEDIA_NAME', '图片类素材请使用 slide1.png、slide2.mp4 等命名：' + p.name)
+            raise Blocked('SLIDESHOW_MEDIA_NAME', '图片+视频素材请使用 slide1.png、slide2.mp4 等命名：' + p.name)
         number = int(match.group(1))
         if number in sources:
             raise Blocked('SLIDESHOW_MEDIA_DUPLICATE', f'Slide {number} 有多份素材，请每页只保留一份')
@@ -151,21 +166,18 @@ def load_slideshow_input(folder, root, validation_dir):
             media_type = 'image'
         scenes.append({'id':scene_id, 'path':str(source), 'sha256':digest(source),
                        'media_type':media_type, 'media_duration':duration})
-    manifest = {
-        'schema_version':3, 'source_sha256':digest(narration),
-        'closing_appended':False, 'mode':'slideshow', 'language':'en',
-        'segments':segments,
-    }
-    manifest_path = job/'manifest.json'
-    write_json(manifest_path, manifest, compact=True)
-    write_json(job/'manifest-validation.json',
-               {'ok':True, 'mode':'slideshow', 'segments':len(segments),
-                'manifest_sha256':digest(manifest_path)}, compact=True)
+    language = detect_slideshow_language(segments)
     metadata_files = [p for p in folder.rglob('metadata.json') if p.is_file()]
     if len(metadata_files) > 1:
         raise Blocked('SLIDESHOW_METADATA', 'metadata.json 只能有一个')
     if metadata_files:
         supplied = read_json(metadata_files[0])
+        declared_language = supplied.get('language') if isinstance(supplied, dict) else None
+        if declared_language is not None:
+            if declared_language not in ('zh', 'en'):
+                raise Blocked('SLIDESHOW_LANGUAGE',
+                              'metadata.json 的 language 只能为 zh 或 en')
+            language = declared_language
         info = supplied.get('long') if isinstance(supplied, dict) else None
         if not isinstance(info, dict) or not isinstance(info.get('title'), str) or not isinstance(info.get('description'), str):
             raise Blocked('SLIDESHOW_METADATA', 'metadata.json 需要 long.title 和 long.description')
@@ -174,6 +186,16 @@ def load_slideshow_input(folder, root, validation_dir):
         metadata = {'long':{'title':info['title'], 'description':info['description']}}
     else:
         metadata = {'long':{'title':title, 'description':title}}
+    manifest = {
+        'schema_version':3, 'source_sha256':digest(narration),
+        'closing_appended':False, 'mode':'slideshow', 'language':language,
+        'segments':segments,
+    }
+    manifest_path = job/'manifest.json'
+    write_json(manifest_path, manifest, compact=True)
+    write_json(job/'manifest-validation.json',
+               {'ok':True, 'mode':'slideshow', 'segments':len(segments),
+                'manifest_sha256':digest(manifest_path)}, compact=True)
     thumbnails = [p for p in folder.rglob('*') if p.is_file()
                   and p.stem.casefold() == 'thumbnail' and p.suffix.lower() in {'.png','.jpg','.jpeg'}]
     if len(thumbnails) > 1:

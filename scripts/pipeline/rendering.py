@@ -70,7 +70,7 @@ def _extend_hook_last_frame(source_hook, target, required_frames):
 
 
 def prepare_slideshow_remotion(ctx):
-    """Create one image/video-only Remotion scene per English Fish segment."""
+    """Create one image/video-only Remotion scene per Chinese or English Fish segment."""
     timing = read_json(ctx['job']/'final-timing.json')
     plates = read_json(ctx['job']/'backgrounds.json')
     segments = timing['segments']

@@ -1,4 +1,4 @@
-"""Regression tests for optional English image/video slideshow and paired Fish profiles."""
+"""Regression tests for bilingual image/video slides and paired Fish profiles."""
 import json
 from pathlib import Path
 import subprocess
@@ -78,6 +78,71 @@ class SlideshowContractTests(unittest.TestCase):
             (folder/'slide2.jpg').write_bytes(b'changed')
             with self.assertRaises(Blocked):
                 verify_snapshot(result)
+
+    def test_chinese_zip_uses_existing_fish_numeric_normalization(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            folder = fixture(base/'input')
+            body1 = '[emphasis]2026年，RTX5090上市，性能提升0.25%，设备功率为3.59GW。'
+            body2 = '研究团队公布了更多测试结果，第二季度将展示具体数据和新产品。'
+            (folder/'original_narration.txt').write_text(
+                '# 科技突破与芯片新闻\n\n'
+                '### Slide 1｜数字与性能\n' + body1 + '\n\n'
+                '### Slide 2｜后续进展\n' + body2 + '\n',
+                encoding='utf-8',
+            )
+            result = load_input(folder, ROOT, base/'job', visual_theme='style3')
+            verify_snapshot(result)
+            manifest = read_json(base/'job'/'manifest.json')
+            self.assertEqual(manifest['language'], 'zh')
+            segment = manifest['segments'][0]
+            self.assertEqual(segment['tts_text'], body1)
+            self.assertEqual(segment['display_text'], body1.replace('[emphasis]', ''))
+            spoken = fish_tts.request_body(
+                segment['tts_text'], 'test-voice',
+                display_text=segment['display_text'],
+                language=manifest['language'],
+            )['text']
+            for expected in ('二零二六年', 'RTX 五零九零', '百分之零点二五',
+                             '三点五九吉瓦'):
+                self.assertIn(expected, spoken)
+            self.assertIn('RTX5090', segment['display_text'])
+            self.assertNotIn('二零二六年', segment['display_text'])
+
+    def test_english_with_chinese_proper_noun_stays_english(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            folder = fixture(base/'input')
+            (folder/'original_narration.txt').write_text(
+                '# Wukong and the legends\n\n'
+                '### Slide 1｜An old story\n'
+                'The legendary 孙悟空 traveled across the world in 2026 and met new friends.\n\n'
+                '### Slide 2｜The next day\n'
+                'He studied the world and discovered an astonishing 3.5GW of power.\n',
+                encoding='utf-8',
+            )
+            load_input(folder, ROOT, base/'job', visual_theme='style3')
+            manifest = read_json(base/'job'/'manifest.json')
+            self.assertEqual(manifest['language'], 'en')
+            body = manifest['segments'][0]['tts_text']
+            self.assertEqual(fish_tts.request_body(body, 'voice', language='en')['text'], body)
+
+    def test_explicit_language_override_and_invalid_override(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            folder = fixture(base/'input')
+            meta = {'long': {'title': 'Example', 'description': 'Narration'}}
+            (folder/'metadata.json').write_text(
+                json.dumps({**meta, 'language': 'zh'}), encoding='utf-8')
+            load_input(folder, ROOT, base/'job', visual_theme='style3')
+            manifest = read_json(base/'job'/'manifest.json')
+            self.assertEqual(manifest['language'], 'zh')
+            self.assertEqual(manifest['segments'][0]['tts_text'],
+                             '[excited]In 2026, the discovery changed the field.')
+            (folder/'metadata.json').write_text(
+                json.dumps({**meta, 'language': 'fr'}), encoding='utf-8')
+            with self.assertRaises(Blocked):
+                load_input(folder, ROOT, base/'invalid', visual_theme='style3')
 
     def test_no_hook_duplicate_or_missing_media(self):
         for kind in ('hook','missing','duplicate'):
