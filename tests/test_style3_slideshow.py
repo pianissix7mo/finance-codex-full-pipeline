@@ -216,9 +216,9 @@ class SlideshowContractTests(unittest.TestCase):
             folder = fixture(base/'input')
             slide = '[emphasis]2026年，GLP-1与GPT-4引起关注，P2P平台使用RTX5090，增长0.25%。'
             (folder/'original_narration.txt').write_text(
-                '# 财经技术新闻\\n\\n'
-                '### Slide 1｜口播测试\\n' + slide + '\\n\\n'
-                '### Slide 2｜结论\\n[confident]公司正在扩张。\\n', encoding='utf-8')
+                '# 财经技术新闻\n\n'
+                '### Slide 1｜口播测试\n' + slide + '\n\n'
+                '### Slide 2｜结论\n[confident]公司正在扩张。\n', encoding='utf-8')
             inputs = load_input(folder, ROOT, base/'job', visual_theme='style3')
             manifest = read_json(base/'job'/'manifest.json')
             receipt = read_json(base/'job'/'manifest-validation.json')
@@ -246,9 +246,9 @@ class SlideshowContractTests(unittest.TestCase):
             base = Path(temp)
             folder = fixture(base/'input')
             (folder/'original_narration.txt').write_text(
-                '# 简单财经报道\\n\\n'
-                '### Slide 1｜公司\\n[confident]NVIDIA公布了业绩。\\n\\n'
-                '### Slide 2｜结论\\n下一季度继续增长。\\n', encoding='utf-8')
+                '# 简单财经报道\n\n'
+                '### Slide 1｜公司\n[confident]NVIDIA公布了业绩。\n\n'
+                '### Slide 2｜结论\n下一季度继续增长。\n', encoding='utf-8')
             overrides = folder/'fish_pronunciation.json'
             overrides.write_text(json.dumps({
                 'slides': {'1': [{'original': 'NVIDIA', 'spoken': '英伟达',
@@ -268,9 +268,9 @@ class SlideshowContractTests(unittest.TestCase):
             base = Path(temp)
             folder = fixture(base/'input')
             (folder/'original_narration.txt').write_text(
-                '# 财报\\n\\n'
-                '### Slide 1｜年份\\n2026年营收增长。\\n\\n'
-                '### Slide 2｜结论\\n没有进一步调整。\\n', encoding='utf-8')
+                '# 财报\n\n'
+                '### Slide 1｜年份\n2026年营收增长。\n\n'
+                '### Slide 2｜结论\n没有进一步调整。\n', encoding='utf-8')
             (folder/'fish_pronunciation.json').write_text(json.dumps({
                 'slides': {'1': [{'original': '2026', 'spoken': '2025'}]}
             }), encoding='utf-8')
