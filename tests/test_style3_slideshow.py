@@ -276,7 +276,7 @@ class SlideshowContractTests(unittest.TestCase):
             }), encoding='utf-8')
             with self.assertRaises(Blocked) as blocked:
                 load_input(folder, ROOT, base/'job', visual_theme='style3')
-            self.assertEqual(blocked.exception.code, 'SLIDESHOW_FISH_VALIDATION')
+            self.assertEqual(blocked.exception.data['code'], 'SLIDESHOW_FISH_VALIDATION')
 
     def test_only_style3_and_style4_allowed_for_new_pipeline_runs(self):
         from run_pipeline import checked_visual_theme
