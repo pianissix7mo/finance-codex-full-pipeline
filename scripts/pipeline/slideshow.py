@@ -67,6 +67,11 @@ def _video_duration(source: Path) -> float:
         raise Blocked('SLIDESHOW_VIDEO', 'MP4 素材无法解析或格式不合格：' + source.name) from exc
 
 
+def playable_video_frames(media_duration: float, scene_frames: int) -> int:
+    """Use one consistent video cutoff for hold planning and Remotion props."""
+    return min(scene_frames, max(1, math.floor(float(media_duration) * 30) - 1))
+
+
 def _image_valid(path: Path) -> None:
     try:
         with Image.open(path) as img:
@@ -100,9 +105,19 @@ def load_slideshow_input(folder, root, validation_dir):
     folder = Path(folder).resolve()
     job = Path(validation_dir).resolve()
     job.mkdir(parents=True, exist_ok=True)
+    # Scan ZIP contents once, then reuse this fixed inventory for all input checks.
+    files = [p for p in folder.rglob('*') if p.is_file()]
+    hashes = {}
+
+    def frozen_hash(path):
+        path = Path(path)
+        if path not in hashes:
+            hashes[path] = digest(path)
+        return hashes[path]
+
     narration_candidates = [
-        p for p in folder.rglob('*')
-        if p.is_file() and p.name.casefold() in ('original_narration.txt', 'narration.txt')
+        p for p in files
+        if p.name.casefold() in ('original_narration.txt', 'narration.txt')
     ]
     if len(narration_candidates) != 1:
         raise Blocked('SLIDESHOW_NARRATION',
@@ -129,8 +144,8 @@ def load_slideshow_input(folder, root, validation_dir):
            for line in lines[title_index + 1:headings[0][0]]):
         raise Blocked('SLIDESHOW_PRELUDE', '标题与 Slide 1 之间不能有未归属的口播（本模式无 HOOK）')
     sources = {}
-    for p in folder.rglob('*'):
-        if not p.is_file() or p.suffix.lower() not in MEDIA_EXTENSIONS:
+    for p in files:
+        if p.suffix.lower() not in MEDIA_EXTENSIONS:
             continue
         match = MEDIA_NAME.fullmatch(p.name)
         if not match:
@@ -144,7 +159,7 @@ def load_slideshow_input(folder, root, validation_dir):
     if set(sources) != set(range(1, len(headings) + 1)):
         raise Blocked('SLIDESHOW_MEDIA_COUNT', '每个 Slide 必须对应一张图片或一个 MP4 视频，不得缺少或多出',
                       expected=len(headings), actual=sorted(sources))
-    pronunciations, pronunciation_files = load_slide_pronunciations(folder, len(headings))
+    pronunciations, pronunciation_files = load_slide_pronunciations(folder, len(headings), files=files)
     segments = []
     scenes = []
     source_bodies = []
@@ -166,10 +181,10 @@ def load_slideshow_input(folder, root, validation_dir):
             _image_valid(source)
             duration = None
             media_type = 'image'
-        scenes.append({'id':scene_id, 'path':str(source), 'sha256':digest(source),
+        scenes.append({'id':scene_id, 'path':str(source), 'sha256':frozen_hash(source),
                        'media_type':media_type, 'media_duration':duration})
     language = detect_slideshow_language(segments)
-    metadata_files = [p for p in folder.rglob('metadata.json') if p.is_file()]
+    metadata_files = [p for p in files if p.name == 'metadata.json']
     if not metadata_files:
         raise Blocked('SLIDESHOW_METADATA', '图片+视频 ZIP 必须包含 metadata.json（long.title 和 long.description）')
     if len(metadata_files) > 1:
@@ -188,7 +203,7 @@ def load_slideshow_input(folder, root, validation_dir):
         raise Blocked('SLIDESHOW_METADATA', 'YouTube 标题或描述超出长度上限')
     metadata = {'long':{'title':info['title'], 'description':info['description']}}
     manifest = {
-        'schema_version':3, 'source_sha256':digest(narration),
+        'schema_version':3, 'source_sha256':frozen_hash(narration),
         'closing_appended':False, 'mode':'slideshow', 'language':language,
         'source_body_text':'\n\n'.join(source_bodies), 'segments':segments,
     }
@@ -201,10 +216,10 @@ def load_slideshow_input(folder, root, validation_dir):
     except (Blocked, ValueError) as exc:
         raise Blocked('SLIDESHOW_FISH_VALIDATION',
                       '图片+视频 Fish 原稿、情绪标签或读音替换未通过验证') from exc
-    receipt.update({'mode':'slideshow', 'manifest_sha256':digest(manifest_path)})
+    receipt.update({'mode':'slideshow', 'manifest_sha256':frozen_hash(manifest_path)})
     write_json(job/'manifest-validation.json', receipt, compact=True)
-    thumbnails = [p for p in folder.rglob('*') if p.is_file()
-                  and p.stem.casefold() == 'thumbnail' and p.suffix.lower() in {'.png','.jpg','.jpeg'}]
+    thumbnails = [p for p in files
+                  if p.stem.casefold() == 'thumbnail' and p.suffix.lower() in {'.png','.jpg','.jpeg'}]
     if len(thumbnails) > 1:
         raise Blocked('SLIDESHOW_THUMBNAIL', '缩略图只能有一张')
     thumbnail = thumbnails[0] if thumbnails else _thumbnail(sources[1], job/'generated-thumbnail.jpg')
@@ -214,15 +229,15 @@ def load_slideshow_input(folder, root, validation_dir):
         raise Blocked('SLIDESHOW_THUMBNAIL', '缩略图不能超过 50 MB')
     originals = [narration, *sources.values(), *metadata_files, *thumbnails,
                  *pronunciation_files]
-    identities = {str(path):digest(path) for path in originals}
+    identities = {str(path):frozen_hash(path) for path in originals}
     # Freeze generated files too, so resume cannot silently use modified content.
-    identities[str(manifest_path)] = digest(manifest_path)
-    identities[str(thumbnail)] = digest(thumbnail)
+    identities[str(manifest_path)] = frozen_hash(manifest_path)
+    identities[str(thumbnail)] = frozen_hash(thumbnail)
     result = {
         'mode':'slideshow',
-        'narration':str(narration), 'narration_sha256':digest(narration),
-        'fish_manifest':{'path':str(manifest_path), 'sha256':digest(manifest_path)},
-        'scenes':scenes, 'thumbnail':{'path':str(thumbnail),'sha256':digest(thumbnail)},
+        'narration':str(narration), 'narration_sha256':frozen_hash(narration),
+        'fish_manifest':{'path':str(manifest_path), 'sha256':frozen_hash(manifest_path)},
+        'scenes':scenes, 'thumbnail':{'path':str(thumbnail),'sha256':frozen_hash(thumbnail)},
         'provided_metadata':metadata, 'identities':identities,
     }
     result['input_fingerprint'] = object_digest(result)
