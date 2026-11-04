@@ -50,6 +50,11 @@ def fixture(folder: Path, first_video=False):
     else:
         Image.new('RGB',(640,360),color='#556677').save(folder/'slide1.png')
     Image.new('RGB',(640,360),color='#334455').save(folder/'slide2.jpg')
+    (folder/'metadata.json').write_text(
+        json.dumps({'long': {'title': 'Amazing discoveries',
+                             'description': 'An overview of two discoveries.'}}),
+        encoding='utf-8',
+    )
     return folder
 
 
@@ -126,6 +131,16 @@ class SlideshowContractTests(unittest.TestCase):
             self.assertEqual(manifest['language'], 'en')
             body = manifest['segments'][0]['tts_text']
             self.assertEqual(fish_tts.request_body(body, 'voice', language='en')['text'], body)
+
+    def test_metadata_is_required_before_paid_fish(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            folder = fixture(base/'input')
+            (folder/'metadata.json').unlink()
+            with self.assertRaises(Blocked) as blocked:
+                load_input(folder, ROOT, base/'job', visual_theme='style3')
+            self.assertEqual(blocked.exception.data['code'], 'SLIDESHOW_METADATA')
+            self.assertFalse((base/'job'/'manifest.json').exists())
 
     def test_explicit_language_override_and_invalid_override(self):
         with tempfile.TemporaryDirectory() as temp:

@@ -170,24 +170,23 @@ def load_slideshow_input(folder, root, validation_dir):
                        'media_type':media_type, 'media_duration':duration})
     language = detect_slideshow_language(segments)
     metadata_files = [p for p in folder.rglob('metadata.json') if p.is_file()]
+    if not metadata_files:
+        raise Blocked('SLIDESHOW_METADATA', '图片+视频 ZIP 必须包含 metadata.json（long.title 和 long.description）')
     if len(metadata_files) > 1:
         raise Blocked('SLIDESHOW_METADATA', 'metadata.json 只能有一个')
-    if metadata_files:
-        supplied = read_json(metadata_files[0])
-        declared_language = supplied.get('language') if isinstance(supplied, dict) else None
-        if declared_language is not None:
-            if declared_language not in ('zh', 'en'):
-                raise Blocked('SLIDESHOW_LANGUAGE',
-                              'metadata.json 的 language 只能为 zh 或 en')
-            language = declared_language
-        info = supplied.get('long') if isinstance(supplied, dict) else None
-        if not isinstance(info, dict) or not isinstance(info.get('title'), str) or not isinstance(info.get('description'), str):
-            raise Blocked('SLIDESHOW_METADATA', 'metadata.json 需要 long.title 和 long.description')
-        if not 1 <= len(info['title']) <= 100 or len(info['description']) > 5000:
-            raise Blocked('SLIDESHOW_METADATA', 'YouTube 标题或描述超出长度上限')
-        metadata = {'long':{'title':info['title'], 'description':info['description']}}
-    else:
-        metadata = {'long':{'title':title, 'description':title}}
+    supplied = read_json(metadata_files[0])
+    declared_language = supplied.get('language') if isinstance(supplied, dict) else None
+    if declared_language is not None:
+        if declared_language not in ('zh', 'en'):
+            raise Blocked('SLIDESHOW_LANGUAGE',
+                          'metadata.json 的 language 只能为 zh 或 en')
+        language = declared_language
+    info = supplied.get('long') if isinstance(supplied, dict) else None
+    if not isinstance(info, dict) or not isinstance(info.get('title'), str) or not isinstance(info.get('description'), str):
+        raise Blocked('SLIDESHOW_METADATA', 'metadata.json 需要 long.title 和 long.description')
+    if not 1 <= len(info['title']) <= 100 or len(info['description']) > 5000:
+        raise Blocked('SLIDESHOW_METADATA', 'YouTube 标题或描述超出长度上限')
+    metadata = {'long':{'title':info['title'], 'description':info['description']}}
     manifest = {
         'schema_version':3, 'source_sha256':digest(narration),
         'closing_appended':False, 'mode':'slideshow', 'language':language,
