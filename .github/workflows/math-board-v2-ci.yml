@@ -8,6 +8,7 @@ on:
       - 'scripts/pipeline/math_script.py'
       - 'src/math/**'
       - 'tests/test_math_board_v2.py'
+      - 'tests/test_math_board.py'
       - 'docs/math_board_v2.md'
       - '.github/workflows/math-board-v2-ci.yml'
 permissions:
