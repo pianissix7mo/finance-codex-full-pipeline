@@ -20,6 +20,8 @@ export const MathBoardScene: React.FC<{
 }> = ({board, layout, data}) => {
   const frame = useCurrentFrame();
   const contentRef = React.useRef<HTMLDivElement>(null);
+  const titleRef = React.useRef<HTMLDivElement>(null);
+  const diagramRef = React.useRef<HTMLDivElement>(null);
   const reading = board.page === 0;
   const graphVisible = !reading && board.hasGraph;
   const titleHeight = Math.max(120, Math.min(170, layout.title_height || 150));
@@ -45,16 +47,33 @@ export const MathBoardScene: React.FC<{
     : Math.max(28, 42 - Math.max(0, itemCount - 7) * 1.7);
   const rowGap = reading ? 26 : Math.max(9, 21 - Math.max(0, itemCount - 8) * 1.35);
 
-  // Fail the render rather than silently clipping the last mathematical line.
-  // The column is bounded by y=1000; scrollHeight catches oversized KaTeX/text.
+  // Fail the render instead of hiding a fractional bar, long denominator,
+  // wide equation, title or SVG label. CSS clipping is not a valid fix.
   React.useLayoutEffect(() => {
     const element = contentRef.current;
-    if (!element) return;
-    const overshoot = element.scrollHeight - element.clientHeight;
-    if (overshoot > 2) {
-      throw new Error(`MATH_BOARD_OVERFLOW: page ${board.page} exceeds safe y=${MATH_CONTENT_BOTTOM_Y} by ${Math.ceil(overshoot)}px. Split this beat across pages.`);
+    const header = titleRef.current;
+    if (!element || !header) return;
+    const bottomOverflow = element.scrollHeight - element.clientHeight;
+    const sideOverflow = element.scrollWidth - element.clientWidth;
+    if (bottomOverflow > 2 || sideOverflow > 2) {
+      throw new Error(`MATH_BOARD_OVERFLOW: page ${board.page} mathematical content does not fit above y=${MATH_CONTENT_BOTTOM_Y} (vertical ${Math.ceil(bottomOverflow)}px, horizontal ${Math.ceil(sideOverflow)}px). Use new_page or shorter aligned lines.`);
     }
-  }, [board.page, board.left]);
+    if (header.scrollWidth - header.clientWidth > 2 ||
+        header.scrollHeight - header.clientHeight > 2) {
+      throw new Error(`MATH_TITLE_OVERFLOW: page ${board.page} section title is clipped.`);
+    }
+    const svg = diagramRef.current?.querySelector('svg[role="img"]');
+    if (svg instanceof SVGSVGElement) {
+      const ink = svg.getBBox();
+      const view = svg.viewBox.baseVal;
+      const tolerance = 2;
+      if (ink.x < view.x - tolerance || ink.y < view.y - tolerance ||
+          ink.x + ink.width > view.x + view.width + tolerance ||
+          ink.y + ink.height > view.y + view.height + tolerance) {
+        throw new Error(`MATH_SVG_OVERFLOW: page ${board.page} SVG ink exceeds its viewBox. Expand the view_box or move labels.`);
+      }
+    }
+  }, [board.page, board.left, board.right, board.title, graphVisible]);
 
   return <div className="hardmath-board" style={{
     width: W, height: H, position: 'relative', overflow: 'hidden',
@@ -92,7 +111,7 @@ export const MathBoardScene: React.FC<{
         </span>
         <div style={{flex:1}}/>
       </div>
-      <div style={{
+      <div ref={titleRef} style={{
         fontSize: titleFont, fontWeight: 800, lineHeight: 1.16,
         color: '#f3f8ff', letterSpacing: -0.8, overflow: 'hidden',
         maxWidth: 1760,
@@ -151,7 +170,7 @@ export const MathBoardScene: React.FC<{
               backgroundImage:'linear-gradient(rgba(130,188,218,0.055) 1px, transparent 1px), linear-gradient(90deg, rgba(130,188,218,0.055) 1px, transparent 1px)',
               backgroundSize:'38px 38px',
             }}/>
-            <div style={{height:'100%', position:'relative'}}>
+            <div ref={diagramRef} style={{height:'100%', position:'relative'}}>
               <ActionPlayer item={focusedDiagram} active={active.has(focusedDiagram.id)}
                 revealFrame={board.revealFrame} mathData={data}
                 instant={board.pageEntry === true} />
