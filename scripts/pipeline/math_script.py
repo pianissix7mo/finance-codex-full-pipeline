@@ -121,6 +121,7 @@ def validate_math_script(raw, segment_ids):
                 raise Blocked("MATH_INTRO", "intro.narration_segment_id must be a safe Fish segment ID.")
             if len(segment_ids) < 2 or voice_id != segment_ids[0]:
                 raise Blocked("MATH_INTRO", "The opening voice must be the first Fish segment, followed by a teaching segment.")
+        _plain_math_text(intro["title"], "intro.title")
         _plain_math_text(intro["question"], "intro.question")
         formula = intro.get("formula")
         if formula is not None:
@@ -134,6 +135,7 @@ def validate_math_script(raw, segment_ids):
         if (not isinstance(page, dict) or page.get("id") != "page-" + str(i)
                 or not isinstance(page.get("title"), str) or not 1 <= len(page["title"].strip()) <= 260):
             raise Blocked("MATH_PAGES", "Pages need page-N IDs and a question title.")
+        _plain_math_text(page["title"], "pages.title")
 
     data = raw.get("data", {})
     if not isinstance(data, dict) or len(data) > 300:
@@ -178,6 +180,7 @@ def validate_math_script(raw, segment_ids):
                 val = element.get("label" if kind == "point" else "text")
                 if not isinstance(val, str) or len(val) > 120:
                     raise Blocked("MATH_DATA", "SVG labels must be short plain text.")
+                _plain_math_text(val, "SVG label")
             for attr in ("stroke", "fill"):
                 if attr in element and (not isinstance(element[attr], str) or
                         not re.fullmatch(r"#[0-9a-fA-F]{3,8}|none", element[attr])):
