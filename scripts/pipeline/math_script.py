@@ -19,6 +19,66 @@ _PATH = re.compile(r"^[0-9eE.,+\-\sMLHVCSQTAZmlhvcsqtaz]+$")
 _ACTIONS = {"add_text", "add_latex", "add_svg", "highlight", "replace", "new_page"}
 _GEOMETRIES = {"line", "point", "circle", "rect", "polyline", "polygon", "path", "text"}
 _LIMIT = 10000
+# Any mathematical notation in the ordinary-text lane will be shown literally,
+# not typeset. Catch common TeX fragments and inline powers/subscripts early.
+_UNRENDERED_MATH = re.compile(
+    r"\\(?:frac|dfrac|tfrac|sqrt|sum|prod|sin|cos|tan|cdot|times|"
+    r"left|right|boxed|begin|end|theta|pi|infty|text|lim|int)\b"
+    r"|(?<!\w)[A-Za-z][A-Za-z0-9]*_(?:[A-Za-z0-9]|\{)"
+    r"|(?<!\w)[A-Za-z0-9]+\^(?:[A-Za-z0-9]|\{)"
+)
+
+
+def _plain_math_text(value, field):
+    if _UNRENDERED_MATH.search(value) or "$" in value or r"\(" in value or r"\[" in value:
+        raise Blocked("MATH_LATEX_LANE", field + " contains unrendered math notation; move it into a KaTeX latex field.")
+
+
+def _latex_source(value, field):
+    if (not isinstance(value, str) or not value.strip()
+            or "$" in value or r"\(" in value or r"\)" in value
+            or r"\[" in value or r"\]" in value
+            or any(ord(ch) < 32 and ch not in "\n\t" for ch in value)):
+        raise Blocked("MATH_LATEX_SOURCE", field + " must contain a bare KaTeX expression, without Markdown math delimiters.")
+
+
+def _validate_public_metadata(meta):
+    if not isinstance(meta, dict):
+        raise Blocked("MATH_METADATA", "metadata.json must be a JSON object.")
+    required_text = ("title", "description", "source_type")
+    if any(not isinstance(meta.get(k), str) or not meta[k].strip() for k in required_text):
+        raise Blocked("MATH_METADATA", "metadata.json requires nonempty title, description and source_type.")
+    if len(meta["title"]) > 100 or len(meta["description"]) > 5000:
+        raise Blocked("MATH_METADATA", "YouTube title/description is too long.")
+    if meta["source_type"] not in ("contest", "practice"):
+        raise Blocked("MATH_METADATA", "source_type must be contest or practice.")
+    for key in ("hashtags", "tags"):
+        values = meta.get(key)
+        if not isinstance(values, list) or not values or any(
+            not isinstance(v, str) or not v.strip() for v in values
+        ) or len(set(values)) != len(values):
+            raise Blocked("MATH_METADATA", key + " must be a nonempty, nonduplicate string array.")
+    if any(not re.fullmatch(r"#[A-Za-z0-9_]+", h) or h not in meta["description"]
+           for h in meta["hashtags"]):
+        raise Blocked("MATH_METADATA", "All #hashtags must be valid and present in description.")
+    if any(t.startswith("#") for t in meta["tags"]):
+        raise Blocked("MATH_METADATA", "Plain tags cannot contain hashtag prefixes.")
+    if meta.get("contest") is not None and not isinstance(meta["contest"], str):
+        raise Blocked("MATH_METADATA", "contest must be a string or null.")
+    if meta.get("year") is not None and (type(meta["year"]) is not int or not 1000 <= meta["year"] <= 2100):
+        raise Blocked("MATH_METADATA", "year must be an integer or null.")
+    if meta.get("question_number") is not None and not isinstance(meta["question_number"], str):
+        raise Blocked("MATH_METADATA", "question_number must be a string or null.")
+    if not all(k in meta for k in ("contest", "year", "question_number")):
+        raise Blocked("MATH_METADATA", "Source fields contest/year/question_number must be explicit (use null when unknown).")
+    if meta["source_type"] == "contest" and not all(
+        meta.get(k) for k in ("contest", "year", "question_number")
+    ):
+        raise Blocked("MATH_METADATA", "Verified contest videos require contest, year and question number.")
+    info = meta.get("long")
+    if not isinstance(info, dict) or info.get("title") != meta["title"] or info.get("description") != meta["description"]:
+        raise Blocked("MATH_METADATA", "long.title and long.description must match top-level metadata exactly.")
+    return {"long": {"title": meta["title"], "description": meta["description"]}}
 
 
 def _bounded(value, name, low=-_LIMIT, high=_LIMIT):
@@ -60,9 +120,12 @@ def validate_math_script(raw, segment_ids):
                 raise Blocked("MATH_INTRO", "intro.narration_segment_id must be a safe Fish segment ID.")
             if len(segment_ids) < 2 or voice_id != segment_ids[0]:
                 raise Blocked("MATH_INTRO", "The opening voice must be the first Fish segment, followed by a teaching segment.")
+        _plain_math_text(intro["question"], "intro.question")
         formula = intro.get("formula")
-        if formula is not None and (not isinstance(formula, str) or len(formula) > 500):
-            raise Blocked("MATH_INTRO", "intro.formula must be a short LaTeX string.")
+        if formula is not None:
+            if not isinstance(formula, str) or len(formula) > 500:
+                raise Blocked("MATH_INTRO", "intro.formula must be a short LaTeX string.")
+            _latex_source(formula, "intro.formula")
     pages = raw.get("pages")
     if not isinstance(pages, list) or not 1 <= len(pages) <= 100:
         raise Blocked("MATH_PAGES", "Provide 1-100 sequential page definitions.")
@@ -141,6 +204,11 @@ def validate_math_script(raw, segment_ids):
         actions = beat.get("actions")
         if not isinstance(actions, list) or len(actions) > 30:
             raise Blocked("MATH_ACTIONS", "Every beat needs an actions array (up to 30).")
+        turning = index > 0 and page != beats[index - 1]["page"]
+        if turning and (not actions or actions[0].get("type") != "new_page"):
+            raise Blocked("MATH_PAGE", "The first action on each new page must be new_page.")
+        if sum(isinstance(a, dict) and a.get("type") == "new_page" for a in actions) != int(turning):
+            raise Blocked("MATH_PAGE", "new_page must occur exactly once at the beginning of a page transition.")
         for action in actions:
             if not isinstance(action, dict) or action.get("type") not in _ACTIONS:
                 raise Blocked("MATH_ACTIONS", "Invalid Math action.")
@@ -156,14 +224,24 @@ def validate_math_script(raw, segment_ids):
                     content = action.get("text" if kind == "add_text" else "latex")
                     if not isinstance(content, str) or not content.strip() or len(content) > 3000:
                         raise Blocked("MATH_ACTIONS", "Text/LaTeX must be nonempty and bounded.")
+                if kind == "add_text":
+                    _plain_math_text(content, "add_text")
+                elif kind == "add_latex":
+                    _latex_source(content, "add_latex")
                 known.add(aid)
             elif kind in ("highlight", "replace"):
                 if action.get("target_id") not in known:
                     raise Blocked("MATH_ACTIONS", "Can only highlight/replace existing elements.")
                 if kind == "replace":
+                    if ("text" in action) == ("latex" in action):
+                        raise Blocked("MATH_ACTIONS", "replace must specify exactly one of text or latex.")
                     text = action.get("text", action.get("latex"))
                     if not isinstance(text, str) or not text.strip() or len(text) > 3000:
                         raise Blocked("MATH_ACTIONS", "replace needs nonempty text or latex.")
+                    if "latex" in action:
+                        _latex_source(text, "replace.latex")
+                    else:
+                        _plain_math_text(text, "replace.text")
             elif kind == "new_page" and (index == 0 or index > 0 and page == beats[index - 1]["page"]):
                 raise Blocked("MATH_PAGE", "new_page is only valid when page advances.")
     if intro and intro.get("narration_segment_id"):
@@ -218,32 +296,26 @@ def load_math_script_input(folder, root, validation_dir):
         raise Blocked("MATH_BEATS", "Fish segment IDs must be unique.")
     raw = validate_math_script(read_json(script_source), ids)
 
+    # Fresh Style 4 v2 production ZIPs must be publishable as delivered:
+    # a real thumbnail and complete metadata, not EXE-generated placeholders.
     thumb_files = [p for p in folder.iterdir() if p.name.casefold() in ("thumbnail.png", "thumbnail.jpg", "thumbnail.jpeg")]
-    if len(thumb_files) > 1:
-        raise Blocked("MATH_THUMBNAIL", "Provide at most one thumbnail.")
-    if thumb_files:
-        thumbnail = thumb_files[0]
+    if len(thumb_files) != 1:
+        raise Blocked("MATH_THUMBNAIL", "Provide exactly one real thumbnail.png/jpg/jpeg at the ZIP root.")
+    thumbnail = thumb_files[0]
+    try:
         with Image.open(thumbnail) as image:
-            if min(image.size) < 80:
-                raise Blocked("MATH_THUMBNAIL", "Thumbnail is too small.")
+            w, h = image.size
+            if w < 1280 or h < 720 or abs(w / h - 16 / 9) > 0.015:
+                raise Blocked("MATH_THUMBNAIL", "Math thumbnail must be at least 1280x720 and 16:9.")
             image.verify()
-    else:
-        thumbnail = job / "generated-math-thumbnail.jpg"
-        img = Image.new("RGB", (1280, 720), (16, 24, 39))
-        ImageDraw.Draw(img).line((76, 140, 1204, 140), fill=(88, 144, 190), width=3)
-        img.save(thumbnail, "JPEG", quality=90)
+    except (OSError, ValueError, SyntaxError) as exc:
+        raise Blocked("MATH_THUMBNAIL", "Math thumbnail must be a valid PNG/JPEG image.") from exc
     if thumbnail.stat().st_size > 50_000_000:
         raise Blocked("MATH_THUMBNAIL", "Thumbnail larger than 50 MB.")
     metadata_file = folder / "metadata.json"
-    meta = {"long": {"title": title, "description": title}}
-    if metadata_file.is_file():
-        supplied = read_json(metadata_file)
-        info = supplied.get("long") if isinstance(supplied, dict) else None
-        if (not isinstance(info, dict) or not isinstance(info.get("title"), str)
-                or not isinstance(info.get("description"), str) or
-                not 1 <= len(info["title"]) <= 100 or len(info["description"]) > 5000):
-            raise Blocked("MATH_METADATA", "Invalid metadata.json.")
-        meta = {"long": {"title": info["title"], "description": info["description"]}}
+    if not metadata_file.is_file():
+        raise Blocked("MATH_METADATA", "Style 4 v2 ZIP requires metadata.json at its root.")
+    meta = _validate_public_metadata(read_json(metadata_file))
     validated_manifest = job / "manifest.json"
     shutil.copyfile(manifest_source, validated_manifest)
     try:
@@ -254,9 +326,7 @@ def load_math_script_input(folder, root, validation_dir):
         raise Blocked("MATH_MANIFEST", "Fish source validation failed.")
     receipt["manifest_sha256"] = digest(validated_manifest)
     write_json(job / "manifest-validation.json", receipt)
-    sources = [narration, manifest_source, script_source, thumbnail, validated_manifest]
-    if metadata_file.is_file():
-        sources.append(metadata_file)
+    sources = [narration, manifest_source, script_source, thumbnail, validated_manifest, metadata_file]
     identities = {str(p): digest(p) for p in sources}
     payload = {
         "mode": "math_board_v2",
