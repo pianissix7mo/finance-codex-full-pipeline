@@ -571,7 +571,9 @@ const CaptionLayer: React.FC<{captions: VideoJob['captions']}> = ({captions}) =>
 };
 
 export const FinanceVideo: React.FC<VideoJob> = ({audio, audioStartFrame = 0, scenes, captions, hook, visualTheme = 'style3', mathMode, mathLayout, mathData, captionOnly = false}) => {
-  if (captionOnly) return <AbsoluteFill style={{backgroundColor: 'transparent'}}><CaptionLayer captions={captions} /></AbsoluteFill>;
+  // All Style 4 math videos are narration + authored board only: never burn in captions.
+  const showCaptions = visualTheme !== 'style4';
+  if (captionOnly) return <AbsoluteFill style={{backgroundColor: 'transparent'}}>{showCaptions && <CaptionLayer captions={captions} />}</AbsoluteFill>;
   return (
     <AbsoluteFill style={{backgroundColor: '#000'}}>
       {audioStartFrame > 0
@@ -601,7 +603,7 @@ export const FinanceVideo: React.FC<VideoJob> = ({audio, audioStartFrame = 0, sc
           </AbsoluteFill>
         </Sequence>
       ))}
-      <CaptionLayer captions={captions} />
+      {showCaptions && <CaptionLayer captions={captions} />}
     </AbsoluteFill>
   );
 };
