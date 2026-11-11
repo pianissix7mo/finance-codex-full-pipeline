@@ -71,10 +71,9 @@ def caption_visible(caption, frame, chunks):
 def changing_frames(props):
     """Return every frame where the browser-painted image can change.
 
-    Style 4 v2 is static after its ten-frame reveal, except for the intro
-    countdown and the two- or three-line caption chunk transitions. Selecting
-    the first frame of each identical interval retains exactly the original
-    full-frame visual, rather than reimplementing formulas or subtitles in FFmpeg.
+    Style 4 v2 has no burned-in captions. Only scene changes,
+    ten-frame formula reveals and the 15-second intro countdown can change
+    pixels. Ignore any obsolete caption data in cached props.
     """
     if props.get("mathMode") != "math_board_v2" or props.get("visualTheme") != "style4":
         raise ValueError("Hybrid renderer accepts Style 4 v2 only")
@@ -82,7 +81,6 @@ def changing_frames(props):
         raise ValueError("Hybrid renderer does not support an embedded video hook")
     total = props.get("durationInFrames")
     scenes = props.get("scenes", [])
-    captions = props.get("captions", [])
     if type(total) is not int or total < 1 or not scenes:
         raise ValueError("Invalid Remotion duration or scenes")
     if any(scene.get("layoutFamily") != "math_board_v2" for scene in scenes):
@@ -92,15 +90,9 @@ def changing_frames(props):
         for s, next_s in zip(scenes, scenes[1:])
     ) or scenes[-1]["startFrame"] + scenes[-1]["durationInFrames"] != total:
         raise ValueError("Math scenes must exactly tile the frame timeline")
-    ordered_captions = sorted(captions, key=lambda c: c["startFrame"])
-    for cap in ordered_captions:
-        if cap["endFrame"] <= cap["startFrame"]:
-            raise ValueError("Invalid caption timing")
-    caption_chunks = [split_caption(cap["text"]) for cap in ordered_captions]
     frames = []
     prev = None
     scene_index = 0
-    cap_index = 0
     for frame in range(total):
         while scene_index + 1 < len(scenes) and frame >= scenes[scene_index + 1]["startFrame"]:
             scene_index += 1
@@ -118,15 +110,7 @@ def changing_frames(props):
             countdown_start = (15 - board["readingCountdownSeconds"]) * FPS
             if countdown_start <= local < 15 * FPS:
                 countdown = board["readingCountdownSeconds"] - (local - countdown_start) // FPS
-        while cap_index < len(ordered_captions) and frame >= ordered_captions[cap_index]["endFrame"]:
-            cap_index += 1
-        cap = ordered_captions[cap_index] if cap_index < len(ordered_captions) else None
-        chunks = caption_chunks[cap_index] if cap is not None else []
-        visible = caption_visible(cap, frame, chunks)
-        # Caption ID is part of the signature even when successive captions
-        # contain identical text: they can have different render layouts.
-        caption_id = cap_index if visible is not None else -1
-        signature = (scene_index, motion, countdown, caption_id, visible)
+        signature = (scene_index, motion, countdown)
         if signature != prev:
             frames.append(frame)
             prev = signature
