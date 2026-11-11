@@ -27,10 +27,7 @@ class MathHybridTests(unittest.TestCase):
                  "mathBoard": {"page": 1, "activeIds": ["formula1"],
                                "revealFrame": 0}},
             ],
-            "captions": [
-                {"text": "First, take a look at this triangle. Now we compare the different lengths.",
-                 "startFrame": 450, "endFrame": 540}
-            ],
+            "captions": [],
         }
 
     def test_keeps_every_countdown_change_and_full_10_frame_reveal(self):
@@ -41,7 +38,7 @@ class MathHybridTests(unittest.TestCase):
         self.assertLess(len(selected), 30)
         self.assertEqual(selected[-1] < 540, True)
 
-    def test_split_caption_equivalent_to_react_timing(self):
+    def test_caption_helper_remains_available_but_math_frames_ignore_captions(self):
         text = "First, take a look at this triangle. Now we compare the different lengths."
         chunks = split_caption(text)
         self.assertGreaterEqual(len(chunks), 2)
@@ -49,8 +46,11 @@ class MathHybridTests(unittest.TestCase):
         self.assertEqual(caption_visible(cap, 450, chunks), chunks[0])
         self.assertEqual(caption_visible(cap, 539, chunks), chunks[-1])
         selected = changing_frames(self.props())
-        # A caption can change while every formula and diagram stays still.
-        self.assertTrue(any(f > 460 for f in selected))
+        self.assertFalse(any(f > 460 for f in selected))
+        # Old cached math jobs may still have captions; these must not change frames.
+        cached = self.props()
+        cached["captions"] = [{"text": text, "startFrame": 450, "endFrame": 540}]
+        self.assertEqual(changing_frames(cached), selected)
         self.assertEqual(split_caption("x < y"), ["x < y"])
 
     def test_invalid_scene_and_other_style_never_hybridize(self):
