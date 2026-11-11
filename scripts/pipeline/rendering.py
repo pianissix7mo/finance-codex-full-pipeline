@@ -133,7 +133,7 @@ def prepare_math_remotion(ctx):
     duration = math.ceil(float(timing["final_duration"]) * 30)
     starts = [0] + [round(seg["final_start"] * 30) for seg in segments[1:]]
     ends = starts[1:] + [duration]
-    scenes, captions = [], []
+    scenes = []
     current_page = None
     layers = []
     for plate, seg, start, end in zip(plates, segments, starts, ends):
@@ -152,16 +152,11 @@ def prepare_math_remotion(ctx):
             # First beat starts after the controller's one-second intro silence.
             "mathRevealFrame": max(0, round(seg["final_start"] * 30) - start),
         })
-        captions.append({
-            "text": str(seg["display_text"]),
-            "startFrame": round(seg["final_start"] * 30),
-            "endFrame": round(seg["final_end"] * 30),
-        })
     target = ctx["job"] / "remotion-job.json"
     props = {
         "visualTheme": "style4",
         "audio": (ctx["public"] / "final-voice.m4a").relative_to(ctx["root"] / "public").as_posix(),
-        "durationInFrames": duration, "scenes": scenes, "captions": captions,
+        "durationInFrames": duration, "scenes": scenes, "captions": [],
     }
     write_json(target, props, compact=True)
     return [target]
@@ -201,7 +196,7 @@ def prepare_math_script_remotion(ctx):
     ends = starts[1:] + [duration]
     if duration <= 0:
         raise Blocked("MATH_TIMING", "Math video must have positive duration.")
-    scenes, captions, remotion_beats = [], [], []
+    scenes, remotion_beats = [], []
     left, right, current_page = [], [], 0
     page_has_graph = {
         page: any(b["page"] == page and
@@ -277,11 +272,6 @@ def prepare_math_script_remotion(ctx):
                 "hasGraph": page_has_graph[page],
             },
         })
-        captions.append({
-            "text": str(seg["display_text"]),
-            "startFrame": round(float(seg["final_start"]) * 30),
-            "endFrame": round(float(seg["final_end"]) * 30),
-        })
     # Both intro modes show a real 15s question slate. Narrated mode reserves
     # that time inside processed Fish audio; older silent mode prepends it.
     intro_frames = 0
@@ -307,9 +297,6 @@ def prepare_math_script_remotion(ctx):
         if not narrated_intro:
             for scene in scenes:
                 scene["startFrame"] += intro_frames
-            for caption in captions:
-                caption["startFrame"] += intro_frames
-                caption["endFrame"] += intro_frames
             for beat in remotion_beats:
                 beat["startFrame"] += intro_frames
                 beat["endFrame"] += intro_frames
@@ -327,7 +314,7 @@ def prepare_math_script_remotion(ctx):
         "mathData": authored.get("data", {}),
         "mathBeats": remotion_beats,
         "audio": (ctx["public"] / "final-voice.m4a").relative_to(ctx["root"] / "public").as_posix(),
-        "durationInFrames": duration, "scenes": scenes, "captions": captions,
+        "durationInFrames": duration, "scenes": scenes, "captions": [],
     }
     target = ctx["job"] / "remotion-job.json"
     write_json(target, props, compact=True)
