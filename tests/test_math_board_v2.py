@@ -2,6 +2,7 @@
 import tempfile
 import unittest
 from pathlib import Path
+from PIL import Image
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -50,6 +51,17 @@ def fixture(base):
         ],
     }
     write_json(base / "math_script.json", math)
+    write_json(base / "metadata.json", {
+        "title": "Quadratic Formula Explained",
+        "description": "Step-by-step quadratic equation reasoning. #CompetitionMath #Algebra",
+        "hashtags": ["#CompetitionMath", "#Algebra"],
+        "tags": ["quadratic equation", "competition math"],
+        "source_type": "practice",
+        "contest": None, "year": None, "question_number": None,
+        "long": {"title": "Quadratic Formula Explained",
+                 "description": "Step-by-step quadratic equation reasoning. #CompetitionMath #Algebra"},
+    })
+    Image.new("RGB", (1280, 720), (16, 24, 39)).save(base / "thumbnail.png")
     return math
 
 
@@ -207,6 +219,64 @@ class MathBoardV2Tests(unittest.TestCase):
         self.assertEqual(padded[round((15 - 0.12) * RATE)], 1)
         with self.assertRaises(ValueError):
             pad_opening_to_fixed_time(sample, 20.0, 15, 0.12)
+
+    def test_requires_publishable_metadata_and_thumbnail_before_fish(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            source = base / "input"
+            fixture(source)
+            (source / "metadata.json").unlink()
+            with self.assertRaises(Blocked) as missing_meta:
+                load_input(source, ROOT, base / "no-meta", visual_theme="style4")
+            self.assertEqual(missing_meta.exception.code, "MATH_METADATA")
+            fixture_metadata = {
+                "title": "Quadratic Formula Explained",
+                "description": "Step-by-step quadratic equation reasoning. #CompetitionMath #Algebra",
+                "hashtags": ["#CompetitionMath", "#Algebra"],
+                "tags": ["quadratic equation", "competition math"],
+                "source_type": "practice",
+                "contest": None, "year": None, "question_number": None,
+                "long": {"title": "Quadratic Formula Explained",
+                         "description": "Step-by-step quadratic equation reasoning. #CompetitionMath #Algebra"},
+            }
+            write_json(source / "metadata.json", fixture_metadata)
+            (source / "thumbnail.png").unlink()
+            with self.assertRaises(Blocked) as missing_cover:
+                load_input(source, ROOT, base / "no-cover", visual_theme="style4")
+            self.assertEqual(missing_cover.exception.code, "MATH_THUMBNAIL")
+            Image.new("RGB", (1280, 720), (16, 24, 39)).save(source / "thumbnail.png")
+            fixture_metadata["long"]["description"] = "Missing public hashtags"
+            write_json(source / "metadata.json", fixture_metadata)
+            with self.assertRaises(Blocked) as wrong_meta:
+                load_input(source, ROOT, base / "bad-meta", visual_theme="style4")
+            self.assertEqual(wrong_meta.exception.code, "MATH_METADATA")
+
+    def test_math_latex_requires_actual_formula_lane_and_page_transition(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            math = fixture(Path(tmp) / "input")
+            math["intro"] = {
+                "duration_seconds": 15, "title": "Try the problem",
+                "question": "Find m_i for each case.",
+                "formula": "m_i",
+            }
+            with self.assertRaises(Blocked) as raw_intro:
+                validate_math_script(math, ["b1", "b2", "b3"])
+            self.assertEqual(raw_intro.exception.code, "MATH_LATEX_LANE")
+            math["intro"]["question"] = "Find the indexed variable in each case."
+            math["intro"]["formula"] = "$m_i$"
+            with self.assertRaises(Blocked) as wrapped:
+                validate_math_script(math, ["b1", "b2", "b3"])
+            self.assertEqual(wrapped.exception.code, "MATH_LATEX_SOURCE")
+            math["intro"]["formula"] = "m_i"
+            math["beats"][0]["actions"][0]["text"] = "Use \\frac{1}{m_i}."
+            with self.assertRaises(Blocked) as raw_action:
+                validate_math_script(math, ["b1", "b2", "b3"])
+            self.assertEqual(raw_action.exception.code, "MATH_LATEX_LANE")
+            math["beats"][0]["actions"][0]["text"] = "Start:"
+            math["beats"][2]["actions"].pop(0)
+            with self.assertRaises(Blocked) as no_page:
+                validate_math_script(math, ["b1", "b2", "b3"])
+            self.assertEqual(no_page.exception.code, "MATH_PAGE")
 
     def test_invalid_action_data_and_layout(self):
         for fault in ("segment", "ref", "page", "duplicate", "target", "path", "html", "layout"):
