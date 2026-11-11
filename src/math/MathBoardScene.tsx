@@ -19,6 +19,7 @@ export const MathBoardScene: React.FC<{
   data: Record<string, MathSvgData>;
 }> = ({board, layout, data}) => {
   const frame = useCurrentFrame();
+  const contentRef = React.useRef<HTMLDivElement>(null);
   const reading = board.page === 0;
   const graphVisible = !reading && board.hasGraph;
   const titleHeight = Math.max(120, Math.min(170, layout.title_height || 150));
@@ -43,6 +44,17 @@ export const MathBoardScene: React.FC<{
     ? (board.left[0]?.text?.length ?? 0) > 470 ? 40 : 48
     : Math.max(28, 42 - Math.max(0, itemCount - 7) * 1.7);
   const rowGap = reading ? 26 : Math.max(9, 21 - Math.max(0, itemCount - 8) * 1.35);
+
+  // Fail the render rather than silently clipping the last mathematical line.
+  // The column is bounded by y=880; scrollHeight catches oversized KaTeX/text.
+  React.useLayoutEffect(() => {
+    const element = contentRef.current;
+    if (!element) return;
+    const overshoot = element.scrollHeight - element.clientHeight;
+    if (overshoot > 2) {
+      throw new Error(`MATH_BOARD_OVERFLOW: page ${board.page} exceeds safe y=${CAPTION_SAFE_TOP_Y} by ${Math.ceil(overshoot)}px. Split this beat across pages.`);
+    }
+  }, [board.page, board.left]);
 
   return <div className="hardmath-board" style={{
     width: W, height: H, position: 'relative', overflow: 'hidden',
@@ -97,7 +109,7 @@ export const MathBoardScene: React.FC<{
       height: mainHeight, boxSizing:'border-box', paddingTop:reading ? 25 : 23,
       paddingBottom: 14,
     }}>
-      <div style={{
+      <div ref={contentRef} style={{
         width: leftWidth, flexShrink:0, minWidth:0, boxSizing:'border-box',
         padding: reading ? '28px 82px 64px' : '9px 39px 7px 14px',
         display:'flex', flexDirection:'column', gap:rowGap,
