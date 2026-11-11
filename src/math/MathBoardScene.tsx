@@ -6,7 +6,10 @@ import {ActionPlayer} from './ActionPlayer';
 const W = 1920;
 const H = 1080;
 const MARGIN = 60;
-const FOOTER_H = 112;
+// CaptionLayer is bottom:44px and up to 116px tall: its upper edge is y=920.
+// Keep EVERY math item entirely above y=880 (40px minimum separation).
+const CAPTION_SAFE_TOP_Y = 880;
+const FOOTER_H = H - CAPTION_SAFE_TOP_Y;
 const INK = '#edf5ff';
 const ACCENT = '#8bdbf5';
 
@@ -19,7 +22,8 @@ export const MathBoardScene: React.FC<{
   const reading = board.page === 0;
   const graphVisible = !reading && board.hasGraph;
   const titleHeight = Math.max(120, Math.min(170, layout.title_height || 150));
-  const mainHeight = H - FOOTER_H - titleHeight;
+  // Main board ends exactly at y=880, independently of title height.
+  const mainHeight = CAPTION_SAFE_TOP_Y - titleHeight;
   const availableWidth = W - 2 * MARGIN;
   const leftWidth = graphVisible ? availableWidth * layout.left_ratio : availableWidth;
   const active = new Set(board.activeIds);
@@ -40,11 +44,16 @@ export const MathBoardScene: React.FC<{
     : Math.max(28, 42 - Math.max(0, itemCount - 7) * 1.7);
   const rowGap = reading ? 26 : Math.max(9, 21 - Math.max(0, itemCount - 8) * 1.35);
 
-  return <div style={{
+  return <div className="hardmath-board" style={{
     width: W, height: H, position: 'relative', overflow: 'hidden',
     color: INK, fontFamily: '"Noto Sans SC", sans-serif',
     background: 'radial-gradient(ellipse 930px 710px at 92% 34%, rgba(33,85,116,0.24), transparent 76%), linear-gradient(130deg, #0b1524 0%, #101e2e 52%, #091420 100%)',
   }}>
+    {/* KaTeX's default display margin is 1em above/below EVERY formula.
+        Compact that whitespace, without reducing the mathematical font size,
+        so several worked equations fit inside the caption-safe board. */}
+    <style>{'.hardmath-board .katex-display { margin: 0.12em 0; }'}</style>
+
     {/* Deterministic, very faint graph-paper texture: visual only. */}
     <div aria-hidden="true" style={{
       position: 'absolute', inset: 0, pointerEvents: 'none',
@@ -141,7 +150,7 @@ export const MathBoardScene: React.FC<{
     </div>
 
     {reading && <div style={{
-      position:'absolute', bottom: 137, left:90, right:90,
+      position:'absolute', bottom: FOOTER_H + 30, left:90, right:90,
       textAlign:'center', fontSize:25, color:'#a4c2d6',
       fontWeight:600,
     }}>{board.readingPrompt}</div>}
