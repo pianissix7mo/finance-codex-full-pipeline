@@ -6,10 +6,10 @@ import {ActionPlayer} from './ActionPlayer';
 const W = 1920;
 const H = 1080;
 const MARGIN = 60;
-// CaptionLayer is bottom:44px and up to 116px tall: its upper edge is y=920.
-// Keep EVERY math item entirely above y=880 (40px minimum separation).
-const CAPTION_SAFE_TOP_Y = 880;
-const FOOTER_H = H - CAPTION_SAFE_TOP_Y;
+// Math board has no burned-in subtitles. Leave a modest bottom visual margin
+// rather than sacrificing 200px for a caption lane that is not rendered.
+const MATH_CONTENT_BOTTOM_Y = 1000;
+const FOOTER_H = H - MATH_CONTENT_BOTTOM_Y;
 const INK = '#edf5ff';
 const ACCENT = '#8bdbf5';
 
@@ -23,8 +23,8 @@ export const MathBoardScene: React.FC<{
   const reading = board.page === 0;
   const graphVisible = !reading && board.hasGraph;
   const titleHeight = Math.max(120, Math.min(170, layout.title_height || 150));
-  // Main board ends exactly at y=880, independently of title height.
-  const mainHeight = CAPTION_SAFE_TOP_Y - titleHeight;
+  // Every math block must fit above y=1000; the remaining 80px stays free.
+  const mainHeight = MATH_CONTENT_BOTTOM_Y - titleHeight;
   const availableWidth = W - 2 * MARGIN;
   const leftWidth = graphVisible ? availableWidth * layout.left_ratio : availableWidth;
   const active = new Set(board.activeIds);
@@ -46,13 +46,13 @@ export const MathBoardScene: React.FC<{
   const rowGap = reading ? 26 : Math.max(9, 21 - Math.max(0, itemCount - 8) * 1.35);
 
   // Fail the render rather than silently clipping the last mathematical line.
-  // The column is bounded by y=880; scrollHeight catches oversized KaTeX/text.
+  // The column is bounded by y=1000; scrollHeight catches oversized KaTeX/text.
   React.useLayoutEffect(() => {
     const element = contentRef.current;
     if (!element) return;
     const overshoot = element.scrollHeight - element.clientHeight;
     if (overshoot > 2) {
-      throw new Error(`MATH_BOARD_OVERFLOW: page ${board.page} exceeds safe y=${CAPTION_SAFE_TOP_Y} by ${Math.ceil(overshoot)}px. Split this beat across pages.`);
+      throw new Error(`MATH_BOARD_OVERFLOW: page ${board.page} exceeds safe y=${MATH_CONTENT_BOTTOM_Y} by ${Math.ceil(overshoot)}px. Split this beat across pages.`);
     }
   }, [board.page, board.left]);
 
@@ -63,7 +63,7 @@ export const MathBoardScene: React.FC<{
   }}>
     {/* KaTeX's default display margin is 1em above/below EVERY formula.
         Compact that whitespace, without reducing the mathematical font size,
-        so several worked equations fit inside the caption-safe board. */}
+        so worked equations fit without smaller fonts or unnecessary page changes. */}
     <style>{'.hardmath-board .katex-display { margin: 0.12em 0; }'}</style>
 
     {/* Deterministic, very faint graph-paper texture: visual only. */}
@@ -162,7 +162,7 @@ export const MathBoardScene: React.FC<{
     </div>
 
     {reading && <div style={{
-      position:'absolute', bottom: FOOTER_H + 30, left:90, right:90,
+      position:'absolute', bottom: 24, left:90, right:90,
       textAlign:'center', fontSize:25, color:'#a4c2d6',
       fontWeight:600,
     }}>{board.readingPrompt}</div>}
@@ -177,7 +177,7 @@ export const MathBoardScene: React.FC<{
       fontVariantNumeric:'tabular-nums',
     }}>{countdown}</div>}
 
-    {/* Keep the caption-safe bottom lane. CaptionLayer belongs to video.tsx. */}
+    {/* Small bottom design rail; no caption or math content belongs here. */}
     <div style={{
       position:'absolute', bottom:0, height:FOOTER_H, width:'100%',
       background:'linear-gradient(to bottom, rgba(7,15,25,0.11), rgba(5,13,23,0.91))',
