@@ -6,6 +6,14 @@ ZIP files: original_narration.txt, fish_manifest.json, math_script.json.
 Optional: metadata.json and thumbnail.jpg/png.
 The EXE does not generate math illustrations. Author the math_script in the ZIP.
 
+**Style 4 math videos have NO burned-in subtitle layer (both legacy and v2).**
+Fish Audio narration is unchanged, and all equations and teaching notes must be
+explicitly authored as board actions. The Remotion math renderer omits captions,
+and the math pipeline exports an empty captions array. Other video styles retain
+normal subtitles. The board now reserves only the bottom 80px visual margin:
+math content must fit at or above **Y=1000** in a 1920x1080 frame; any overflow
+must trigger a rendering error, not silent clipping.
+
 For a **15-second question reading page with an English spoken welcome and a
 visual 5-4-3-2-1 countdown**, use the first Fish segment for the welcome.
 The full question stays visible for the whole 15 seconds; the countdown
@@ -36,8 +44,8 @@ speech must fit within 15 seconds; no narration is truncated. The 5..1
 countdown renders visually over the question, one integer per second; numbers
 are never spoken. The refreshed Style 4 math board uses the existing `title_height` (typically
 150 px) to display the authored problem/section title. **Do not display PAGE 01,
-PAGE 02, or other numerical page badges.** Keep the lower caption-safe lane
-free of proof steps or SVG labels.
+PAGE 02, or other numerical page badges.** Keep all mathematical content inside the full board area above Y=1000;
+keep the bottom 80px clear as a visual margin.
 
 Legacy optional intro without narration_segment_id still behaves as a silent
 intro reading page, but all new math videos should use narrated-intro mode.
