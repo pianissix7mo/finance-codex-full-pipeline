@@ -130,7 +130,7 @@ class MathBoardV2Tests(unittest.TestCase):
             self.assertEqual([s["durationInFrames"] for s in props["scenes"]], [450, 90, 120, 90])
             self.assertEqual(props["scenes"][0]["mathBoard"]["left"][0]["text"], authored["intro"]["question"])
             self.assertEqual(props["scenes"][0]["mathBoard"]["left"][1]["latex"], "x^2=4")
-            self.assertEqual(props["captions"][0]["startFrame"], 480)
+            self.assertEqual(props["captions"], [])
             self.assertEqual(props["mathBeats"][0]["startFrame"], 480)
             self.assertEqual(props["mathBeats"][-1]["endFrame"], 750)
             self.assertEqual(props["scenes"][1]["mathBoard"]["revealFrame"], 30)
@@ -192,8 +192,7 @@ class MathBoardV2Tests(unittest.TestCase):
             self.assertEqual(props["scenes"][0]["mathBoard"]["readingCountdownSeconds"], 5)
             self.assertEqual(len(props["mathBeats"]), 3)
             self.assertEqual(props["mathBeats"][0]["actions"], [])
-            self.assertEqual(props["captions"][0]["startFrame"], 450)
-            self.assertEqual(len(props["captions"]), 2)
+            self.assertEqual(props["captions"], [])
             self.assertEqual(len(manifest), 3)
 
     def test_audio_reading_pause_has_exact_sample_alignment(self):
