@@ -25,40 +25,17 @@ Use KaTeX formula fields for every subscript, power, fraction, equation and
 trigonometric function. `intro.question`, `add_text` and `replace.text`
 are **plain text only**: raw `m_i`, `x^2`, `\\frac` or `\\prod` in
 them will be rejected. The `intro.formula`, `add_latex` and
-`replace.latex` values must be bare KaTeX strings **without** `# Math Style 4 v2 - ZIP contract
+`replace.latex` values must be bare KaTeX strings **without**
+dollar-sign math delimiters, `\\(...\\)`, or Markdown fences.
+The renderer fails on invalid KaTeX instead of showing raw source.
+Each `new_page` must be the first action in the first beat of the next page.
+Style 4 v2 has no burned-in captions, but retains the complete Fish narration.
 
-This mode uses Remotion + bundled KaTeX + typed SVG, without PNG overlays.
-
-For all **new Style 4 v2 / HardMathDecoded ZIPs**, the ZIP root MUST contain:
-- `original_narration.txt`, `fish_manifest.json`, `math_script.json`
-- `metadata.json` with title, description, hashtags, tags, verified source fields and `long` mapping
-- exactly one real `thumbnail.png`, `thumbnail.jpg` or `thumbnail.jpeg` (16:9, at least 1280x720)
-
-The EXE validates those files **before paid Fish requests** and rejects incomplete
-Style 4 v2 packages. It does not generate mathematical illustrations, title
-card artwork, or publishable thumbnails. The legacy PNG-based math_board input
-retains its old optional-metadata/cover behavior for compatibility with existing
-archived ZIPs; new productions must use v2.
-
-**Style 4 math videos have NO burned-in subtitle layer (both legacy and v2).**
-Fish Audio narration is unchanged, and all equations and teaching notes must be
-explicitly authored as board actions. The Remotion math renderer omits captions,
-and the math pipeline exports an empty captions array. Other video styles retain
-normal subtitles. The board now reserves only the bottom 80px visual margin:
-math content must fit at or above **Y=1000** in a 1920x1080 frame; any overflow
-must trigger a rendering error, not silent clipping.
-
-, `$`,
-`\\(...\\)` or Markdown fences. The renderer fails on invalid KaTeX
-instead of showing the raw source. Each `new_page` must be the first action
-in the first beat of the next page and appear once at that transition. Style 4
-v2 has no burned-in captions, but retains the complete Fish narration.
-
-The renderer checks for mathematical overflow in both directions, including
+The renderer checks mathematical overflow in both directions, including
 the reading slate, long formulas, header titles and typed SVG viewBoxes.
-All text and SVG ink must remain in the visible safe area; use another authored
-page or aligned formulas when needed, **not** 78 tiny beats or font reduction
-to hide cropping. These checks do not replace final visual review.
+All text and SVG ink must stay in the visible safe area; use another authored
+page or aligned formulas when necessary, not dozens of unnecessary extra beats.
+These checks do not replace final visual review.
 
 For a **15-second question reading page with an English spoken welcome and a
 visual 5-4-3-2-1 countdown**, use the first Fish segment for the welcome.
