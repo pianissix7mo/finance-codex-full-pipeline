@@ -3,6 +3,13 @@ on:
   push:
     branches: [feat/math-board-v2-remotion, feat/math-board-15s-reading-page, feat/math-15s-narrated-intro-countdown-no-header, feature/mathboard-visual-refresh-20261028]
   workflow_dispatch:
+  pull_request:
+    paths:
+      - 'scripts/pipeline/math_script.py'
+      - 'src/math/**'
+      - 'tests/test_math_board_v2.py'
+      - 'docs/math_board_v2.md'
+      - '.github/workflows/math-board-v2-ci.yml'
 permissions:
   contents: read
 jobs:
