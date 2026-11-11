@@ -30,7 +30,8 @@ _UNRENDERED_MATH = re.compile(
 
 
 def _plain_math_text(value, field):
-    if _UNRENDERED_MATH.search(value) or "$" in value or r"\(" in value or r"\[" in value:
+    if (_UNRENDERED_MATH.search(value) or "$" in value or re.search(r"\$[^$\n]+\$", value)
+            or r"\(" in value or r"\[" in value):
         raise Blocked("MATH_LATEX_LANE", field + " contains unrendered math notation; move it into a KaTeX latex field.")
 
 
@@ -205,7 +206,7 @@ def validate_math_script(raw, segment_ids):
         if not isinstance(actions, list) or len(actions) > 30:
             raise Blocked("MATH_ACTIONS", "Every beat needs an actions array (up to 30).")
         turning = index > 0 and page != beats[index - 1]["page"]
-        if turning and (not actions or actions[0].get("type") != "new_page"):
+        if turning and (not actions or not isinstance(actions[0], dict) or actions[0].get("type") != "new_page"):
             raise Blocked("MATH_PAGE", "The first action on each new page must be new_page.")
         if sum(isinstance(a, dict) and a.get("type") == "new_page" for a in actions) != int(turning):
             raise Blocked("MATH_PAGE", "new_page must occur exactly once at the beginning of a page transition.")
