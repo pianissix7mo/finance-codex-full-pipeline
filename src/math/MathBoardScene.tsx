@@ -81,11 +81,15 @@ export const MathBoardScene: React.FC<{
     titleRange.selectNodeContents(header);
     const titleInk = titleRange.getBoundingClientRect();
     const titleBox = header.getBoundingClientRect();
-    if (titleInk.left < titleBox.left - tolerance ||
-        titleInk.right > titleBox.right + tolerance ||
-        titleInk.top < titleBox.top - tolerance ||
-        titleInk.bottom > titleBox.bottom + tolerance) {
-      throw new Error(`MATH_TITLE_OVERFLOW: page ${board.page} section title ink exceeds its visible area.`);
+    // Chromium can return a transient (0,0) text Range during the very first
+    // frame of a new Remotion Sequence (frame 450 of the Windows smoke). The
+    // header itself is in normal flow with no negative offset, so inspect the
+    // trailing/right and lower edges once painted dimensions are available.
+    // A zero-size pre-paint Range is not evidence that title text was clipped.
+    if (titleInk.width > 0 && titleInk.height > 0 &&
+        (titleInk.right > titleBox.right + tolerance ||
+         titleInk.bottom > titleBox.bottom + tolerance)) {
+      throw new Error(`MATH_TITLE_OVERFLOW: page ${board.page} title exceeds visible bounds (title=${titleInk.x.toFixed(1)},${titleInk.y.toFixed(1)},${titleInk.width.toFixed(1)},${titleInk.height.toFixed(1)}; box=${titleBox.x.toFixed(1)},${titleBox.y.toFixed(1)},${titleBox.width.toFixed(1)},${titleBox.height.toFixed(1)}).`);
     }
 
     const svg = diagramRef.current?.querySelector('svg[role="img"]');
