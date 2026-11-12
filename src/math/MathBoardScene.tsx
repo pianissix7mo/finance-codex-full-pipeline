@@ -81,13 +81,14 @@ export const MathBoardScene: React.FC<{
     titleRange.selectNodeContents(header);
     const titleInk = titleRange.getBoundingClientRect();
     const titleBox = header.getBoundingClientRect();
-    // Chromium can return a transient (0,0) text Range during the very first
-    // frame of a new Remotion Sequence (frame 450 of the Windows smoke). The
-    // header itself is in normal flow with no negative offset, so inspect the
-    // trailing/right and lower edges once painted dimensions are available.
-    // A zero-size pre-paint Range is not evidence that title text was clipped.
+    // Title font glyphs can be 69px tall at fontSize 47 on Chromium even
+    // though CSS line-height 1.16 creates only a 54.5px clip box. The title
+    // uses line-height 1.6 above to contain real glyph ink. Keep measuring the
+    // painted text (rather than relying on scrollHeight) at scene boundaries.
     if (titleInk.width > 0 && titleInk.height > 0 &&
-        (titleInk.right > titleBox.right + tolerance ||
+        (titleInk.left < titleBox.left - tolerance ||
+         titleInk.right > titleBox.right + tolerance ||
+         titleInk.top < titleBox.top - tolerance ||
          titleInk.bottom > titleBox.bottom + tolerance)) {
       throw new Error(`MATH_TITLE_OVERFLOW: page ${board.page} title exceeds visible bounds (title=${titleInk.x.toFixed(1)},${titleInk.y.toFixed(1)},${titleInk.width.toFixed(1)},${titleInk.height.toFixed(1)}; box=${titleBox.x.toFixed(1)},${titleBox.y.toFixed(1)},${titleBox.width.toFixed(1)},${titleBox.height.toFixed(1)}).`);
     }
@@ -141,7 +142,7 @@ export const MathBoardScene: React.FC<{
         <div style={{flex:1}}/>
       </div>
       <div ref={titleRef} style={{
-        fontSize: titleFont, fontWeight: 800, lineHeight: 1.16,
+        fontSize: titleFont, fontWeight: 800, lineHeight: 1.6,
         color: '#f3f8ff', letterSpacing: -0.8, overflow: 'hidden',
         maxWidth: 1760,
       }}>{title}</div>
