@@ -47,26 +47,51 @@ export const MathBoardScene: React.FC<{
     : Math.max(28, 42 - Math.max(0, itemCount - 7) * 1.7);
   const rowGap = reading ? 26 : Math.max(9, 21 - Math.max(0, itemCount - 8) * 1.35);
 
-  // Fail the render instead of hiding a fractional bar, long denominator,
-  // wide equation, title or SVG label. CSS clipping is not a valid fix.
+  // The scrollWidth/scrollHeight of a clipped flex column can include anonymous
+  // layout boxes and subpixel rounding even when all visible ink fits. This was
+  // especially brittle for multi-frame Chromium rendering on Windows. Inspect
+  // real painted element bounds instead; an oversized KaTeX expression still
+  // fails, while invisible scroll bookkeeping does not reject valid pages.
   React.useLayoutEffect(() => {
     const element = contentRef.current;
     const header = titleRef.current;
     if (!element || !header) return;
-    const bottomOverflow = element.scrollHeight - element.clientHeight;
-    const sideOverflow = element.scrollWidth - element.clientWidth;
-    if (bottomOverflow > 2 || sideOverflow > 2) {
-      throw new Error(`MATH_BOARD_OVERFLOW: page ${board.page} mathematical content does not fit above y=${MATH_CONTENT_BOTTOM_Y} (vertical ${Math.ceil(bottomOverflow)}px, horizontal ${Math.ceil(sideOverflow)}px). Use new_page or shorter aligned lines.`);
+    const tolerance = 2;
+    const contentBox = element.getBoundingClientRect();
+    const inkNodes = [
+      ...Array.from(element.children),
+      ...Array.from(element.querySelectorAll('.katex-html')),
+    ];
+    const over = {left: 0, right: 0, top: 0, bottom: 0};
+    for (const inkNode of inkNodes) {
+      const rect = inkNode.getBoundingClientRect();
+      if (!rect.width && !rect.height) continue;
+      over.left = Math.max(over.left, contentBox.left - rect.left);
+      over.right = Math.max(over.right, rect.right - contentBox.right);
+      over.top = Math.max(over.top, contentBox.top - rect.top);
+      over.bottom = Math.max(over.bottom, rect.bottom - contentBox.bottom);
     }
-    if (header.scrollWidth - header.clientWidth > 2 ||
-        header.scrollHeight - header.clientHeight > 2) {
-      throw new Error(`MATH_TITLE_OVERFLOW: page ${board.page} section title is clipped.`);
+    if (Math.max(...Object.values(over)) > tolerance) {
+      throw new Error(`MATH_BOARD_OVERFLOW: page ${board.page} exceeds safe y=${MATH_CONTENT_BOTTOM_Y} or the board width by ${JSON.stringify(over)} pixels. Split the page or align the equation.`);
     }
+
+    // A text Range measures the actual title ink, whereas scrollHeight on an
+    // overflow:hidden title includes font-specific invisible line-box slack.
+    const titleRange = document.createRange();
+    titleRange.selectNodeContents(header);
+    const titleInk = titleRange.getBoundingClientRect();
+    const titleBox = header.getBoundingClientRect();
+    if (titleInk.left < titleBox.left - tolerance ||
+        titleInk.right > titleBox.right + tolerance ||
+        titleInk.top < titleBox.top - tolerance ||
+        titleInk.bottom > titleBox.bottom + tolerance) {
+      throw new Error(`MATH_TITLE_OVERFLOW: page ${board.page} section title ink exceeds its visible area.`);
+    }
+
     const svg = diagramRef.current?.querySelector('svg[role="img"]');
-    if (svg instanceof SVGSVGElement) {
+    if (svg && typeof SVGSVGElement !== 'undefined' && svg instanceof SVGSVGElement) {
       const ink = svg.getBBox();
       const view = svg.viewBox.baseVal;
-      const tolerance = 2;
       if (ink.x < view.x - tolerance || ink.y < view.y - tolerance ||
           ink.x + ink.width > view.x + view.width + tolerance ||
           ink.y + ink.height > view.y + view.height + tolerance) {
