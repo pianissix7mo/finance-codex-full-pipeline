@@ -158,7 +158,11 @@ class App:
             for task_id in pending:
                 if self.processing_stop.is_set():return
                 try:
-                    result=self.engine.finalize_processing(task_id)
+                    # Only an active YouTube reconciliation request prevents sleep;
+                    # the 30-second idle polling interval must not keep the PC awake.
+                    from pipeline.power import keep_awake
+                    with keep_awake():
+                        result=self.engine.finalize_processing(task_id)
                 except Exception as exc:
                     result={'status':'pending','reason':type(exc).__name__}
                 if self.processing_stop.is_set():return
@@ -278,7 +282,15 @@ class App:
             self.render_progress_label.set('渲染进度：—')
             self.action_states()
         def run():
-            try: fn()
+            try:
+                if quiet:
+                    fn()
+                else:
+                    # Hold a power request only for work (queue jobs, ZIP validation,
+                    # account operations), never while the idle GUI is open.
+                    from pipeline.power import keep_awake
+                    with keep_awake():
+                        fn()
             except Exception as exc:
                 # Credentials are never echoed; network errors use operation type only.
                 self.emit('error',str(exc) if isinstance(exc,ValueError) else '操作失败：'+type(exc).__name__+'；请检查配置或网络。')
@@ -684,9 +696,6 @@ def _run_app():
 
 
 def main():
-    # Protect the ENTIRE desktop lifetime, including idle GUI, queue wait,
-    # upload and read-only Processing. Never request DisplayRequired, so
-    # Windows may switch the monitor off normally.
-    from pipeline.power import keep_awake
-    with keep_awake():
-        return _run_app()
+    # An open/idle GUI must not inhibit Windows sleep. Active workers, the
+    # production queue, and direct CLI runs own their power requests instead.
+    return _run_app()
