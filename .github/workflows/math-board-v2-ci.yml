@@ -36,4 +36,9 @@ jobs:
       - run: npx remotion still src/index.ts FinanceVideo math-v2-reading.png --frame=225 --props=math-v2-smoke-props.json
       - run: npx remotion still src/index.ts FinanceVideo math-v2-countdown.png --frame=345 --props=math-v2-smoke-props.json
       - run: npx remotion still src/index.ts FinanceVideo math-v2-smoke.png --frame=468 --props=math-v2-smoke-props.json
+      # Match the Windows release smoke exactly. Individual Linux stills alone
+      # did not exercise the batch frame renderer or frame 0 / transition 450.
+      - run: |
+          npx remotion render src/index.ts FinanceVideo math-v2-batch-smoke --props=math-v2-smoke-props.json --frames=0,300,345,450,468 --sequence --image-format=png --image-sequence-pattern=frame_[frame].[ext]
+          python -c "from pathlib import Path; p=Path('math-v2-batch-smoke'); f=list(p.glob('frame_*.png')); assert len(f)==5, f"
       - run: python -c "from PIL import Image; assert all(Image.open(p).size == (1920, 1080) for p in ('math-v2-reading.png', 'math-v2-countdown.png', 'math-v2-smoke.png'))"
