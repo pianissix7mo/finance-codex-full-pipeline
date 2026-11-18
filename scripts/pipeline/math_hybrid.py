@@ -175,12 +175,12 @@ def _encode_ffmpeg(ctx, concat_file, props, dest, use_gpu):
                 "-r", str(FPS), "-fps_mode", "cfr",
                 "-frames:v", str(props["durationInFrames"]),
                 "-pix_fmt", "yuv420p", "-vf", "format=yuv420p",
-                "-af", "aresample=async=1:first_pts=0,apad"]
+                "-af", "aresample=async=1:first_pts=0,apad,atrim=duration=%.9f" % duration]
     if use_gpu:
         command += ["-c:v", "h264_nvenc", "-b:v", "16M"]
     else:
         command += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "19"]
-    command += ["-c:a", "aac", "-b:a", "192k", "-t", "%.9f" % duration,
+    command += ["-c:a", "aac", "-b:a", "192k",
                 "-movflags", "+faststart", str(dest)]
     done = subprocess.run(command, cwd=root, capture_output=True,
                           text=True, encoding="utf-8", errors="replace", timeout=3600)
@@ -188,6 +188,39 @@ def _encode_ffmpeg(ctx, concat_file, props, dest, use_gpu):
         raise RuntimeError("FFmpeg hybrid encoding failed: " + done.stderr[-2500:])
     if not dest.is_file() or dest.stat().st_size < 2048:
         raise RuntimeError("FFmpeg hybrid video is empty")
+    # The concat demuxer needs its final sentinel picture to hold the last
+    # frame. An output -t at exactly the target time can discard that sentinel,
+    # silently truncating video/audio long before -frames:v is reached.
+    # Audio is independently bounded by atrim; verify both streams here.
+    ffprobe = shutil.which("ffprobe")
+    if not ffprobe:
+        raise RuntimeError("FFprobe not found for hybrid output verification")
+    verified = subprocess.run(
+        [ffprobe, "-v", "error", "-show_entries",
+         "stream=codec_type,nb_frames,duration", "-of", "json", str(dest)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        timeout=60,
+    )
+    if verified.returncode:
+        raise RuntimeError("FFprobe could not verify hybrid output: " + verified.stderr[-1000:])
+    try:
+        streams = json.loads(verified.stdout)["streams"]
+        video = next(s for s in streams if s.get("codec_type") == "video")
+        narration = next(s for s in streams if s.get("codec_type") == "audio")
+        frame_count = int(video["nb_frames"])
+        video_seconds = float(video["duration"])
+        audio_seconds = float(narration["duration"])
+    except (ValueError, KeyError, StopIteration, TypeError) as exc:
+        raise RuntimeError("Invalid hybrid output stream metadata") from exc
+    if (frame_count != props["durationInFrames"] or
+            abs(video_seconds - duration) > 0.10 or
+            abs(audio_seconds - duration) > 0.15):
+        raise RuntimeError(
+            "Hybrid output truncated: "
+            f"frames={frame_count}/{props['durationInFrames']}, "
+            f"video={video_seconds:.3f}s, audio={audio_seconds:.3f}s, "
+            f"expected={duration:.3f}s"
+        )
     return done.stderr
 
 
