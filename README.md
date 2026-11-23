@@ -2,7 +2,7 @@
 
 Windows 10 / Windows 11 x64 本地 Long-only 视频批量制作工具。`main` 是生产维护分支；历史科技／研究主题预览分支仍在构建白名单内。完整运行包包含 Python、Node、字体、Chromium 和 FFmpeg，不应只复制 EXE。
 
-生产流程：最终 ZIP 验证 → 自动生成每页 Fish Manifest（数学板书保留独立契约）→ 配音缓存 → 音频清理与固定语速 → 按 Fish 实测时长绑定画面 → Remotion/FFmpeg。新任务不再采用四卡；旧四卡已冻结任务仍可安全恢复。视频 A 的 Stage 8 渲染输出和 SHA256 检查点持久化后，视频 B 可以立即开始制作；A 继续媒体 QA → E 盘保存与 YouTube 上传并行 → 后台只读 Processing 核对 → 确认后清理中间媒体。队列支持 1–80 个 ZIP，最多三个视频控制器同时执行，YouTube 上传保持单槽。
+生产流程：最终 ZIP 验证 → 自动生成每页 Fish Manifest（数学板书保留独立契约）→ 配音缓存 → 音频清理与固定语速 → 按 Fish 实测时长绑定画面 → Remotion/FFmpeg。新任务不再采用四卡；旧四卡已冻结任务仍可安全恢复。视频 A 的 Stage 8 渲染输出和 SHA256 检查点持久化后，视频 B 可以立即开始制作；A 继续媒体 QA → E 盘保存与 YouTube 上传并行 → 后台只读 Processing 核对 → 确认后清理中间媒体。队列支持 1–100 个 ZIP，最多三个视频控制器同时执行，YouTube 上传保持单槽。
 
 原稿和完整输入是内容权威。软件不规划、重写或补齐文案、Metadata、卡片或背景。新任务语速为 1.100–1.120，冻结后全视频固定；旧已冻结倍率保持原值。凭据使用 Windows Credential Manager，上传会话使用 DPAPI。
 
