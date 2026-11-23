@@ -487,7 +487,7 @@ class App:
         window.title('预览批量公开时间（多伦多）')
         window.geometry('930x610')
         window.transient(self.root)
-        ttk.Label(window,text=f'日期范围：{start_text} 至 {end_text}，共 {len(pending)} 条；按当前 ZIP 顺序均匀排期。首尾各为多伦多时间中午 12:00，最多可排到两年后。',wraplength=885).pack(padx=12,pady=(12,5),anchor='w')
+        ttk.Label(window,text=f'日期范围：{start_text} 至 {end_text}，共 {len(pending)} 条；按当前 ZIP 顺序均匀排期。首尾各为多伦多时间晚上 20:00，最远可排至本次操作时间的两年后。',wraplength=885).pack(padx=12,pady=(12,5),anchor='w')
         ttk.Label(window,text='注意：渲染完成即启动下一条，上传保持单槽；如果制作赶不上预约公开时间，YouTube 可能拒绝排期。请给第一条预留足够的制作和上传时间。',wraplength=885).pack(padx=12,pady=5,anchor='w')
         table_frame=ttk.Frame(window);table_frame.pack(fill='both',expand=True,padx=12,pady=6)
         preview=ttk.Treeview(table_frame,columns=('index','name','local'),show='headings')

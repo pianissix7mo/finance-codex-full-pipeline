@@ -112,18 +112,18 @@ class SpeedScheduleTests(unittest.TestCase):
         now=datetime(2027,3,1,12,0,tzinfo=timezone.utc)
         slots=evenly_spaced_publish_times('2027-03-13','2027-03-15',3,now=now)
         self.assertEqual([s['utc'] for s in slots],[
-            '2027-03-13T17:00:00Z','2027-03-14T16:30:00Z','2027-03-15T16:00:00Z'])
+            '2027-03-14T01:00:00Z','2027-03-15T00:30:00Z','2027-03-16T00:00:00Z'])
         self.assertIn('EST',slots[0]['local'])
         self.assertIn('EDT',slots[1]['local'])
-        self.assertEqual(slots[-1]['local'],'2027-03-15 12:00:00 EDT')
+        self.assertEqual(slots[-1]['local'],'2027-03-15 20:00:00 EDT')
     def test_bulk_schedule_75_and_100_items_and_reject_101(self):
         now=datetime(2027,1,1,12,0,tzinfo=timezone.utc)
         for count in (75,100):
             with self.subTest(count=count), tempfile.TemporaryDirectory() as temp:
                 slots=evenly_spaced_publish_times('2027-01-02','2027-01-31',count,now=now)
                 self.assertEqual(len(slots),count)
-                self.assertEqual(slots[0]['utc'],'2027-01-02T17:00:00Z')
-                self.assertEqual(slots[-1]['utc'],'2027-01-31T17:00:00Z')
+                self.assertEqual(slots[0]['utc'],'2027-01-03T01:00:00Z')
+                self.assertEqual(slots[-1]['utc'],'2027-02-01T01:00:00Z')
                 self.assertEqual(len({slot['utc'] for slot in slots}),count)
                 root=Path(temp)
                 paths=[]
@@ -146,8 +146,12 @@ class SpeedScheduleTests(unittest.TestCase):
                 evenly_spaced_publish_times('2027-01-02','2027-01-31',count,now=now)
     def test_bulk_schedule_two_calendar_year_limit_and_past_dates(self):
         now=datetime(2027,1,1,12,0,tzinfo=timezone.utc)
-        slots=evenly_spaced_publish_times('2027-01-02','2029-01-01',2,now=now)
-        self.assertEqual(slots[-1]['local'],'2029-01-01 12:00:00 EST')
+        slots=evenly_spaced_publish_times('2027-01-02','2028-12-31',2,now=now)
+        self.assertEqual(slots[-1]['local'],'2028-12-31 20:00:00 EST')
+        with self.assertRaisesRegex(ValueError,'两年后'):
+            evenly_spaced_publish_times('2027-01-02','2029-01-01',2,now=now)
+        late_use=datetime(2027,1,2,2,0,tzinfo=timezone.utc)
+        self.assertEqual(evenly_spaced_publish_times('2027-01-02','2029-01-01',2,now=late_use)[-1]['local'],'2029-01-01 20:00:00 EST')
         for start,end in [
             ('2026-12-31','2027-01-02'),
             ('2027-01-02','2029-01-02'),
@@ -158,14 +162,14 @@ class SpeedScheduleTests(unittest.TestCase):
         ]:
             with self.subTest(start=start,end=end),self.assertRaises(ValueError):
                 evenly_spaced_publish_times(start,end,2,now=now)
-        late_today=datetime(2027,1,1,18,0,tzinfo=timezone.utc)
-        with self.assertRaisesRegex(ValueError,'中午12:00已过'):
+        late_today=datetime(2027,1,2,2,0,tzinfo=timezone.utc)
+        with self.assertRaisesRegex(ValueError,'晚上20:00已过'):
             evenly_spaced_publish_times('2027-01-01','2027-01-02',2,now=late_today)
     def test_bulk_schedule_single_video_and_leap_day_limit(self):
-        now=datetime(2028,2,29,14,0,tzinfo=timezone.utc)
+        now=datetime(2028,3,1,3,0,tzinfo=timezone.utc)
         slots=evenly_spaced_publish_times('2028-03-01','2028-03-01',1,now=now)
-        self.assertEqual(slots[0]['utc'],'2028-03-01T17:00:00Z')
-        self.assertEqual(evenly_spaced_publish_times('2028-03-01','2030-02-28',2,now=now)[-1]['local'],'2030-02-28 12:00:00 EST')
+        self.assertEqual(slots[0]['utc'],'2028-03-02T01:00:00Z')
+        self.assertEqual(evenly_spaced_publish_times('2028-03-01','2030-02-28',2,now=now)[-1]['local'],'2030-02-28 20:00:00 EST')
         with self.assertRaisesRegex(ValueError,'两年后'):
             evenly_spaced_publish_times('2028-03-01','2030-03-01',2,now=now)
         with self.assertRaisesRegex(ValueError,'必须不同'):
