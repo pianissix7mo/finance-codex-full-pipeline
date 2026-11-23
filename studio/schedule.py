@@ -26,12 +26,12 @@ def _parse_day(value):
 
 
 def evenly_spaced_publish_times(start_date, end_date, count, *, now=None, zone='America/Toronto'):
-    """Distribute slots evenly in real UTC seconds between local-noon date endpoints.
+    """Distribute slots evenly in real UTC seconds between local 20:00 date endpoints.
 
-    The first and last videos publish at 12:00 local time on the selected days.
+    The first and last videos publish at 20:00 local time on the selected days.
     Interior slots may use other local times, especially when the dates span DST.
-    The start must be in the future and no selected date may exceed two calendar
-    years after today's date in the configured local zone.
+    The start must be in the future and no publication timestamp may exceed two
+    calendar years after the moment of preview in the configured local zone.
     """
     if not isinstance(count, int) or isinstance(count, bool) or not 1 <= count <= 100:
         raise ValueError('视频数量必须在 1 到 100 之间。')
@@ -42,19 +42,21 @@ def evenly_spaced_publish_times(start_date, end_date, count, *, now=None, zone='
         raise ValueError('当前时间必须包含时区。')
     local_now = current.astimezone(local_tz)
     today = local_now.date()
-    latest = _two_years_later(today)
+    latest = _two_years_later(local_now)
     if start < today:
         raise ValueError('开始日期不能早于今天。')
-    if start > latest or end > latest:
-        raise ValueError(f'开始和结束日期最远只能选到两年后（{latest.isoformat()}）。')
+    if start > latest.date() or end > latest.date():
+        raise ValueError(f'结束时间不能超过当前操作时间的两年后（{latest:%Y-%m-%d %H:%M} 多伦多时间）。')
     if end < start:
         raise ValueError('结束日期不能早于开始日期。')
     if count > 1 and end == start:
         raise ValueError('多条视频的开始和结束日期必须不同。')
-    first_local = datetime.combine(start, time(12, 0), tzinfo=local_tz)
-    last_local = datetime.combine(end, time(12, 0), tzinfo=local_tz)
+    first_local = datetime.combine(start, time(20, 0), tzinfo=local_tz)
+    last_local = datetime.combine(end, time(20, 0), tzinfo=local_tz)
+    if last_local > latest:
+        raise ValueError(f'结束时间不能超过当前操作时间的两年后（{latest:%Y-%m-%d %H:%M} 多伦多时间）。')
     if first_local <= local_now:
-        raise ValueError('开始日期的中午12:00已过，请选择未来日期。')
+        raise ValueError('开始日期的晚上20:00已过，请选择未来日期。')
 
     first = first_local.astimezone(timezone.utc)
     last = last_local.astimezone(timezone.utc)
