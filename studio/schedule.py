@@ -1,25 +1,68 @@
-from datetime import datetime, timezone
+"""Inclusive date-range scheduling for up to 100 queued YouTube videos."""
+from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 
-def evenly_spaced_publish_times(start_hours, end_hours, count, *, now=None, zone='America/Toronto'):
-    """Inclusive UTC time range. 1,30,30 means precisely one release per hour."""
-    from datetime import timedelta
-    if not all(isinstance(v, int) and not isinstance(v, bool) for v in (start_hours, end_hours, count)):
-        raise ValueError('批量排期只能使用整数小时。')
-    if not 1 <= count <= 80:
-        raise ValueError('视频数量必须在 1 到 80 之间。')
-    if start_hours < 1 or end_hours > 8760 or end_hours < start_hours:
-        raise ValueError('起始小时必须至少为 1，结束小时不小于起始小时，且不得超过 8760。')
-    if count > 1 and end_hours == start_hours:
-        raise ValueError('多条视频的结束小时必须大于起始小时。')
-    base = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).replace(microsecond=0)
+def _two_years_later(day):
+    """Calendar-year limit, including a safe February 29 rollover."""
+    try:
+        return day.replace(year=day.year + 2)
+    except ValueError:
+        return day.replace(year=day.year + 2, day=28)
+
+
+def _parse_day(value):
+    if isinstance(value, date) and not isinstance(value, datetime):
+        return value
+    if not isinstance(value, str) or len(value) != 10:
+        raise ValueError('日期请填写 YYYY-MM-DD，例如 2027-03-15。')
+    try:
+        parsed = date.fromisoformat(value)
+    except ValueError as exc:
+        raise ValueError('日期请填写 YYYY-MM-DD，例如 2027-03-15。') from exc
+    if parsed.isoformat() != value:
+        raise ValueError('日期请填写 YYYY-MM-DD，例如 2027-03-15。')
+    return parsed
+
+
+def evenly_spaced_publish_times(start_date, end_date, count, *, now=None, zone='America/Toronto'):
+    """Distribute slots evenly in real UTC seconds between local-noon date endpoints.
+
+    The first and last videos publish at 12:00 local time on the selected days.
+    Interior slots may use other local times, especially when the dates span DST.
+    The start must be in the future and no selected date may exceed two calendar
+    years after today's date in the configured local zone.
+    """
+    if not isinstance(count, int) or isinstance(count, bool) or not 1 <= count <= 100:
+        raise ValueError('视频数量必须在 1 到 100 之间。')
+    start, end = _parse_day(start_date), _parse_day(end_date)
     local_tz = ZoneInfo(zone)
-    span = (end_hours - start_hours) * 3600
+    current = now if now is not None else datetime.now(timezone.utc)
+    if current.tzinfo is None or current.utcoffset() is None:
+        raise ValueError('当前时间必须包含时区。')
+    local_now = current.astimezone(local_tz)
+    today = local_now.date()
+    latest = _two_years_later(today)
+    if start < today:
+        raise ValueError('开始日期不能早于今天。')
+    if start > latest or end > latest:
+        raise ValueError(f'开始和结束日期最远只能选到两年后（{latest.isoformat()}）。')
+    if end < start:
+        raise ValueError('结束日期不能早于开始日期。')
+    if count > 1 and end == start:
+        raise ValueError('多条视频的开始和结束日期必须不同。')
+    first_local = datetime.combine(start, time(12, 0), tzinfo=local_tz)
+    last_local = datetime.combine(end, time(12, 0), tzinfo=local_tz)
+    if first_local <= local_now:
+        raise ValueError('开始日期的中午12:00已过，请选择未来日期。')
+
+    first = first_local.astimezone(timezone.utc)
+    last = last_local.astimezone(timezone.utc)
+    span_seconds = round((last - first).total_seconds())
     result = []
     for index in range(count):
-        offset_seconds = start_hours * 3600 + (round(span * index / (count - 1)) if count > 1 else 0)
-        target = base + timedelta(seconds=offset_seconds)
+        offset = round(span_seconds * index / (count - 1)) if count > 1 else 0
+        target = first + timedelta(seconds=offset)
         result.append({
             'utc': target.isoformat().replace('+00:00', 'Z'),
             'local': target.astimezone(local_tz).strftime('%Y-%m-%d %H:%M:%S %Z'),
