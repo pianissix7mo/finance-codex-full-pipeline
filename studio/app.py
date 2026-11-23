@@ -2,6 +2,8 @@
 import copy
 import sys
 from pathlib import Path
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 import json
 import os
@@ -76,13 +78,15 @@ class App:
         self.gpu_mode['values']=['Auto','GPU Preferred','CPU Only'];self.gpu_mode.set('Auto')
         self.concurrency=self.selector(slots[1],3,'渲染并发')
         self.concurrency['values']=['Auto','4','6','8'];self.concurrency.set('Auto')
-        self.bulk_start=tk.StringVar(value='1');self.bulk_end=tk.StringVar(value='30')
+        today=datetime.now(ZoneInfo('America/Toronto')).date()
+        self.bulk_start=tk.StringVar(value=(today+timedelta(days=1)).isoformat())
+        self.bulk_end=tk.StringVar(value=(today+timedelta(days=30)).isoformat())
         self.bulk_count=tk.StringVar(value='0')
         bulk=ttk.Frame(settings,style='Panel.TFrame')
         bulk.grid(row=1,column=0,columnspan=3,sticky='ew',pady=(px(12),0))
-        for caption,var,readonly in [('从几小时后',self.bulk_start,False),('到几小时后',self.bulk_end,False),('ZIP 数量',self.bulk_count,True)]:
+        for caption,var,readonly in [('从（YYYY-MM-DD）',self.bulk_start,False),('到（YYYY-MM-DD）',self.bulk_end,False),('ZIP 数量',self.bulk_count,True)]:
             ttk.Label(bulk,text=caption,style='Panel.TLabel').pack(side='left',padx=(0,px(8)))
-            ttk.Entry(bulk,textvariable=var,width=5,state='readonly' if readonly else 'normal').pack(side='left',padx=(0,px(16)))
+            ttk.Entry(bulk,textvariable=var,width=5 if readonly else 12,state='readonly' if readonly else 'normal').pack(side='left',padx=(0,px(12)))
         ttk.Button(bulk,text='预览并应用批量排期',command=self.bulk_schedule).pack(side='left')
         actions=ttk.Frame(frame);actions.grid(row=3,column=0,sticky='w',pady=(0,px(16)))
         self.start_button=ttk.Button(actions,text='开始全部制作',style='Primary.TButton',command=self.start)
@@ -93,7 +97,7 @@ class App:
         self.validate_button.pack(side='left')
         queue_header=ttk.Frame(frame);queue_header.grid(row=4,column=0,sticky='ew',pady=(0,px(8)))
         ttk.Label(queue_header,text='视频队列',style='Section.TLabel').pack(side='left')
-        ttk.Label(queue_header,text='1–80 个 ZIP · 渲染完成后启动下一条',style='Muted.TLabel').pack(side='right')
+        ttk.Label(queue_header,text='1–100 个 ZIP · 渲染完成后启动下一条',style='Muted.TLabel').pack(side='right')
         bar=ttk.Frame(frame);bar.grid(row=5,column=0,sticky='w',pady=(0,px(8)))
         for label,command in [('导入 ZIP',self.choose_zip),('删除未开始',lambda:self.queue_action('remove')),('删除选中任务',self.delete_selected_task),('上移',lambda:self.queue_action('move',-1)),('下移',lambda:self.queue_action('move',1)),('清除已结束',lambda:self.queue_action('clear_finished'))]:
             button=ttk.Button(bar,text=label,command=command)
@@ -470,15 +474,12 @@ class App:
             return
         start_text=self.bulk_start.get().strip()
         end_text=self.bulk_end.get().strip()
-        if not start_text.isdecimal() or not end_text.isdecimal():
-            messagebox.showerror('批量排期','前两个输入框必须填写正整数小时。',parent=self.root)
-            return
         pending=[task for task in self.task_queue.tasks if task['status']=='queued']
         if not pending:
             messagebox.showerror('批量排期','请先导入待制作的 ZIP；数量会自动填写。',parent=self.root)
             return
         try:
-            slots=evenly_spaced_publish_times(int(start_text),int(end_text),len(pending))
+            slots=evenly_spaced_publish_times(start_text,end_text,len(pending))
         except ValueError as exc:
             messagebox.showerror('批量排期',str(exc),parent=self.root)
             return
@@ -486,7 +487,7 @@ class App:
         window.title('预览批量公开时间（多伦多）')
         window.geometry('930x610')
         window.transient(self.root)
-        ttk.Label(window,text=f'即刻起算：第 {start_text} 小时至第 {end_text} 小时，共 {len(pending)} 条；按当前 ZIP 顺序均匀排期，含首尾。',wraplength=885).pack(padx=12,pady=(12,5),anchor='w')
+        ttk.Label(window,text=f'日期范围：{start_text} 至 {end_text}，共 {len(pending)} 条；按当前 ZIP 顺序均匀排期。首尾各为多伦多时间中午 12:00，最多可排到两年后。',wraplength=885).pack(padx=12,pady=(12,5),anchor='w')
         ttk.Label(window,text='注意：渲染完成即启动下一条，上传保持单槽；如果制作赶不上预约公开时间，YouTube 可能拒绝排期。请给第一条预留足够的制作和上传时间。',wraplength=885).pack(padx=12,pady=5,anchor='w')
         table_frame=ttk.Frame(window);table_frame.pack(fill='both',expand=True,padx=12,pady=6)
         preview=ttk.Treeview(table_frame,columns=('index','name','local'),show='headings')
@@ -523,7 +524,7 @@ class App:
         return copy.deepcopy({'fish':fish,'voice':{'reference':fish.get('reference','')},'channel':channel,'gpu':self.gpu_mode.get(),'visual_theme':visual_theme,'concurrency':count})
     def start(self):
         if self.busy:return
-        if not self.task_queue.tasks:messagebox.showerror('队列','请导入 1–80 个 ZIP。');return
+        if not self.task_queue.tasks:messagebox.showerror('队列','请导入 1–100 个 ZIP。');return
         try:config=self.config()
         except ValueError as exc:messagebox.showerror('配置未完成',str(exc));return
         self.profiles.data['last']={'fish':config['fish']['id'],'channels':config['channel']['id'],'gpu':config['gpu'],'visual_theme':config['visual_theme'],'visual_theme_label':self.visual_theme.get()};self.profiles.save()
@@ -670,7 +671,7 @@ def _run_app():
                 # Drive the same multi-file entry point used by file picker and drop.
                 import tempfile
                 temp=Path(tempfile.mkdtemp(prefix='v2-gui-batch-'));paths=[]
-                for i in range(80):
+                for i in range(100):
                     path=temp/f'中文素材{i}.zip';path.write_bytes(b'GUI-only fixture');paths.append(str(path))
                 from unittest.mock import patch
                 # Exercise picker dispatch and the exact registered drop handler.
@@ -682,14 +683,14 @@ def _run_app():
                 app.drop_zips(SimpleNamespace(data=root.tk.call('list',*paths[:5])))
                 drop_rows=len(app.task_view.get_children())
                 batch={}
-                for n in (1,5,80):
+                for n in (1,5,100):
                     app.task_queue.data['tasks']=[];app.task_queue.add(paths[:n]);app.refresh_queue()
                     batch[str(n)]=len(app.task_view.get_children())
                 rejected=False
                 try:app.task_queue.add([paths[0]])
                 except ValueError:rejected=True
                 app.task_queue.data['tasks']=[];app.task_queue.save();app.refresh_queue()
-                Path(smoke_path).write_text(json.dumps({'controls':controls,'primary_actions':[button.cget('text') for button in (app.start_button,app.emergency_button,app.validate_button)],'visible':bool(root.winfo_viewable()),'batch_rows':batch,'reject_81':rejected,'picker_rows':picker_rows,'drop_rows':drop_rows},ensure_ascii=False),encoding='utf-8')
+                Path(smoke_path).write_text(json.dumps({'controls':controls,'primary_actions':[button.cget('text') for button in (app.start_button,app.emergency_button,app.validate_button)],'visible':bool(root.winfo_viewable()),'batch_rows':batch,'reject_101':rejected,'picker_rows':picker_rows,'drop_rows':drop_rows},ensure_ascii=False),encoding='utf-8')
             root.after(500,snapshot)
         root.mainloop()
 
