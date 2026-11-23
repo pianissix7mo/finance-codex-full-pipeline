@@ -18,18 +18,38 @@ class DateScheduleTests(unittest.TestCase):
                 if count > 1:
                     self.assertEqual(slots[-1]['utc'], '2028-01-01T01:00:00Z')
                 self.assertEqual(len({item['utc'] for item in slots}), count)
+                self.assertTrue(all(item['local'].split(' ')[1] == '20:00:00' for item in slots))
 
-    def test_real_seconds_across_daylight_saving(self):
+    def test_local_evening_across_daylight_saving(self):
         slots = evenly_spaced_publish_times(
             '2027-03-13', '2027-03-15', 3,
             now=datetime(2027, 3, 1, 12, tzinfo=timezone.utc),
         )
         self.assertEqual([x['utc'] for x in slots], [
-            '2027-03-14T01:00:00Z', '2027-03-15T00:30:00Z',
+            '2027-03-14T01:00:00Z', '2027-03-15T00:00:00Z',
             '2027-03-16T00:00:00Z',
         ])
         self.assertTrue(slots[0]['local'].endswith('EST'))
         self.assertTrue(slots[-1]['local'].endswith('EDT'))
+        self.assertTrue(all(x['local'].split(' ')[1] == '20:00:00' for x in slots))
+
+    def test_dense_date_range_keeps_unique_utc_slots(self):
+        slots = evenly_spaced_publish_times('2027-01-02', '2027-01-10', 100, now=self.now)
+        self.assertEqual(len({x['utc'] for x in slots}), 100)
+        self.assertTrue(slots[0]['local'].split(' ')[1] == '20:00:00')
+        self.assertTrue(slots[-1]['local'].split(' ')[1] == '20:00:00')
+        self.assertTrue(any(x['local'].split(' ')[1] != '20:00:00' for x in slots[1:-1]))
+
+    def test_changeable_local_publish_clock(self):
+        slots = evenly_spaced_publish_times(
+            '2027-01-02', '2027-01-05', 4, now=self.now, publish_time='19:30',
+        )
+        self.assertTrue(all(x['local'].split(' ')[1] == '19:30:00' for x in slots))
+        for invalid in ('24:00', '20:60', '8:00', '20:00:00', ''):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, 'HH:MM'):
+                evenly_spaced_publish_times(
+                    '2027-01-02', '2027-01-05', 4, now=self.now, publish_time=invalid,
+                )
 
     def test_two_calendar_year_boundary(self):
         valid = evenly_spaced_publish_times('2027-01-02', '2028-12-31', 2, now=self.now)
