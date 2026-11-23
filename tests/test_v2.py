@@ -108,14 +108,15 @@ class SpeedScheduleTests(unittest.TestCase):
             self.assertTrue(1.100<=speed<=1.120);self.assertEqual(speed,round(speed,3));self.assertEqual(process_voice.resolve_voice_speed(path)[0],speed)
             write_json(state,{'version':1,'speed':1.085,'speed_range':[1.08,1.11],'mode':'per-video-fixed'});old=state.read_bytes()
             self.assertEqual(process_voice.resolve_voice_speed(path)[0],1.085);self.assertEqual(old,state.read_bytes())
-    def test_bulk_schedule_respects_real_utc_hours_across_dst(self):
+    def test_bulk_schedule_uses_toronto_evening_across_dst(self):
         now=datetime(2027,3,1,12,0,tzinfo=timezone.utc)
         slots=evenly_spaced_publish_times('2027-03-13','2027-03-15',3,now=now)
         self.assertEqual([s['utc'] for s in slots],[
-            '2027-03-14T01:00:00Z','2027-03-15T00:30:00Z','2027-03-16T00:00:00Z'])
+            '2027-03-14T01:00:00Z','2027-03-15T00:00:00Z','2027-03-16T00:00:00Z'])
         self.assertIn('EST',slots[0]['local'])
         self.assertIn('EDT',slots[1]['local'])
         self.assertEqual(slots[-1]['local'],'2027-03-15 20:00:00 EDT')
+        self.assertTrue(all(s['local'].split(' ')[1]=='20:00:00' for s in slots))
     def test_bulk_schedule_75_and_100_items_and_reject_101(self):
         now=datetime(2027,1,1,12,0,tzinfo=timezone.utc)
         for count in (75,100):
