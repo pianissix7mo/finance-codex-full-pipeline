@@ -109,7 +109,7 @@ class SafeResetTests(unittest.TestCase):
 
 
 class FullRetryQueueTests(unittest.TestCase):
-    def run_case(self, fail_twice):
+    def run_case(self, fail_twice, cached_audio=False):
         with tempfile.TemporaryDirectory() as folder:
             base = Path(folder)
             video = base / 'original.zip'
@@ -138,17 +138,17 @@ class FullRetryQueueTests(unittest.TestCase):
                             if len(calls) == 1:
                                 job.mkdir(parents=True)
                                 (job / 'pipeline_state.json').write_text(json.dumps({
-                                    'run_id': run_id, 'stages': {'8': {'status': 'failed'}}}))
+                                    'run_id': run_id, 'stages': {'8': {'status': 'failed'}, **({str(n): {'status': 'completed'} for n in (4, 5, 6, 7)} if cached_audio else {})}}))
                                 (job / 'partial.mp4').write_bytes(b'partial')
                                 config.update(runtime=str(root),
                                               state=str(job / 'pipeline_state.json'))
                                 engine.save(resume, config)
                                 raise ValueError('render failed')
                             if len(calls) == 2:
-                                assert not job.exists(), 'retry must start without old render cache'
+                                assert job.exists() == cached_audio, 'retry must preserve completed audio checkpoints'
                                 assert config['channel']['channel_id'] == 'UC_selected'
                                 assert config['publish_at'] == '2027-01-01T12:00:00Z'
-                                assert 'state' not in config
+                                assert ('state' in config) == cached_audio
                                 if fail_twice:
                                     raise ValueError('render failed again')
                             on_render_confirmed()
@@ -175,6 +175,9 @@ class FullRetryQueueTests(unittest.TestCase):
 
     def test_safe_failure_gets_one_complete_retry(self):
         self.run_case(False)
+
+    def test_render_retry_reuses_paid_audio(self):
+        self.run_case(False, cached_audio=True)
 
     def test_second_failure_stops_without_third_attempt(self):
         self.run_case(True)

@@ -10,6 +10,22 @@ export const LatexBlock: React.FC<{latex: string; fontSize?: number}> = ({latex,
     displayMode: true, throwOnError: true, trust: false, strict: 'warn',
     maxExpand: 1000, output: 'html',
   }), [latex]);
-  return <div style={{fontSize, lineHeight: 1.25, width: '100%', overflow: 'visible'}}
+  const ref = React.useRef<HTMLDivElement>(null);
+  React.useLayoutEffect(() => {
+    const node = ref.current;
+    if (!node) return;
+    node.style.fontSize = fontSize + 'px';
+    const ink = node.querySelector('.katex-html');
+    if (!ink || node.clientWidth <= 0) return;
+    const range = document.createRange();
+    range.selectNodeContents(ink);
+    const width = range.getBoundingClientRect().width;
+    if (width > node.clientWidth - 4) {
+      const minimum = Math.min(fontSize, Math.max(28, fontSize * 0.72));
+      const fitted = Math.max(minimum, Math.floor(fontSize * (node.clientWidth - 4) / width));
+      node.style.fontSize = fitted + 'px';
+    }
+  }, [markup, fontSize]);
+  return <div ref={ref} style={{fontSize, lineHeight: 1.25, width: '100%', overflow: 'visible'}}
     dangerouslySetInnerHTML={{__html: markup}} />;
 };

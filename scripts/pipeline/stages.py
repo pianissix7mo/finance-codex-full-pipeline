@@ -303,6 +303,9 @@ def execute_stage(number, ctx):
         receipt = read_json(receipt_path)
         if receipt.get('ok') is not True or receipt.get('manifest_sha256') != digest(manifest_path):
             raise Blocked('MANIFEST_VALIDATION_REQUIRED', 'Stage 3 receipt must match the current manifest before Fish')
+        if ctx['input'].get('mode') == 'math_board_v2':
+            from .rendering import preflight_math_layout
+            preflight_math_layout(ctx)
         script(root, 'fish_tts.py', job/'manifest.json', '--out', job/'tts', '--resume', timeout=7200)
         target = job / 'tts/rendered_segments.json'
         return [target, *[Path(s['file']) for s in read_json(target)['segments']]]

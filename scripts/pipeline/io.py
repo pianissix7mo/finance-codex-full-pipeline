@@ -56,7 +56,14 @@ def _bounded(value, limit=8000):
     if isinstance(value, bytes):
         value = value.decode('utf-8', errors='replace')
     value = str(value)
-    return value if len(value) <= limit else value[-limit:]
+    if len(value) <= limit:
+        return value
+    head = value[:limit // 4]
+    markers = [line for line in value.splitlines()
+               if re.search(r'MATH_(?:BOARD|TITLE|SVG)_OVERFLOW|ParseError|Error:|uv_interface_addresses|networkInterfaces', line, re.I)]
+    evidence = '\n'.join(dict.fromkeys(markers))[:limit // 3]
+    tail = value[-(limit - len(head) - len(evidence) - 80):]
+    return head + '\n[... diagnostic excerpts ...]\n' + evidence + '\n[... log tail ...]\n' + tail
 
 
 @contextmanager

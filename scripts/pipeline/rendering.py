@@ -163,17 +163,31 @@ def prepare_math_remotion(ctx):
 
 
 
-def prepare_math_script_remotion(ctx):
+def prepare_math_script_remotion(ctx, *, preflight=False):
     """Expand authored Fish beats into immutable Remotion board-state snapshots."""
     from .io import digest
     src = ctx["input"]["math_script"]
     if digest(src["path"]) != src["sha256"]:
         raise Blocked("MATH_ASSET_STALE", "math_script.json changed during processing.")
-    authored = read_json(ctx["job"] / "math-bound.json")
+    authored = read_json(src["path"]) if preflight else read_json(ctx["job"] / "math-bound.json")
     if authored != read_json(src["path"]):
         raise Blocked("MATH_ASSET_STALE", "Bound math script differs from frozen input.")
-    timings = read_json(ctx["job"] / "final-timing.json")
     fish = read_json(ctx["job"] / "manifest.json")["segments"]
+    if preflight:
+        intro = authored.get("intro") or {}
+        narrated = intro.get("narration_segment_id")
+        position = 0
+        synthetic = []
+        for segment in fish:
+            length = intro["duration_seconds"] if segment["id"] == narrated else 1
+            synthetic.append({"id": segment["id"], "scene_id": segment["scene_id"],
+                              "final_start": position, "final_end": position + length})
+            position += length
+        timings = {"segments": synthetic, "final_duration": position,
+                   "narrated_reading_segment_id": narrated,
+                   "narrated_reading_seconds": intro.get("duration_seconds")}
+    else:
+        timings = read_json(ctx["job"] / "final-timing.json")
     beats = authored["beats"]
     segments = timings["segments"]
     if not len(fish) == len(beats) == len(segments):
@@ -313,10 +327,10 @@ def prepare_math_script_remotion(ctx):
         },
         "mathData": authored.get("data", {}),
         "mathBeats": remotion_beats,
-        "audio": (ctx["public"] / "final-voice.m4a").relative_to(ctx["root"] / "public").as_posix(),
+        "audio": "" if preflight else (ctx["public"] / "final-voice.m4a").relative_to(ctx["root"] / "public").as_posix(),
         "durationInFrames": duration, "scenes": scenes, "captions": [],
     }
-    target = ctx["job"] / "remotion-job.json"
+    target = ctx["job"] / ("math-preflight-props.json" if preflight else "remotion-job.json")
     write_json(target, props, compact=True)
     return [target]
 
@@ -511,10 +525,74 @@ def _known_network_sandbox_failure(exc):
     )
 
 
+def _math_render_error(exc):
+    if not isinstance(exc, Blocked):
+        return None
+    evidence = '\n'.join(str(exc.data.get(k, '')) for k in ('message', 'stdout', 'stderr'))
+    evidence = re.sub(r'\x1b\[[0-9;]*m', '', evidence)
+    match = re.search(r'MATH_(?:BOARD|TITLE|SVG)_OVERFLOW[^\r\n]*', evidence)
+    if match:
+        return Blocked(match.group(0).split(':', 1)[0], match.group(0),
+                       render_log=exc.data.get('render_log'))
+    return None
+
+
+def preflight_math_layout(ctx):
+    """Render every authored board state locally before paid narration."""
+    props_file, = prepare_math_script_remotion(ctx, preflight=True)
+    props = read_json(props_file)
+    cli = ctx['root'] / 'node_modules/.bin/remotion'
+    _prepare_render_font(ctx['root'])
+    browser_args = _prepare_remotion_browser(ctx, cli)
+    folder = ctx['job'] / 'math-preflight-frames'
+    if folder.exists():
+        shutil.rmtree(folder)
+    folder.mkdir()
+    try:
+        frames = sorted({s['startFrame'] + offset for s in props['scenes']
+                         for offset in (0, min(10, s['durationInFrames'] - 1))})
+        for start in range(0, len(frames), 200):
+            batch = frames[start:start + 200]
+            command = [cli, 'render', 'src/index.ts', 'FinanceVideo', folder,
+                       '--props', props_file, '--frames=' + ','.join(map(str, batch)),
+                       '--sequence', '--image-format=png',
+                       '--image-sequence-pattern=frame_[frame].[ext]', '--concurrency=1',
+                       *browser_args]
+            try:
+                _run_remotion(command, ctx['root'], timeout=1800)
+            except Blocked as exc:
+                layout = _math_render_error(exc)
+                if layout:
+                    raise layout from exc
+                raise Blocked('MATH_PREFLIGHT_FAILED', 'Math board preflight failed before Fish Audio.',
+                              detail=exc.data) from exc
+        from .math_hybrid import _frame_map
+        _frame_map(folder, frames)
+        print('MATH_PREFLIGHT_OK ' + str(len(frames)), flush=True)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 def _run_remotion(cmd, root, timeout, on_line=None):
     if os.name == 'nt' and os.getenv('FINANCE_DESKTOP') == '1':
         cmd = [__import__('shutil').which('node'), Path(root)/'node_modules/@remotion/cli/remotion-cli.js', *cmd[1:]]
     def invoke(extra_env=None):
+        args = [str(x) for x in cmd]
+        if '--props' in args:
+            import time
+            props = Path(args[args.index('--props') + 1])
+            log_path = props.parent / ('remotion-' + str(time.time_ns()) + '.log')
+            with log_path.open('w', encoding='utf-8') as log:
+                def record(line):
+                    log.write(line)
+                    log.flush()
+                    if on_line:
+                        on_line(line)
+                try:
+                    return run_streamed(cmd, root, timeout=timeout, env=extra_env, on_line=record)
+                except Blocked as exc:
+                    exc.data['render_log'] = str(log_path)
+                    raise
         if on_line is None:
             return run(cmd, root, timeout=timeout, env=extra_env)
         return run_streamed(cmd, root, timeout=timeout, env=extra_env, on_line=on_line)
@@ -581,6 +659,9 @@ def render(ctx):
                                render_concurrency)
             return [output]
         except Exception as exc:
+            layout = _math_render_error(exc)
+            if layout:
+                raise layout from exc
             print('MATH_HYBRID_FALLBACK ' + str(exc)[-1500:], flush=True)
             print('REMOTION_RENDER_RESET', flush=True)
             output.unlink(missing_ok=True)

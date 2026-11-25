@@ -26,9 +26,9 @@ export const ActionPlayer: React.FC<{
   const whyPrompt = item.kind === 'text' &&
     /^\s*(why\b|but why\b|how could\b|what if\b)/i.test(item.text ?? '');
   const focus = active && !reading && !diagram;
-  return <div style={{
+  return <div data-math-item={item.id} style={{
     opacity: enter,
-    transform: 'translateY(' + Math.round((1 - enter) * 12) + 'px)',
+    // Fade without translating ink outside the safe board at reveal boundaries.
     minWidth: 0, width: '100%', position: 'relative',
     height: diagram ? '100%' : undefined,
     boxSizing: 'border-box',

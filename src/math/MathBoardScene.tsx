@@ -60,19 +60,24 @@ export const MathBoardScene: React.FC<{
     const contentBox = element.getBoundingClientRect();
     const inkNodes = [
       ...Array.from(element.children),
-      ...Array.from(element.querySelectorAll('.katex-html')),
+      ...Array.from(element.querySelectorAll('.katex-html, .katex-html .base')),
     ];
     const over = {left: 0, right: 0, top: 0, bottom: 0};
+    const offenders = new Set<string>();
     for (const inkNode of inkNodes) {
       const rect = inkNode.getBoundingClientRect();
       if (!rect.width && !rect.height) continue;
+      if (Math.max(contentBox.left - rect.left, rect.right - contentBox.right,
+          contentBox.top - rect.top, rect.bottom - contentBox.bottom) > tolerance) {
+        offenders.add(inkNode.closest('[data-math-item]')?.getAttribute('data-math-item') ?? 'reading-header');
+      }
       over.left = Math.max(over.left, contentBox.left - rect.left);
       over.right = Math.max(over.right, rect.right - contentBox.right);
       over.top = Math.max(over.top, contentBox.top - rect.top);
       over.bottom = Math.max(over.bottom, rect.bottom - contentBox.bottom);
     }
     if (Math.max(...Object.values(over)) > tolerance) {
-      throw new Error(`MATH_BOARD_OVERFLOW: page ${board.page} exceeds safe y=${MATH_CONTENT_BOTTOM_Y} or the board width by ${JSON.stringify(over)} pixels. Split the page or align the equation.`);
+      throw new Error(`MATH_BOARD_OVERFLOW: page ${board.page} exceeds safe y=${MATH_CONTENT_BOTTOM_Y} or the board width by ${JSON.stringify(over)} pixels; items=${[...offenders].join(',')}. Split the page or align the equation.`);
     }
 
     // A text Range measures the actual title ink, whereas scrollHeight on an
@@ -100,7 +105,7 @@ export const MathBoardScene: React.FC<{
       if (ink.x < view.x - tolerance || ink.y < view.y - tolerance ||
           ink.x + ink.width > view.x + view.width + tolerance ||
           ink.y + ink.height > view.y + view.height + tolerance) {
-        throw new Error(`MATH_SVG_OVERFLOW: page ${board.page} SVG ink exceeds its viewBox. Expand the view_box or move labels.`);
+        throw new Error(`MATH_SVG_OVERFLOW: page ${board.page} SVG ${focusedDiagram?.data_ref ?? ''} ink exceeds its viewBox. Expand the view_box or move labels.`);
       }
     }
   }, [board.page, board.left, board.right, board.title, graphVisible]);

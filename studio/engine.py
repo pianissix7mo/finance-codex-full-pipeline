@@ -284,7 +284,7 @@ class Engine:
                         continue
                     if '[PIPELINE] STAGE_8_RENDER_START ' in line:
                         self._render_begin()
-                    if '[PIPELINE] STAGE_8_RENDER_OK ' in line:
+                    if '[PIPELINE] STAGE_8_RENDER_OK ' in line or '[PIPELINE] STAGE_8_RENDER_CACHED_OK ' in line:
                         # Render output and SHA are committed in pipeline_state.json.
                         # No new Fish request starts until this durable marker is seen.
                         if on_render_confirmed is not None and not render_confirmed:

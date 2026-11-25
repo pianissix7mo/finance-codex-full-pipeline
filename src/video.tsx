@@ -576,9 +576,9 @@ export const FinanceVideo: React.FC<VideoJob> = ({audio, audioStartFrame = 0, sc
   if (captionOnly) return <AbsoluteFill style={{backgroundColor: 'transparent'}}>{showCaptions && <CaptionLayer captions={captions} />}</AbsoluteFill>;
   return (
     <AbsoluteFill style={{backgroundColor: '#000'}}>
-      {audioStartFrame > 0
+      {(audio || mathMode !== 'math_board_v2') && (audioStartFrame > 0
         ? <Sequence from={audioStartFrame}><Audio src={staticFile(audio)} /></Sequence>
-        : <Audio src={staticFile(audio)} />}
+        : <Audio src={staticFile(audio)} />)}
       {hook && <Sequence from={0} durationInFrames={hook.durationInFrames}>
         <AbsoluteFill><OffthreadVideo src={staticFile(hook.file)} muted style={{width:'100%',height:'100%',objectFit:'cover'}} /></AbsoluteFill>
       </Sequence>}

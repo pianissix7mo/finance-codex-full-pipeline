@@ -126,21 +126,33 @@ class TaskQueue:
                             raise
                         try:
                             config=json.loads(path.read_text(encoding='utf-8'))
-                            from .cache import reset_task_cache_for_retry
-                            reset_task_cache_for_retry(self.directory,task['id'],config)
-                            config.pop('state',None)
-                            config.pop('result',None)
-                            config.pop('mp4',None)
+                            reason = config.get('result', {}).get('reason', '')
+                            if reason in ('MATH_BOARD_OVERFLOW', 'MATH_TITLE_OVERFLOW',
+                                          'MATH_SVG_OVERFLOW', 'MATH_PREFLIGHT_FAILED'):
+                                raise ValueError('确定性板书错误；保留检查点，禁止自动重做：' + reason)
+                            checkpoint = Path(config['state']) if config.get('state') else None
+                            stages = json.loads(checkpoint.read_text(encoding='utf-8')).get('stages', {}) if checkpoint and checkpoint.is_file() else {}
+                            resume_only = all(stages.get(str(n), {}).get('status') == 'completed' for n in (4, 5, 6, 7))
+                            if resume_only:
+                                if stages.get('11'):
+                                    raise ValueError('上传阶段已启动；保留检查点，需人工核对。')
+                                config.pop('result', None)
+                            else:
+                                from .cache import reset_task_cache_for_retry
+                                reset_task_cache_for_retry(self.directory,task['id'],config)
+                                config.pop('state',None)
+                                config.pop('result',None)
+                                config.pop('mp4',None)
                             engine.save(path,config)
                         except (OSError,ValueError,TypeError) as safe_error:
                             emit('log','无法安全自动重做：'+str(safe_error))
                             raise
                         with self.lock:
                             task['retry_count']=1
-                            task['stage']='首次制作失败；已清理本条生成缓存，重新从头制作（2/2）'
+                            task['stage']='首次制作失败；复用已完成的配音和中间产物（2/2）' if resume_only else '首次制作失败；已清理本条生成缓存，重新从头制作（2/2）'
                             self.save()
                         emit('queue',None)
-                        emit('log','任务 '+task['title']+'：开始唯一一次整条重做（包括 Fish Audio / Render / QA）。')
+                        emit('log','任务 '+task['title']+('：从未完成阶段恢复，不重新配音。' if resume_only else '：开始唯一一次整条重做（包括 Fish Audio / Render / QA）。'))
                         emit('status','仅重做失败视频一次；原始 ZIP、频道和预约时间不变。')
                 with self.lock:
                     if isinstance(result,dict) and result.get('status')=='uploaded_pending' and result.get('video_url'):
