@@ -31,6 +31,7 @@ SCRIPTS = ROOT / 'scripts'
 if SCRIPTS.exists():
     sys.path.insert(0, str(SCRIPTS))
 from pipeline.io import Blocked
+from validate_manifest import TAG_RE
 
 REQUIRED_TEXT = ('original_narration.txt', 'fish_manifest.json', 'visual_cards.json')
 REQUIRED_FINAL = (*REQUIRED_TEXT, 'thumbnail.png', 'metadata.json', 'finance_input.json')
@@ -293,7 +294,7 @@ def manifest_from_cuts(narration_path, cuts_path, output):
     segments=[]
     hook = hook_body('\n'.join(lines))
     if hook:
-        segments.append({'id':'hook','scene_id':'hook', 'display_text': re.sub(r'\[[A-Za-z_-]+\]', '', hook),
+        segments.append({'id':'hook','scene_id':'hook', 'display_text': TAG_RE.sub('', hook),
                          'tts_text':hook, 'tts_replacements':[]})
     used_ids = {'hook'} if hook else set()
     for i, start in enumerate(numbered):
@@ -311,10 +312,10 @@ def manifest_from_cuts(narration_path, cuts_path, output):
         for n,(left,right) in enumerate(zip([0,*offsets],[*offsets,len(source)]),1):
             excerpt=source[left:right]
             # Reject cuts inside a Fish tag or near a numeric expression.
-            for match in re.finditer(r'\[[A-Za-z_-]+\]',source):
+            for match in TAG_RE.finditer(source):
                 ensure(not (match.start() < right < match.end()), f'{scene_id}: beat {n} splits Fish tag')
                 ensure(not (match.start() < left < match.end()), f'{scene_id}: beat {n} starts inside Fish tag')
-            display=re.sub(r'\[[A-Za-z_-]+\]','',excerpt)
+            display=TAG_RE.sub('', excerpt)
             ensure(display.strip(), f'{scene_id}: beat {n} has no spoken text')
             sid=f's{i+1}-b{n}'
             used_ids.add(sid)
@@ -660,7 +661,7 @@ def validate_metadata(path):
     title, description = long['title'], long['description']
     ensure(isinstance(title, str) and 0 < len(title) <= 100 and isinstance(description, str) and len(description) <= 5000,
            'Metadata title/description length invalid')
-    ensure(not re.search(r'\[[A-Za-z_-]+\]', title + '\n' + description), 'Metadata must omit Fish emotion tags')
+    ensure(not TAG_RE.search(title + '\n' + description), 'Metadata must omit Fish emotion tags')
     hashtags = set(re.findall(r'(?<!\w)#[\w\u4e00-\u9fff]+', description))
     ensure(len(hashtags) >= 8, 'metadata description requires 8 distinct hashtags')
     return {'hashtags': len(hashtags)}

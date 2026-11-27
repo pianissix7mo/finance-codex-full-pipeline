@@ -13,6 +13,7 @@ import time
 import requests
 
 from tts_normalization import normalize_calendar_years, normalize_mixed_tts_text, normalize_source_identifier_numbers
+from validate_manifest import TAG_RE
 
 API_URL = "https://api.fish.audio/v1/tts"
 MODEL = "s2.1-pro-free"
@@ -118,12 +119,30 @@ def final_fish_text(text: str, display_text: str | None = None, *, language: str
     # English slideshow voices must not receive Mandarin-expanded digits or units.
     if language == 'en':
         return text
+    # Keep every authored S2 cue byte-for-byte intact. Natural-language
+    # instructions can themselves contain digits, Chinese number words or
+    # model names, and must not enter the narration pronunciation transforms.
+    # Private-use placeholders contain no letters/digits that these transforms
+    # can rewrite; choose a prefix absent from the original text.
+    prefix = "\ue000"
+    while prefix in text:
+        prefix += "\ue000"
+    protected = {}
+    def protect(match):
+        marker = prefix + "\ue001" * len(protected) + "\ue002"
+        protected[marker] = match.group(0)
+        return marker
+    text = TAG_RE.sub(protect, text)
     if display_text is not None:
+        display_text = TAG_RE.sub("", display_text)
         text = normalize_source_identifier_numbers(text, display_text)
     text = normalize_mixed_tts_text(text)
     if display_text is not None:
         text = normalize_calendar_years(text, display_text)
-    return normalize_spoken_two(text)
+    text = normalize_spoken_two(text)
+    for marker, cue in protected.items():
+        text = text.replace(marker, cue)
+    return text
 
 
 def request_body(text: str, reference_id: str, *, display_text: str | None = None, language: str = 'zh') -> dict:

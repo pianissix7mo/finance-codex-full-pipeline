@@ -13,6 +13,7 @@ from PIL import Image, ImageOps
 
 from .io import Blocked, check_image, digest, object_digest, read_json, write_json, script
 from .slideshow_fish import build_slide_segment, load_slide_pronunciations
+from validate_manifest import TAG_RE as FISH_TAG
 
 MEDIA_EXTENSIONS = {'.png', '.jpg', '.jpeg', '.webp', '.mp4'}
 VIDEO_EXTENSIONS = {'.mp4'}
@@ -24,7 +25,6 @@ MEDIA_NAME = re.compile(
     r'^(?:slide|scene)[-_ ]*0*([1-9]\d*)(?:[-_ ][^.]*)?\.(png|jpg|jpeg|webp|mp4)$',
     re.I,
 )
-FISH_TAG = re.compile(r'\[[A-Za-z_-]+\]')
 HAN_CHARACTER = re.compile(r'[\u3400-\u9fff]')
 LATIN_WORD = re.compile(r"[A-Za-z]+(?:['-][A-Za-z]+)*")
 
@@ -131,7 +131,7 @@ def load_slideshow_input(folder, root, validation_dir):
     if title_index is None:
         raise Blocked('SLIDESHOW_NARRATION', '口播稿为空')
     title = lines[title_index].strip().lstrip('#').strip()
-    if not title or len(title) > 100 or SLIDE_HEADING.match(lines[title_index]):
+    if not title or len(title) > 100 or SLIDE_HEADING.match(lines[title_index]) or FISH_TAG.fullmatch(title):
         raise Blocked('SLIDESHOW_TITLE', '第一非空行必须是最多 100 字符的视频主标题')
     if any(re.search(r'(?i)\bHOOK\b', line) and re.match(r'^\s*(?:#+\s*)?[【\[]?\s*HOOK', line)
            for line in lines):

@@ -11,6 +11,8 @@ from pathlib import Path
 
 import numpy as np
 
+from validate_manifest import TAG_RE
+
 RATE = 48000
 INTRO_SILENCE_SECONDS = 1.0
 SPEED_MIN = 1.10
@@ -172,7 +174,7 @@ def edge_silence(audio: np.ndarray) -> tuple[int, int]:
 def pause_range(left: dict, right: dict) -> tuple[str, float, float]:
     if left['scene_id'] != right['scene_id']:
         return 'scene', 0.30, 0.40
-    text = re.sub(r'\[[A-Za-z_-]+\]', '', left['display_text']).rstrip()
+    text = TAG_RE.sub('', left['display_text']).rstrip()
     text = text.rstrip('”’」』）)]"\'').rstrip()
     if text.endswith(('。', '.', '？', '?', '！', '!')):
         return 'sentence', 0.20, 0.30

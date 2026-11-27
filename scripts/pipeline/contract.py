@@ -3,6 +3,7 @@ from pathlib import Path
 import re
 from .io import Blocked, digest, read_json, write_json, object_digest, check_image, script, is_narration_heading, slide_heading_number, THUMBNAIL_UPLOAD_LIMIT_BYTES
 from .visual_cards import load_visual_cards
+from validate_manifest import TAG_RE
 
 
 def load_input(folder, root, validation_dir, visual_theme=None):
@@ -59,7 +60,7 @@ def load_input(folder, root, validation_dir, visual_theme=None):
         raise Blocked('SOURCE_HASH', 'Fish Manifest 的 source_sha256 必须对应原稿字节。')
     lines=narration.read_text(encoding='utf-8').splitlines()
     title=next((line.strip() for line in lines if line.strip()),'')
-    if not title or is_narration_heading(title) or re.fullmatch(r'\[[A-Za-z_-]+\]',title):
+    if not title or is_narration_heading(title) or TAG_RE.fullmatch(title):
         raise Blocked('NARRATION_TITLE','原稿首个非空行必须是独立完整主标题。')
     if data.get('closing_appended') is not False:
         raise Blocked('CLOSING_APPENDED','Fish Manifest 必须明确声明 closing_appended: false。')

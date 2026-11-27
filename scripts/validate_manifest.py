@@ -7,7 +7,11 @@ import sys
 import unicodedata
 from pathlib import Path
 
-TAG_RE = re.compile(r"\[[A-Za-z_-]+\]")
+# Fish S2/S2.1 accepts open-ended, multilingual inline instructions.
+# Require a word character other than a digit/underscore so numeric-only
+# brackets (e.g. [1, 2] in math narration) remain ordinary source text.
+# No whitelist, no length cap, no crossing a line or another bracket.
+TAG_RE = re.compile(r"\[(?=[^\[\]\r\n]*[^\W\d_])[^\[\]\r\n]+\]")
 
 
 def _nearest_nonspace(text: str, index: int, step: int) -> str:

@@ -17,6 +17,8 @@ from pipeline.stages import bind_slideshow
 from pipeline.rendering import prepare_remotion
 from studio.store import Profiles
 import fish_tts
+from validate_manifest import TAG_RE, validate_fish_tag_positions
+from pipeline.slideshow_fish import build_slide_segment
 
 
 class MemoryVault:
@@ -59,6 +61,49 @@ def fixture(folder: Path, first_video=False):
 
 
 class SlideshowContractTests(unittest.TestCase):
+    def test_free_form_fish_tags_survive_zip_manifest_and_request_not_captions(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            folder = fixture(base/'input')
+            cues = [
+                '[soft tone]', '[speaking slowly, almost hesitant]',
+                '[低声说]', '[停顿 2 秒]', '[像在二百年前讲故事]',
+                '[B2B announcer, pitch up]', '[long pause]',
+            ]
+            body = ''.join(cues[:3]) + '2026年，这项历史发现改变了整个领域。' + ''.join(cues[3:]) + '研究人员继续工作。'
+            caption = '2026年，这项历史发现改变了整个领域。研究人员继续工作。'
+            source = folder/'original_narration.txt'
+            source.write_text(
+                '# 历史发现与研究\n\n### Slide 1｜发现\n' + body
+                + '\n\n### Slide 2｜后续\n研究人员公布了更多历史资料。\n',
+                encoding='utf-8',
+            )
+            frozen = source.read_bytes()
+            load_input(folder, ROOT, base/'job', visual_theme='style3')
+            manifest = read_json(base/'job'/'manifest.json')
+            segment = manifest['segments'][0]
+            self.assertEqual(manifest['language'], 'zh')
+            self.assertEqual(segment['display_text'], caption)
+            self.assertEqual(segment['tts_text'], body)
+            self.assertEqual(source.read_bytes(), frozen)
+            request = fish_tts.request_body(body, 'voice', display_text=caption, language='zh')['text']
+            self.assertEqual(TAG_RE.findall(request), cues)
+            self.assertIn('二零二六年', request)
+            self.assertNotIn('BtoB announcer', request)
+            self.assertEqual(fish_tts.request_body(body, 'voice', language='en')['text'], body)
+
+    def test_free_form_tags_still_enforce_original_positions(self):
+        body = '[soft tone]第一句话。[低声说，慢一点]第二句话。'
+        segment = build_slide_segment(1, body)
+        self.assertEqual(segment['display_text'], '第一句话。第二句话。')
+        validate_fish_tag_positions(body, [segment])
+        segment['tts_text'] = '第一句话。[soft tone][低声说，慢一点]第二句话。'
+        with self.assertRaisesRegex(ValueError, 'original source positions'):
+            validate_fish_tag_positions(body, [segment])
+
+    def test_numeric_brackets_are_not_fish_tags(self):
+        self.assertEqual(TAG_RE.findall('[1, 2] [42] [pause] [低声说]'), ['[pause]', '[低声说]'])
+
     def test_input_manifest_english_captions_and_unmodified_image_source(self):
         with tempfile.TemporaryDirectory() as temp:
             base=Path(temp)
