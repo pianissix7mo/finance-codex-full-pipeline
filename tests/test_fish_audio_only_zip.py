@@ -117,5 +117,64 @@ class FishAudioZipTests(unittest.TestCase):
                 prepare_zip(source, root, "en")
 
 
+
+class FishRetryTests(unittest.TestCase):
+    def setUp(self):
+        import fish_tts
+        from unittest.mock import patch
+        self.engine = fish_tts
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        root = Path(self.directory.name)
+        self.item = {"identity": "test", "segment_id": "seg-001", "tts_text": "正文",
+                     "display_text": "正文", "pending": root / "a.pending",
+                     "target": root / "a.mp3", "receipt": root / "a.receipt.json"}
+        self.sleep = patch.object(fish_tts.time, "sleep").start()
+        self.addCleanup(patch.stopall)
+
+    def test_interrupted_response_recovers_without_unbounded_requests(self):
+        from unittest.mock import patch
+        from requests.exceptions import ChunkedEncodingError
+        with patch.object(self.engine, "synthesize", side_effect=[ChunkedEncodingError(), ChunkedEncodingError(), b"audio"]) as req, patch.object(self.engine, "write_segment", return_value=1.0):
+            self.engine.generate_segment(self.item, "key", "voice")
+        self.assertEqual(req.call_count, 3)
+        self.assertEqual([c.args[0] for c in self.sleep.call_args_list], [30, 60])
+        self.assertFalse(self.item["pending"].exists())
+
+    def test_interrupted_response_exhaustion_keeps_pending(self):
+        from unittest.mock import patch
+        from requests.exceptions import ChunkedEncodingError
+        with patch.object(self.engine, "synthesize", side_effect=ChunkedEncodingError()) as req:
+            with self.assertRaises(ChunkedEncodingError):
+                self.engine.generate_segment(self.item, "key", "voice")
+        self.assertEqual(req.call_count, 3)
+        self.assertTrue(self.item["pending"].exists())
+
+    def test_rate_limit_waits_and_retries_once(self):
+        from unittest.mock import patch
+        import requests
+        response = requests.Response()
+        response.status_code = 429
+        response.headers["Retry-After"] = "150"
+        error = requests.HTTPError(response=response)
+        with patch.object(self.engine, "synthesize", side_effect=[error, b"audio"]) as req, patch.object(self.engine, "write_segment", return_value=1.0):
+            self.engine.generate_segment(self.item, "key", "voice")
+        self.assertEqual(req.call_count, 2)
+        self.sleep.assert_called_once_with(150)
+
+    def test_payment_and_permission_failures_stop_immediately(self):
+        from unittest.mock import patch
+        import requests
+        for code in (402, 403):
+            response = requests.Response()
+            response.status_code = code
+            with patch.object(self.engine, "synthesize", side_effect=requests.HTTPError(response=response)) as req:
+                with self.assertRaises(requests.HTTPError):
+                    self.engine.generate_segment(self.item, "key", "voice")
+            self.assertEqual(req.call_count, 1)
+            self.assertFalse(self.item["pending"].exists())
+        self.sleep.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -204,8 +204,13 @@ def write_segment(audio: bytes, target: Path, receipt: Path, identity: str) -> f
 
 
 def generate_segment(item: dict, api_key: str, reference_id: str, *, language: str = 'zh') -> None:
-    """Retry only a proven pre-connect failure; preserve uncertain pending state."""
-    for attempt in range(1, CONNECT_MAX_ATTEMPTS + 1):
+    """Bound retries; retain pending state when a request's outcome is unknown."""
+    network_retries = 0
+    rate_retries = 0
+    connect_retries = 0
+    # One shared ceiling prevents mixed failures from causing retry storms.
+    max_attempts = 3
+    for attempt in range(1, max_attempts + 1):
         item["pending"].write_text(item["identity"])
         try:
             audio = synthesize(item["tts_text"], api_key, reference_id, retry_402=os.getenv("FISH_TTS_NO_402_RETRY") != "1",
@@ -216,15 +221,45 @@ def generate_segment(item: dict, api_key: str, reference_id: str, *, language: s
             return
         except requests.ConnectTimeout:
             item["pending"].unlink(missing_ok=True)
-            if attempt == CONNECT_MAX_ATTEMPTS:
+            connect_retries += 1
+            if attempt == max_attempts:
                 raise
-            time.sleep(attempt)
+            delay = 10 * connect_retries
+            print(f"Fish connection timeout: {item['segment_id']}; retry in {delay}s ({attempt}/{max_attempts-1})", flush=True)
+            time.sleep(delay)
         except requests.HTTPError as exc:
-            # A proxy failure, 408 or 5xx can hide an accepted/charged request.
-            # Only explicit client rejections prove that generation was refused.
-            if exc.response is not None and exc.response.status_code in {400, 401, 402, 403, 404, 405, 422, 429}:
+            code = exc.response.status_code if exc.response is not None else None
+            if code in {400, 401, 402, 403, 404, 405, 422, 429}:
                 item["pending"].unlink(missing_ok=True)
-            raise
+            if code != 429 or attempt == max_attempts or rate_retries >= 1:
+                raise
+            rate_retries += 1
+            delay = 120
+            # Respect numeric Retry-After; stop rather than ignore a long cooldown.
+            header = exc.response.headers.get("Retry-After", "")
+            if header:
+                try:
+                    retry_after = float(header)
+                except ValueError:
+                    from email.utils import parsedate_to_datetime
+                    try:
+                        retry_after = parsedate_to_datetime(header).timestamp() - time.time()
+                    except (ValueError, TypeError, OverflowError):
+                        raise exc
+                if not math.isfinite(retry_after) or retry_after > 900:
+                    raise
+                delay = max(delay, retry_after)
+            print(f"Fish HTTP 429: {item['segment_id']}; retry in {delay:.0f}s", flush=True)
+            time.sleep(delay)
+        except (requests.exceptions.ChunkedEncodingError, requests.exceptions.ReadTimeout) as exc:
+            # The provider may already have generated/charged this segment.
+            # User-authorized bounded retry; never erase the uncertain marker.
+            if attempt == max_attempts or network_retries >= 2:
+                raise
+            network_retries += 1
+            delay = 30 * network_retries
+            print(f"Fish response interrupted: {item['segment_id']}; retry in {delay}s (possible duplicate usage)", flush=True)
+            time.sleep(delay)
 
 
 def main() -> int:
