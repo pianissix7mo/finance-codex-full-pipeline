@@ -293,6 +293,104 @@ def save_and_upload(ctx):
     return [target]
 
 
+
+def import_precomputed_tts(ctx):
+    """Import a FishAudioZIPStudio bundle without making any Fish API request.
+
+    Stage 3 still rebuilds and validates the authoritative manifest. A present
+    but invalid TTS directory is a hard error, never a reason to regenerate.
+    """
+    from fish_tts import MODEL, final_fish_text, strip_slide_headings, ffprobe_duration
+    job = ctx['job']
+    source = Path(ctx['input']['narration']).parent / 'tts'
+    if not source.exists():
+        return None
+    try:
+        if not source.is_dir() or source.is_symlink():
+            raise ValueError('tts must be a regular directory')
+        if ctx['input'].get('mode') != 'slideshow':
+            raise ValueError('precomputed TTS currently supports slideshow inputs only')
+        expected = read_json(job/'manifest.json')
+        supplied_path = source/'manifest.json'
+        supplied = read_json(supplied_path)
+        validation = read_json(source/'manifest-validation.json')
+        if validation.get('ok') is not True or validation.get('manifest_sha256') != digest(supplied_path):
+            raise ValueError('exported manifest validation receipt does not match')
+        if supplied != expected:
+            raise ValueError('exported manifest differs from the validated narration, language or segments')
+        portable = read_json(source/'rendered_segments.json')
+        if portable.get('model') != MODEL:
+            raise ValueError('unexpected Fish model')
+        if {k:v for k,v in portable.items() if k not in ('model','segments')} != {k:v for k,v in expected.items() if k != 'segments'}:
+            raise ValueError('rendered manifest metadata differs')
+        segments = portable['segments']
+        if not isinstance(segments, list) or not segments or len(segments) != len(expected['segments']):
+            raise ValueError('audio segment count differs')
+        dest = job/'tts'
+        copied = []
+        result = []
+        allowed = {'manifest.json', 'manifest-validation.json', 'rendered_segments.json'}
+        for index, (segment, authored) in enumerate(zip(segments, expected['segments']), 1):
+            sid = authored['id']
+            if not re.fullmatch(r'[A-Za-z0-9_-]{1,80}', sid):
+                raise ValueError('unsafe segment id')
+            name = f'{index:03d}-{sid}.mp3'
+            audio = source/name
+            receipt = audio.with_suffix('.receipt.json')
+            allowed.update((audio.name, receipt.name))
+            if segment.get('file') != 'tts/' + name:
+                raise ValueError(f'nonportable or mismatched audio path: {sid}')
+            expected_segment = dict(authored)
+            expected_segment['tts_text'] = final_fish_text(
+                strip_slide_headings(authored['tts_text']), authored['display_text'],
+                language=expected['language'])
+            if {k:v for k,v in segment.items() if k not in ('file','raw_duration')} != expected_segment:
+                raise ValueError(f'rendered narration differs: {sid}')
+            if not audio.is_file() or not receipt.is_file() or audio.is_symlink() or receipt.is_symlink():
+                raise ValueError(f'missing or unsafe audio/receipt: {sid}')
+            cached = read_json(receipt)
+            if not re.fullmatch(r'[0-9a-f]{64}', str(cached.get('identity',''))):
+                raise ValueError(f'invalid Fish receipt identity: {sid}')
+            if cached.get('sha256') != digest(audio):
+                raise ValueError(f'audio SHA256 mismatch: {sid}')
+            duration = ffprobe_duration(audio)
+            for declared in (cached['duration'], segment['raw_duration']):
+                if not isinstance(declared, (int, float)) or isinstance(declared, bool) or not math.isfinite(declared) or abs(duration - declared) > 0.02:
+                    raise ValueError(f'audio duration mismatch: {sid}')
+            if not math.isfinite(duration) or duration <= 0:
+                raise ValueError(f'invalid audio duration: {sid}')
+            copied.extend(((audio, dest/audio.name, cached['sha256']),
+                           (receipt, dest/receipt.name, digest(receipt))))
+            result.append({**segment, 'file': str((dest/name).resolve()), 'raw_duration':duration})
+        if {p.name for p in source.iterdir()} != allowed:
+            raise ValueError('unexpected or incomplete TTS bundle contents')
+        dest.mkdir(parents=True, exist_ok=True)
+        # Do not overwrite conflicting data left by another Stage 4 attempt.
+        for original, target, sha in copied:
+            if target.exists() and (not target.is_file() or digest(target) != sha):
+                raise ValueError(f'conflicting local Stage 4 output: {target.name}')
+        for original, target, sha in copied:
+            if not target.exists():
+                temp = target.with_name(target.name + '.importing')
+                shutil.copyfile(original, temp)
+                if digest(temp) != sha:
+                    temp.unlink(missing_ok=True)
+                    raise ValueError(f'audio bundle changed during import: {original.name}')
+                temp.replace(target)
+        target = dest/'rendered_segments.json'
+        local = {**portable, 'segments': result}
+        if target.exists() and read_json(target) != local:
+            raise ValueError('conflicting local rendered manifest')
+        write_json(target, local, compact=True)
+        print(f'Precomputed Fish TTS imported: {len(result)} segments; no API requests', flush=True)
+        return [target, *[p for _,p,_ in copied]]
+    except Exception as exc:
+        if isinstance(exc, Blocked):
+            raise
+        raise Blocked('PRECOMPUTED_TTS_INVALID',
+                      'ZIP 内预生成 TTS 不完整或与原稿不匹配；已停止，不会重新请求 Fish。',
+                      detail=str(exc)) from exc
+
 def execute_stage(number, ctx):
     root, job = ctx['root'], ctx['job']
     if number == 4:
@@ -306,6 +404,9 @@ def execute_stage(number, ctx):
         if ctx['input'].get('mode') == 'math_board_v2':
             from .rendering import preflight_math_layout
             preflight_math_layout(ctx)
+        imported = import_precomputed_tts(ctx)
+        if imported is not None:
+            return imported
         script(root, 'fish_tts.py', job/'manifest.json', '--out', job/'tts', '--resume', timeout=7200)
         target = job / 'tts/rendered_segments.json'
         return [target, *[Path(s['file']) for s in read_json(target)['segments']]]
