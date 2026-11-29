@@ -8,7 +8,7 @@ import unittest
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from fish_audio_only import prepare_zip, pack_zip
+from fish_audio_only import prepare_zip, pack_zip, collect_inputs
 
 
 class FishAudioZipTests(unittest.TestCase):
@@ -62,6 +62,28 @@ class FishAudioZipTests(unittest.TestCase):
             self.assertEqual(name, "口播稿.txt")
             self.assertEqual(prefix, "tts")
             self.assertEqual(len(manifest["segments"]), 1)
+
+    def test_queue_over_100_and_deduplicates(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "inputs"
+            source.mkdir()
+            files = [source / f"article-{i:04d}.zip" for i in range(150)]
+            for file in files:
+                file.touch()
+            selected = collect_inputs([source, files[0]], root / "output")
+            self.assertEqual(len(selected), 150)
+            self.assertEqual(selected[0][1], Path("article-0000.zip"))
+
+    def test_rejects_duplicate_output_names(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            files = [root / folder / "same.zip" for folder in ("a", "b")]
+            for file in files:
+                file.parent.mkdir()
+                file.touch()
+            with self.assertRaises(ValueError):
+                collect_inputs(files, root / "output")
 
     def test_refuses_existing_tts(self):
         with tempfile.TemporaryDirectory() as directory:
