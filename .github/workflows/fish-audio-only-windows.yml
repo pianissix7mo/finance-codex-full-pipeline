@@ -1,0 +1,45 @@
+name: Fish Audio ZIP Studio Windows build
+on:
+  push:
+    branches: ['feature/fish-audio-only']
+    paths:
+      - 'scripts/fish_audio_only.py'
+      - 'scripts/fish_tts.py'
+      - 'tests/test_fish_audio_only_zip.py'
+      - 'packaging/build_fish_audio_only.ps1'
+      - '.github/workflows/fish-audio-only-windows.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    if: github.ref == 'refs/heads/feature/fish-audio-only'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Download FFprobe
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'ffmpeg.zip'
+          $dest = Join-Path $env:RUNNER_TEMP 'ffmpeg'
+          Invoke-WebRequest -Uri 'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip' -OutFile $archive
+          Expand-Archive $archive $dest
+          $probe = Get-ChildItem $dest -Recurse -Filter ffprobe.exe | Select-Object -First 1
+          if (-not $probe) { throw 'ffprobe not found' }
+          "FISH_FFPROBE=$($probe.FullName)" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Build standalone application
+        shell: pwsh
+        run: ./packaging/build_fish_audio_only.ps1 -FFprobe $env:FISH_FFPROBE
+      - name: Upload independent Windows package
+        uses: actions/upload-artifact@v4
+        with:
+          name: FishAudioZIPStudio-Windows
+          path: dist/FishAudioZIPStudio-Windows.zip
+          if-no-files-found: error
+          retention-days: 14
