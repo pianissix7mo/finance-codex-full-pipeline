@@ -161,6 +161,9 @@ def request_body(text: str, reference_id: str, *, display_text: str | None = Non
 def synthesize(text: str, api_key: str, reference_id: str, *, retry_402: bool, display_text: str | None = None, language: str = 'zh') -> bytes:
     headers = request_headers(api_key)
     body = request_body(text, reference_id, display_text=display_text, language=language)
+    delay = max(0.0, min(60.0, float(os.getenv("FISH_TTS_REQUEST_DELAY", "0"))))
+    if delay:
+        time.sleep(delay)
     response = requests.post(API_URL, headers=headers, json=body, timeout=(30, 600))
     if retry_402 and response.status_code == 402:
         time.sleep(1)
@@ -205,7 +208,7 @@ def generate_segment(item: dict, api_key: str, reference_id: str, *, language: s
     for attempt in range(1, CONNECT_MAX_ATTEMPTS + 1):
         item["pending"].write_text(item["identity"])
         try:
-            audio = synthesize(item["tts_text"], api_key, reference_id, retry_402=True,
+            audio = synthesize(item["tts_text"], api_key, reference_id, retry_402=os.getenv("FISH_TTS_NO_402_RETRY") != "1",
                                display_text=item["display_text"], language=language)
             item["duration"] = write_segment(audio, item["target"], item["receipt"], item["identity"])
             item["status"] = "generated"
