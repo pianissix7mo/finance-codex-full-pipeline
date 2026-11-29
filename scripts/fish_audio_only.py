@@ -235,8 +235,8 @@ def batch(source, output, language="auto", delay=5):
     output = Path(output).resolve()
     sources = [source] if isinstance(source, (str, Path)) else source
     files = collect_inputs(sources, output)
-    # One request at a time, even if the normal EXE uses higher concurrency.
-    os.environ["FISH_TTS_CONCURRENCY"] = "1"
+    # Two concurrent segment requests; one ZIP job at a time.
+    os.environ["FISH_TTS_CONCURRENCY"] = "2"
     os.environ["FISH_TTS_REQUEST_DELAY"] = str(max(5, min(60, int(delay))))
     os.environ["FISH_TTS_NO_402_RETRY"] = "1"
     from fish_tts import MODEL as engine_model
@@ -504,7 +504,7 @@ def gui():
                  width=10).grid(row=3, column=1, sticky="w")
     ttk.Label(config, text="Delay per request (seconds)").grid(row=4, column=0, sticky="w")
     ttk.Spinbox(config, from_=5, to=60, textvariable=delay, width=10).grid(row=4, column=1, sticky="w")
-    ttk.Label(config, text="One request at a time; stops on API errors.").grid(row=5, column=1, sticky="w")
+    ttk.Label(config, text="Two concurrent requests; stops on API errors.").grid(row=5, column=1, sticky="w")
     log = tk.Text(window, height=12, state="disabled")
     log.grid(row=4, column=0, sticky="nsew", padx=8, pady=8)
     status = tk.StringVar(value="Ready")
