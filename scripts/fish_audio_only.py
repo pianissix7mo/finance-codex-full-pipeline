@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import zipfile
 from pathlib import PurePosixPath
 from extract_input_zip import validated_members
@@ -19,7 +20,7 @@ from pipeline.slideshow import SLIDE_HEADING, detect_slideshow_language
 from pipeline.slideshow_fish import build_slide_segment, load_slide_pronunciations
 from validate_manifest import TAG_RE
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[1]
 MODEL = "s2.1-pro-free"
 
 
@@ -62,8 +63,10 @@ def prepare_manifest(raw, source_hash, language="auto", pronunciation_dir=None):
 
 
 def run_checked(script, *args, capture=False):
+    command = ([sys.executable, "--internal", script] if getattr(sys, "frozen", False)
+               else [sys.executable, str(ROOT / "scripts" / script)])
     return subprocess.run(
-        [sys.executable, str(ROOT / "scripts" / script), *map(str, args)],
+        [*command, *map(str, args)],
         cwd=ROOT, check=True, text=True, encoding="utf-8",
         capture_output=capture, timeout=7200,
     )
@@ -170,18 +173,42 @@ def pack_zip(source, target, job, prefix, narration_name, source_hash, identity)
         temp.unlink(missing_ok=True)
 
 
-def batch(source, output, language="auto"):
-    source, output = Path(source).resolve(), Path(output).resolve()
-    if not source.exists() or (source.is_dir() and output.is_relative_to(source)):
-        raise ValueError("Choose an existing input and an output outside the input folder")
-    if source.is_file():
-        files = [source] if source.suffix.lower() == ".zip" else []
-        if output / source.name == source:
-            raise ValueError("Choose a separate output folder")
-    else:
-        files = sorted(p for p in source.rglob("*") if p.is_file() and p.suffix.lower() == ".zip")
+def collect_inputs(sources, output):
+    files = {}
+    for item in sources:
+        source = Path(item).resolve()
+        if source.is_dir():
+            if output.is_relative_to(source):
+                raise ValueError("Output must be outside input folders")
+            candidates = ((p, p.relative_to(source)) for p in sorted(source.rglob("*"))
+                          if p.is_file() and p.suffix.lower() == ".zip")
+        elif source.is_file() and source.suffix.lower() == ".zip":
+            candidates = [(source, Path(source.name))]
+        else:
+            raise ValueError("Not an existing ZIP or folder: " + str(source))
+        for file, relative in candidates:
+            files.setdefault(file.resolve(), relative)
     if not files:
         raise ValueError("No input ZIP files found")
+    names = {}
+    for file, relative in files.items():
+        key = relative.as_posix().casefold()
+        if key in names and names[key] != file:
+            raise ValueError("Duplicate output filename; rename one ZIP: " + str(relative))
+        names[key] = file
+        if (output / relative).resolve() == file:
+            raise ValueError("Input and output ZIP are the same")
+    return list(files.items())
+
+
+def batch(source, output, language="auto", delay=5):
+    output = Path(output).resolve()
+    sources = [source] if isinstance(source, (str, Path)) else source
+    files = collect_inputs(sources, output)
+    # One request at a time, even if the normal EXE uses higher concurrency.
+    os.environ["FISH_TTS_CONCURRENCY"] = "1"
+    os.environ["FISH_TTS_REQUEST_DELAY"] = str(max(5, min(60, int(delay))))
+    os.environ["FISH_TTS_NO_402_RETRY"] = "1"
     from fish_tts import MODEL as engine_model
     if engine_model != MODEL:
         raise RuntimeError("Refusing non-free Fish model")
@@ -194,8 +221,7 @@ def batch(source, output, language="auto"):
     failed = []
     with exclusive_file_lock(output / ".fish-batch.lock", wait=False):
         with fish_slot(ROOT):
-            for index, file in enumerate(files, 1):
-                relative = file.relative_to(source) if source.is_dir() else Path(file.name)
+            for index, (file, relative) in enumerate(files, 1):
                 target = output / relative
                 if target.resolve() == file.resolve():
                     raise RuntimeError("Input and output ZIP are the same")
@@ -243,62 +269,146 @@ def batch(source, output, language="auto"):
 
 def gui():
     import tkinter as tk
-    from tkinter import filedialog, messagebox
+    from tkinter import filedialog, messagebox, ttk
+    from tkinterdnd2 import DND_FILES, TkinterDnD
     import threading
     import queue
-    window = tk.Tk()
-    window.title("Fish Audio Only - ZIP Batch")
-    window.geometry("720x480")
-    fields = {key: tk.StringVar(value=os.environ.get(env, "")) for key, env in
-              [("Input", ""), ("Output", ""), ("API key", "FISH_AUDIO_API_KEY"),
-               ("Voice ID", "FISH_AUDIO_REFERENCE_ID")]}
-    lang = tk.StringVar(value="auto")
-    for row, (label, var) in enumerate(fields.items()):
-        tk.Label(window, text=label).grid(row=row, column=0, padx=8, pady=6, sticky="w")
-        tk.Entry(window, textvariable=var, show="*" if label == "API key" else "").grid(
-            row=row, column=1, sticky="ew", padx=6)
-        if label in ("Input", "Output"):
-            def choose(v=var):
-                path = filedialog.askdirectory()
-                if path:
-                    v.set(path)
-            tk.Button(window, text="Folder...", command=choose).grid(row=row, column=2)
-    tk.Button(window, text="File...", command=lambda: fields["Input"].set(
-        filedialog.askopenfilename(filetypes=[("ZIP archives", "*.zip")]) or fields["Input"].get()
-    )).grid(row=0, column=3)
-    tk.Label(window, text="Language").grid(row=4, column=0, sticky="w", padx=8)
-    tk.OptionMenu(window, lang, "auto", "zh", "en").grid(row=4, column=1, sticky="w")
-    log = tk.Text(window, height=14, state="disabled")
-    log.grid(row=6, column=0, columnspan=4, sticky="nsew", padx=8, pady=8)
-    window.grid_columnconfigure(1, weight=1)
-    window.grid_rowconfigure(6, weight=1)
+
+    window = TkinterDnD.Tk()
+    window.title("Fish Audio ZIP Studio")
+    window.geometry("850x650")
+    window.minsize(650, 500)
+    window.columnconfigure(0, weight=1)
+    window.rowconfigure(1, weight=2)
+    window.rowconfigure(4, weight=1)
+    paths = {}
     messages = queue.Queue()
+    busy = False
+
+    toolbar = ttk.Frame(window, padding=8)
+    toolbar.grid(row=0, column=0, sticky="ew")
+    count = tk.StringVar(value="0 ZIPs / folders queued")
+
+    def add(items):
+        if busy:
+            return
+        for value in items:
+            path = Path(value).resolve()
+            if path.is_dir() or (path.is_file() and path.suffix.lower() == ".zip"):
+                if path not in paths:
+                    paths[path] = None
+                    listing.insert("end", str(path))
+        count.set(f"{len(paths)} ZIPs / folders queued")
+
+    def drop(event):
+        add(window.tk.splitlist(event.data))
+        return event.action
+
+    def clear():
+        if not busy:
+            paths.clear()
+            listing.delete(0, "end")
+            count.set("0 ZIPs / folders queued")
+
+    def remove():
+        if not busy:
+            for index in reversed(list(listing.curselection())):
+                paths.pop(Path(listing.get(index)), None)
+                listing.delete(index)
+            count.set(f"{len(paths)} ZIPs / folders queued")
+
+    ttk.Button(toolbar, text="Add ZIPs...", command=lambda: add(
+        filedialog.askopenfilenames(filetypes=[("ZIP archives", "*.zip")]))).pack(side="left")
+    ttk.Button(toolbar, text="Add folder...", command=lambda: add(
+        [p] if (p := filedialog.askdirectory()) else [])).pack(side="left", padx=4)
+    ttk.Button(toolbar, text="Remove selected", command=remove).pack(side="left")
+    ttk.Button(toolbar, text="Clear", command=clear).pack(side="left", padx=4)
+    ttk.Label(toolbar, textvariable=count).pack(side="right")
+    queue_frame = ttk.LabelFrame(window, text="Drag and drop ZIP files here (no queue cap)", padding=6)
+    queue_frame.grid(row=1, column=0, sticky="nsew", padx=8)
+    queue_frame.rowconfigure(0, weight=1)
+    queue_frame.columnconfigure(0, weight=1)
+    listing = tk.Listbox(queue_frame, selectmode="extended")
+    listing.grid(row=0, column=0, sticky="nsew")
+    bar = ttk.Scrollbar(queue_frame, command=listing.yview)
+    bar.grid(row=0, column=1, sticky="ns")
+    listing.config(yscrollcommand=bar.set)
+    listing.drop_target_register(DND_FILES)
+    listing.dnd_bind("<<Drop>>", drop)
+
+    config = ttk.Frame(window, padding=8)
+    config.grid(row=2, column=0, sticky="ew")
+    config.columnconfigure(1, weight=1)
+    fields = {key: tk.StringVar(value=os.environ.get(env, "")) for key, env in
+              [("Output folder", ""), ("API key", "FISH_AUDIO_API_KEY"),
+               ("Voice ID", "FISH_AUDIO_REFERENCE_ID")]}
+    for row, (label, var) in enumerate(fields.items()):
+        ttk.Label(config, text=label).grid(row=row, column=0, padx=4, pady=4, sticky="w")
+        ttk.Entry(config, textvariable=var, show="*" if label == "API key" else "").grid(
+            row=row, column=1, sticky="ew", padx=4)
+    def choose_output():
+        p = filedialog.askdirectory()
+        if p:
+            fields["Output folder"].set(p)
+    ttk.Button(config, text="Browse...", command=choose_output).grid(row=0, column=2)
+    lang = tk.StringVar(value="auto")
+    delay = tk.StringVar(value="5")
+    ttk.Label(config, text="Language").grid(row=3, column=0, sticky="w")
+    ttk.Combobox(config, textvariable=lang, values=("auto", "zh", "en"), state="readonly",
+                 width=10).grid(row=3, column=1, sticky="w")
+    ttk.Label(config, text="Delay per request (seconds)").grid(row=4, column=0, sticky="w")
+    ttk.Spinbox(config, from_=5, to=60, textvariable=delay, width=10).grid(row=4, column=1, sticky="w")
+    ttk.Label(config, text="One request at a time; stops on API errors.").grid(row=5, column=1, sticky="w")
+    log = tk.Text(window, height=12, state="disabled")
+    log.grid(row=4, column=0, sticky="nsew", padx=8, pady=8)
+    status = tk.StringVar(value="Ready")
+    actions = ttk.Frame(window, padding=8)
+    actions.grid(row=3, column=0, sticky="ew")
+    ttk.Label(actions, textvariable=status).pack(side="right")
 
     def start():
+        nonlocal busy
         values = {k: v.get().strip() for k, v in fields.items()}
-        if not all(values.values()):
-            messagebox.showerror("Missing input", "Choose folders and enter Fish credentials.")
+        if not paths or not all(values.values()):
+            messagebox.showerror("Missing input", "Add ZIPs, choose output, and enter Fish credentials.")
+            return
+        try:
+            seconds = int(delay.get())
+            if not 5 <= seconds <= 60:
+                raise ValueError()
+            collect_inputs(list(paths), Path(values["Output folder"]).resolve())
+        except ValueError as exc:
+            messagebox.showerror("Invalid input", str(exc) or "Delay must be 5–60 seconds.")
             return
         env = os.environ.copy()
         env.update(FISH_AUDIO_API_KEY=values["API key"], FISH_AUDIO_REFERENCE_ID=values["Voice ID"],
                    PYTHONUTF8="1")
-        args = [sys.executable, "-u", __file__, "--input", values["Input"],
-                "--output", values["Output"], "--language", lang.get()]
+        selected = [str(p) for p in paths]
+        language = lang.get()
+        busy = True
         button.config(state="disabled")
+        status.set("Running")
 
         def work():
             try:
-                with subprocess.Popen(args, env=env, stdout=subprocess.PIPE,
-                                      stderr=subprocess.STDOUT, text=True, encoding="utf-8",
-                                      errors="replace") as proc:
-                    for line in proc.stdout:
-                        messages.put(("log", line))
-                    messages.put(("done", "Completed" if proc.wait() == 0 else "Stopped; check log"))
+                with tempfile.TemporaryDirectory(prefix="fish-queue-") as temp:
+                    queue_file = Path(temp) / "queue.json"
+                    queue_file.write_text(json.dumps(selected, ensure_ascii=False), encoding="utf-8")
+                    command = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, "-u", __file__]
+                    args = [*command, "--queue-file", str(queue_file), "--output",
+                            values["Output folder"], "--language", language, "--delay", str(seconds)]
+                    with subprocess.Popen(args, env=env, stdout=subprocess.PIPE,
+                                          stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+                                          errors="replace") as proc:
+                        for line in proc.stdout:
+                            messages.put(("log", line))
+                        messages.put(("done", "Completed" if proc.wait() == 0 else "Stopped; check log"))
             except Exception as exc:
                 messages.put(("done", type(exc).__name__))
         threading.Thread(target=work, daemon=True).start()
 
     def poll():
+        nonlocal busy
         try:
             while True:
                 kind, value = messages.get_nowait()
@@ -307,35 +417,55 @@ def gui():
                 log.see("end")
                 log.config(state="disabled")
                 if kind == "done":
+                    busy = False
                     button.config(state="normal")
+                    status.set(value)
         except queue.Empty:
             pass
         window.after(100, poll)
 
     def close():
-        if str(button["state"]) == "disabled":
+        if busy:
             messagebox.showinfo("Batch running", "Wait for the batch to stop before closing.")
             return
         window.destroy()
 
-    button = tk.Button(window, text="Generate Fish Audio", command=start)
-    button.grid(row=5, column=1, pady=8)
+    button = ttk.Button(actions, text="Generate Fish Audio", command=start)
+    button.pack(side="left")
     window.protocol("WM_DELETE_WINDOW", close)
     window.after(100, poll)
     window.mainloop()
 
 
 if __name__ == "__main__":
+    if getattr(sys, "frozen", False):
+        sys.stdout = sys.stdout or open(os.devnull, "w", encoding="utf-8")
+        sys.stderr = sys.stderr or sys.stdout
+        os.environ["PATH"] = str(ROOT) + os.pathsep + os.environ.get("PATH", "")
+    if len(sys.argv) > 2 and sys.argv[1] == "--internal":
+        script = sys.argv[2]
+        sys.argv = [script, *sys.argv[3:]]
+        if script == "fish_tts.py":
+            from fish_tts import main
+        elif script == "validate_manifest.py":
+            from validate_manifest import main
+        else:
+            raise SystemExit("Unsupported internal command")
+        raise SystemExit(main())
     if len(sys.argv) == 1:
         gui()
     else:
         parser = argparse.ArgumentParser(description=__doc__)
-        parser.add_argument("--input", required=True)
+        inputs = parser.add_mutually_exclusive_group(required=True)
+        inputs.add_argument("--input", nargs="+")
+        inputs.add_argument("--queue-file")
         parser.add_argument("--output", required=True)
         parser.add_argument("--language", choices=("auto", "zh", "en"), default="auto")
+        parser.add_argument("--delay", type=int, default=5)
         args = parser.parse_args()
         try:
-            batch(args.input, args.output, args.language)
+            sources = args.input or json.loads(Path(args.queue_file).read_text(encoding="utf-8"))
+            batch(sources, args.output, args.language, args.delay)
         except Exception as exc:
             print(f"Batch stopped: {exc}", file=sys.stderr)
             raise SystemExit(2)
