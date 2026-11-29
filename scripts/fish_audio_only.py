@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from studio.store import Profiles, Vault
 import zipfile
 from pathlib import PurePosixPath
 from extract_input_zip import validated_members
@@ -22,6 +23,35 @@ from validate_manifest import TAG_RE
 
 ROOT = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[1]
 MODEL = "s2.1-pro-free"
+
+
+def shared_profile_directory():
+    return Path(os.environ.get("LOCALAPPDATA", str(Path.home() / ".local/share"))) / "FinanceVideoStudio"
+
+
+def read_fish_profiles(directory):
+    """Read only the original Studio registry; do not migrate or modify it on startup."""
+    path = Path(directory) / "profiles.json"
+    data = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    records = [x for x in data.get("fish", []) if isinstance(x, dict)
+               and all(x.get(k) for k in ("id", "name", "secret", "reference"))]
+    return records, data.get("last", {}).get("fish")
+
+
+def fish_profile_label(record):
+    name = record["name"]
+    voice = record.get("voice_name", "")
+    return name + (" — " + voice if voice and voice != name else "")
+
+
+def resolve_fish_profile(directory, profile_id, vault):
+    records, _ = read_fish_profiles(directory)
+    selected = next((x for x in records if x["id"] == profile_id), None)
+    if selected is None:
+        raise ValueError("所选 Fish 配置已不存在，请刷新后选择。")
+    return vault.get(selected["secret"]), selected["reference"]
+
+
 
 
 def prepare_manifest(raw, source_hash, language="auto", pronunciation_dir=None):
@@ -269,7 +299,7 @@ def batch(source, output, language="auto", delay=5):
 
 def gui():
     import tkinter as tk
-    from tkinter import filedialog, messagebox, ttk
+    from tkinter import filedialog, messagebox, simpledialog, ttk
     from tkinterdnd2 import DND_FILES, TkinterDnD
     import threading
     import queue
@@ -339,18 +369,134 @@ def gui():
     config = ttk.Frame(window, padding=8)
     config.grid(row=2, column=0, sticky="ew")
     config.columnconfigure(1, weight=1)
-    fields = {key: tk.StringVar(value=os.environ.get(env, "")) for key, env in
-              [("Output folder", ""), ("API key", "FISH_AUDIO_API_KEY"),
-               ("Voice ID", "FISH_AUDIO_REFERENCE_ID")]}
-    for row, (label, var) in enumerate(fields.items()):
-        ttk.Label(config, text=label).grid(row=row, column=0, padx=4, pady=4, sticky="w")
-        ttk.Entry(config, textvariable=var, show="*" if label == "API key" else "").grid(
-            row=row, column=1, sticky="ew", padx=4)
+    directory = shared_profile_directory()
+    fields = {"Output folder": tk.StringVar()}
+    ttk.Label(config, text="输出文件夹").grid(row=0, column=0, padx=4, pady=4, sticky="w")
+    ttk.Entry(config, textvariable=fields["Output folder"]).grid(row=0, column=1, sticky="ew", padx=4)
     def choose_output():
         p = filedialog.askdirectory()
         if p:
             fields["Output folder"].set(p)
     ttk.Button(config, text="Browse...", command=choose_output).grid(row=0, column=2)
+
+    ttk.Label(config, text="Fish Audio 配音配置（API + 声音）").grid(
+        row=1, column=0, columnspan=3, sticky="w", padx=4, pady=(8, 2))
+    profile_box = ttk.Combobox(config, state="readonly")
+    profile_box.grid(row=2, column=0, columnspan=2, sticky="ew", padx=4, pady=4)
+    records = []
+    profile_id = None
+
+    def refresh_profiles(preferred=None):
+        nonlocal records, profile_id
+        records, last = read_fish_profiles(directory)
+        profile_box["values"] = [fish_profile_label(x) for x in records]
+        if records:
+            wanted = preferred or profile_id or last
+            index = next((i for i, x in enumerate(records) if x["id"] == wanted), 0)
+            profile_box.current(index)
+            profile_id = records[index]["id"]
+        else:
+            profile_box.set("")
+            profile_id = None
+
+    def remember_profile(event=None):
+        nonlocal profile_id
+        index = profile_box.current()
+        profile_id = records[index]["id"] if 0 <= index < len(records) else None
+
+    profile_box.bind("<<ComboboxSelected>>", remember_profile)
+    profile_box.configure(postcommand=refresh_profiles)
+
+    def manage_profiles():
+        if busy:
+            return
+        win = tk.Toplevel(window)
+        win.title("Fish Audio 配音配置（一个 API 对应一个声音）")
+        win.geometry("760x450")
+        win.transient(window)
+        win.grab_set()
+        box = tk.Listbox(win)
+        box.pack(fill="both", expand=True, padx=12, pady=12)
+        bar = ttk.Frame(win)
+        bar.pack(pady=8)
+
+        def refill(preferred=None):
+            refresh_profiles(preferred)
+            box.delete(0, "end")
+            for record in records:
+                box.insert("end", fish_profile_label(record))
+            if profile_id:
+                for i, record in enumerate(records):
+                    if record["id"] == profile_id:
+                        box.selection_set(i)
+
+        def chosen():
+            indices = box.curselection()
+            return records[indices[0]] if indices else None
+
+        def edit(existing=None):
+            name = simpledialog.askstring("配置名称", "配置名称",
+                initialvalue=existing["name"] if existing else "", parent=win)
+            if not name or not name.strip():
+                return
+            reference = simpledialog.askstring("声音 Reference ID", "Fish Audio Voice Reference ID",
+                initialvalue=existing["reference"] if existing else "", parent=win)
+            if not reference or not reference.strip():
+                return
+            key = simpledialog.askstring("Fish API Key",
+                "Fish API Key（修改配置时留空即沿用原 Key）" if existing else "Fish API Key",
+                show="*", parent=win)
+            if key is None:
+                return
+            try:
+                # Share the original GUI's lock so a stale original Studio registry
+                # cannot overwrite edits. Reading/using existing profiles needs no lock.
+                with exclusive_file_lock(directory / "locks" / "v2-gui.lock", wait=False):
+                    profiles = Profiles(directory, Vault())
+                    record = profiles.fish_pair(name, reference, key or None,
+                                                existing["id"] if existing else None)
+                refill(record["id"])
+            except BlockingIOError:
+                messagebox.showerror("Fish 配置", "请先关闭原视频 EXE，再修改共享配置。", parent=win)
+            except Exception as exc:
+                messagebox.showerror("Fish 配置", str(exc), parent=win)
+
+        def delete():
+            record = chosen()
+            if not record or not messagebox.askokcancel(
+                    "删除配置", "删除共享配置？原视频 EXE 中也会移除该配置。", parent=win):
+                return
+            try:
+                with exclusive_file_lock(directory / "locks" / "v2-gui.lock", wait=False):
+                    Profiles(directory, Vault()).delete("fish", record["id"])
+                refill()
+            except BlockingIOError:
+                messagebox.showerror("Fish 配置", "请先关闭原视频 EXE，再修改共享配置。", parent=win)
+            except Exception as exc:
+                messagebox.showerror("Fish 配置", str(exc), parent=win)
+
+        def test():
+            record = chosen()
+            if not record:
+                return
+            def run():
+                try:
+                    from studio.accounts import test_fish
+                    key, _ = resolve_fish_profile(directory, record["id"], Vault())
+                    messages.put(("log", test_fish(key) + "\n"))
+                except Exception as exc:
+                    messages.put(("log", "Fish 连接测试失败：" + type(exc).__name__ + "\n"))
+            threading.Thread(target=run, daemon=True).start()
+
+        ttk.Button(bar, text="添加 API + 声音", command=edit).pack(side="left", padx=4)
+        ttk.Button(bar, text="修改配置", command=lambda: edit(chosen()) if chosen() else None).pack(side="left", padx=4)
+        ttk.Button(bar, text="测试连接（不合成）", command=test).pack(side="left", padx=4)
+        ttk.Button(bar, text="删除", command=delete).pack(side="left", padx=4)
+        ttk.Label(win, text="与原视频 EXE 共用配置；修改时留空 Key 保留原凭据。").pack(pady=6)
+        refill()
+
+    ttk.Button(config, text="管理", command=manage_profiles).grid(row=2, column=2, sticky="ew")
+    refresh_profiles()
     lang = tk.StringVar(value="auto")
     delay = tk.StringVar(value="5")
     ttk.Label(config, text="Language").grid(row=3, column=0, sticky="w")
@@ -369,8 +515,8 @@ def gui():
     def start():
         nonlocal busy
         values = {k: v.get().strip() for k, v in fields.items()}
-        if not paths or not all(values.values()):
-            messagebox.showerror("Missing input", "Add ZIPs, choose output, and enter Fish credentials.")
+        if not paths or not all(values.values()) or not profile_id:
+            messagebox.showerror("Missing input", "请拖入 ZIP、选择输出目录和已有 Fish 配置。")
             return
         try:
             seconds = int(delay.get())
@@ -380,9 +526,14 @@ def gui():
         except ValueError as exc:
             messagebox.showerror("Invalid input", str(exc) or "Delay must be 5–60 seconds.")
             return
+        try:
+            key, reference = resolve_fish_profile(directory, profile_id, Vault())
+        except Exception as exc:
+            messagebox.showerror("Fish 配置", str(exc))
+            return
         env = os.environ.copy()
-        env.update(FISH_AUDIO_API_KEY=values["API key"], FISH_AUDIO_REFERENCE_ID=values["Voice ID"],
-                   PYTHONUTF8="1")
+        env.update(FISH_AUDIO_API_KEY=key, FISH_AUDIO_REFERENCE_ID=reference,
+                   FINANCE_RESOURCE_LOCK_DIR=str(directory / "locks"), PYTHONUTF8="1")
         selected = [str(p) for p in paths]
         language = lang.get()
         busy = True

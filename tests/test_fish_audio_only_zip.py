@@ -8,7 +8,8 @@ import unittest
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from fish_audio_only import prepare_zip, pack_zip, collect_inputs
+from fish_audio_only import (prepare_zip, pack_zip, collect_inputs, read_fish_profiles,
+                             fish_profile_label, resolve_fish_profile)
 
 
 class FishAudioZipTests(unittest.TestCase):
@@ -84,6 +85,26 @@ class FishAudioZipTests(unittest.TestCase):
                 file.touch()
             with self.assertRaises(ValueError):
                 collect_inputs(files, root / "output")
+
+    def test_shared_profiles_read_without_writing_and_reuse_vault(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "profiles.json"
+            record = {"id":"p1","name":"Mofei API","voice_name":"mofei finance",
+                      "reference":"voice-id","secret":"fish-existing"}
+            path.write_text(json.dumps({"fish":[record], "last":{"fish":"p1"},
+                                        "channels":[{"id":"untouched"}]}), encoding="utf-8")
+            before = path.read_bytes()
+            records, selected = read_fish_profiles(directory)
+            self.assertEqual(selected, "p1")
+            self.assertEqual(fish_profile_label(records[0]), "Mofei API — mofei finance")
+            class FakeVault:
+                def get(self, name):
+                    if name != "fish-existing":
+                        raise ValueError(name)
+                    return "mock-key"
+            self.assertEqual(resolve_fish_profile(directory, selected, FakeVault()),
+                             ("mock-key", "voice-id"))
+            self.assertEqual(path.read_bytes(), before)
 
     def test_refuses_existing_tts(self):
         with tempfile.TemporaryDirectory() as directory:
