@@ -118,6 +118,44 @@ class FishAudioZipTests(unittest.TestCase):
 
 
 
+class FishBatchPowerTests(unittest.TestCase):
+    def test_power_request_scoped_to_batch_success_and_error(self):
+        from contextlib import contextmanager
+        from unittest.mock import patch
+        import fish_audio_only as app
+        events = []
+
+        @contextmanager
+        def guard():
+            events.append("acquire")
+            try:
+                yield
+            finally:
+                events.append("release")
+
+        def work(*args):
+            events.append(args)
+            if args[0] == "error":
+                raise RuntimeError("mock API failure")
+
+        with patch.object(app, "keep_awake", side_effect=guard), patch.object(app, "_batch", side_effect=work):
+            app.batch("source", "output")
+            with self.assertRaises(RuntimeError):
+                app.batch("error", "output", delay=5, concurrency=2)
+        self.assertEqual(events, ["acquire", ("source", "output", "auto", 1, 4), "release",
+                                  "acquire", ("error", "output", "auto", 5, 2), "release"])
+
+    def test_invalid_speed_does_not_start_batch(self):
+        from unittest.mock import patch
+        import fish_audio_only as app
+        with patch.object(app, "keep_awake") as guard, patch.object(app, "_batch") as work:
+            for delay, concurrency in [(-1, 4), (61, 4), (1, 0), (1, 5)]:
+                with self.assertRaises(ValueError):
+                    app.batch("source", "output", delay=delay, concurrency=concurrency)
+        guard.assert_not_called()
+        work.assert_not_called()
+
+
 class FishRetryTests(unittest.TestCase):
     def setUp(self):
         import fish_tts

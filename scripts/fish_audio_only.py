@@ -16,6 +16,7 @@ from pathlib import PurePosixPath
 from extract_input_zip import validated_members
 
 from pipeline.concurrency import exclusive_file_lock, fish_slot
+from pipeline.power import keep_awake
 from pipeline.io import Blocked, digest, is_narration_heading, write_json
 from pipeline.slideshow import SLIDE_HEADING, detect_slideshow_language
 from pipeline.slideshow_fish import build_slide_segment, load_slide_pronunciations
@@ -23,6 +24,8 @@ from validate_manifest import TAG_RE
 
 ROOT = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[1]
 MODEL = "s2.1-pro-free"
+DEFAULT_CONCURRENCY = 4
+DEFAULT_DELAY = 1
 
 
 def shared_profile_directory():
@@ -231,13 +234,23 @@ def collect_inputs(sources, output):
     return list(files.items())
 
 
-def batch(source, output, language="auto", delay=5):
+def batch(source, output, language="auto", delay=DEFAULT_DELAY, concurrency=DEFAULT_CONCURRENCY):
+    # Keep the child batch process awake until completion or failure; the idle GUI is unaffected.
+    delay, concurrency = int(delay), int(concurrency)
+    if not 0 <= delay <= 60 or not 1 <= concurrency <= 4:
+        raise ValueError("Delay must be 0–60 seconds; concurrency must be 1–4.")
+    with keep_awake():
+        return _batch(source, output, language, delay, concurrency)
+
+
+def _batch(source, output, language, delay, concurrency):
     output = Path(output).resolve()
     sources = [source] if isinstance(source, (str, Path)) else source
     files = collect_inputs(sources, output)
-    # Two concurrent segment requests; one ZIP job at a time.
-    os.environ["FISH_TTS_CONCURRENCY"] = "2"
-    os.environ["FISH_TTS_REQUEST_DELAY"] = str(max(5, min(60, int(delay))))
+    # At most four concurrent segment requests; one ZIP job at a time.
+    os.environ["FISH_TTS_CONCURRENCY"] = str(concurrency)
+    os.environ["FISH_TTS_REQUEST_DELAY"] = str(delay)
+    print(f"Fish batch concurrency={concurrency}; request delay={delay}s", flush=True)
     os.environ["FISH_TTS_NO_402_RETRY"] = "1"
     from fish_tts import MODEL as engine_model
     if engine_model != MODEL:
@@ -498,13 +511,17 @@ def gui():
     ttk.Button(config, text="管理", command=manage_profiles).grid(row=2, column=2, sticky="ew")
     refresh_profiles()
     lang = tk.StringVar(value="auto")
-    delay = tk.StringVar(value="5")
+    delay = tk.StringVar(value=str(DEFAULT_DELAY))
+    parallel = tk.StringVar(value=str(DEFAULT_CONCURRENCY))
     ttk.Label(config, text="Language").grid(row=3, column=0, sticky="w")
     ttk.Combobox(config, textvariable=lang, values=("auto", "zh", "en"), state="readonly",
                  width=10).grid(row=3, column=1, sticky="w")
     ttk.Label(config, text="Delay per request (seconds)").grid(row=4, column=0, sticky="w")
-    ttk.Spinbox(config, from_=5, to=60, textvariable=delay, width=10).grid(row=4, column=1, sticky="w")
-    ttk.Label(config, text="Two concurrent requests; stops on API errors.").grid(row=5, column=1, sticky="w")
+    ttk.Spinbox(config, from_=0, to=60, textvariable=delay, width=10).grid(row=4, column=1, sticky="w")
+    ttk.Label(config, text="Concurrent requests").grid(row=5, column=0, sticky="w")
+    ttk.Combobox(config, textvariable=parallel, values=("1", "2", "3", "4"), state="readonly",
+                 width=10).grid(row=5, column=1, sticky="w")
+    ttk.Label(config, text="Prevents sleep during batch; stops on unrecovered API errors.").grid(row=6, column=0, columnspan=3, sticky="w")
     log = tk.Text(window, height=12, state="disabled")
     log.grid(row=4, column=0, sticky="nsew", padx=8, pady=8)
     status = tk.StringVar(value="Ready")
@@ -520,11 +537,12 @@ def gui():
             return
         try:
             seconds = int(delay.get())
-            if not 5 <= seconds <= 60:
+            workers = int(parallel.get())
+            if not 0 <= seconds <= 60 or not 1 <= workers <= 4:
                 raise ValueError()
             collect_inputs(list(paths), Path(values["Output folder"]).resolve())
         except ValueError as exc:
-            messagebox.showerror("Invalid input", str(exc) or "Delay must be 5–60 seconds.")
+            messagebox.showerror("Invalid input", str(exc) or "Delay must be 0–60 seconds; concurrency must be 1–4.")
             return
         try:
             key, reference = resolve_fish_profile(directory, profile_id, Vault())
@@ -547,7 +565,8 @@ def gui():
                     queue_file.write_text(json.dumps(selected, ensure_ascii=False), encoding="utf-8")
                     command = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, "-u", __file__]
                     args = [*command, "--queue-file", str(queue_file), "--output",
-                            values["Output folder"], "--language", language, "--delay", str(seconds)]
+                            values["Output folder"], "--language", language, "--delay", str(seconds),
+                            "--concurrency", str(workers)]
                     with subprocess.Popen(args, env=env, stdout=subprocess.PIPE,
                                           stderr=subprocess.STDOUT, text=True, encoding="utf-8",
                                           errors="replace") as proc:
@@ -612,11 +631,12 @@ if __name__ == "__main__":
         inputs.add_argument("--queue-file")
         parser.add_argument("--output", required=True)
         parser.add_argument("--language", choices=("auto", "zh", "en"), default="auto")
-        parser.add_argument("--delay", type=int, default=5)
+        parser.add_argument("--delay", type=int, default=DEFAULT_DELAY)
+        parser.add_argument("--concurrency", type=int, choices=range(1, 5), default=DEFAULT_CONCURRENCY)
         args = parser.parse_args()
         try:
             sources = args.input or json.loads(Path(args.queue_file).read_text(encoding="utf-8"))
-            batch(sources, args.output, args.language, args.delay)
+            batch(sources, args.output, args.language, args.delay, args.concurrency)
         except Exception as exc:
             print(f"Batch stopped: {exc}", file=sys.stderr)
             raise SystemExit(2)
