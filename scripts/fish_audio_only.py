@@ -14,7 +14,7 @@ from pathlib import PurePosixPath
 from extract_input_zip import validated_members
 
 from pipeline.concurrency import exclusive_file_lock, fish_slot
-from pipeline.io import digest, is_narration_heading, write_json
+from pipeline.io import Blocked, digest, is_narration_heading, write_json
 from pipeline.slideshow import SLIDE_HEADING, detect_slideshow_language
 from pipeline.slideshow_fish import build_slide_segment, load_slide_pronunciations
 from validate_manifest import TAG_RE
@@ -37,7 +37,8 @@ def prepare_manifest(raw, source_hash, language="auto", pronunciation_dir=None):
         bodies = []
         for i, (start, _) in enumerate(headings):
             end = headings[i + 1][0] if i + 1 < len(headings) else len(lines)
-            body = "\n".join(lines[start + 1:end]).strip()
+            body = "\n".join(line for line in lines[start + 1:end]
+                             if not re.fullmatch(r"\s*[-*_]{3,}\s*", line)).strip()
             if any(is_narration_heading(x) for x in body.splitlines()):
                 raise ValueError("Unexpected structural heading within Slide")
             bodies.append(body)
@@ -72,6 +73,10 @@ def locate_narration(archive, files):
     candidates = [item for item in files if PurePosixPath(item.filename).name.casefold()
                   in ("original_narration.txt", "narration.txt",
                       "original_narration.md", "narration.md")]
+    if not candidates:
+        candidates = [item for item in files if PurePosixPath(item.filename).suffix.lower()
+                      in (".txt", ".md") and any(word in PurePosixPath(item.filename).stem.casefold()
+                      for word in ("口播", "narration"))]
     if not candidates:
         candidates = [item for item in files if PurePosixPath(item.filename).suffix.lower()
                       in (".txt", ".md") and PurePosixPath(item.filename).stem.casefold()
@@ -109,7 +114,10 @@ def prepare_zip(source, job, language):
         if language == "auto":
             metadata = [i for i in files if PurePosixPath(i.filename).name.casefold() == "metadata.json"]
             if len(metadata) == 1 and metadata[0].file_size <= 2 * 1024 * 1024:
-                value = json.loads(archive.read(metadata[0]).decode("utf-8-sig"))
+                try:
+                    value = json.loads(archive.read(metadata[0]).decode("utf-8-sig"))
+                except (ValueError, UnicodeError):
+                    value = None  # Metadata is optional for audio-only jobs.
                 if isinstance(value, dict) and value.get("language") in ("zh", "en"):
                     language = value["language"]
         manifest = prepare_manifest(raw.decode("utf-8-sig"),
@@ -220,7 +228,7 @@ def batch(source, output, language="auto"):
                         raise ValueError("Manifest failed validation")
                     checked["manifest_sha256"] = digest(manifest_path)
                     write_json(job / "manifest-validation.json", checked)
-                except (ValueError, UnicodeError, OSError, zipfile.BadZipFile, subprocess.CalledProcessError) as exc:
+                except (Blocked, ValueError, UnicodeError, OSError, zipfile.BadZipFile, subprocess.CalledProcessError) as exc:
                     failed.append(str(relative))
                     print(f"Skipped: {relative}: {exc}", flush=True)
                     continue
