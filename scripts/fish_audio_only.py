@@ -9,21 +9,24 @@ import re
 import shutil
 import subprocess
 import sys
+import zipfile
+from pathlib import PurePosixPath
+from extract_input_zip import validated_members
 
 from pipeline.concurrency import exclusive_file_lock, fish_slot
 from pipeline.io import digest, is_narration_heading, write_json
 from pipeline.slideshow import SLIDE_HEADING, detect_slideshow_language
-from pipeline.slideshow_fish import build_slide_segment
+from pipeline.slideshow_fish import build_slide_segment, load_slide_pronunciations
 from validate_manifest import TAG_RE
 
 ROOT = Path(__file__).resolve().parents[1]
 MODEL = "s2.1-pro-free"
 
 
-def prepare_manifest(raw, source_hash, language="auto"):
+def prepare_manifest(raw, source_hash, language="auto", pronunciation_dir=None):
     lines = raw.splitlines()
     headings = [(i, int(m.group(1))) for i, line in enumerate(lines)
-                if (m := SLIDE_HEADING.match(line))]
+                if (m := SLIDE_HEADING.match(line.replace("**", "")))]
     if headings:
         if [n for _, n in headings] != list(range(1, len(headings) + 1)):
             raise ValueError("Slide numbers must be consecutive, starting at 1")
@@ -44,7 +47,8 @@ def prepare_manifest(raw, source_hash, language="auto"):
         bodies = [raw.strip()]
     if any(not TAG_RE.sub("", body).strip() for body in bodies):
         raise ValueError("Empty narration segment")
-    segments = [build_slide_segment(i, body) for i, body in enumerate(bodies, 1)]
+    overrides, _ = load_slide_pronunciations(pronunciation_dir, len(bodies)) if pronunciation_dir else ({}, [])
+    segments = [build_slide_segment(i, body, overrides.get(i, ())) for i, body in enumerate(bodies, 1)]
     return {
         "schema_version": 3,
         "source_sha256": source_hash,
@@ -64,17 +68,112 @@ def run_checked(script, *args, capture=False):
     )
 
 
+def locate_narration(archive, files):
+    candidates = [item for item in files if PurePosixPath(item.filename).name.casefold()
+                  in ("original_narration.txt", "narration.txt",
+                      "original_narration.md", "narration.md")]
+    if not candidates:
+        candidates = [item for item in files if PurePosixPath(item.filename).suffix.lower()
+                      in (".txt", ".md") and PurePosixPath(item.filename).stem.casefold()
+                      not in ("readme", "license", "description", "metadata", "sources")]
+    if len(candidates) != 1:
+        raise ValueError("ZIP must contain one unambiguous narration TXT/MD file")
+    item = candidates[0]
+    if item.file_size > 2 * 1024 * 1024:
+        raise ValueError("Narration exceeds 2 MiB")
+    return item
+
+
+def prepare_zip(source, job, language):
+    with zipfile.ZipFile(source) as archive:
+        files = validated_members(archive)
+        narration = locate_narration(archive, files)
+        parent = PurePosixPath(narration.filename).parent
+        prefix = (parent / "tts").as_posix()
+        if any(i.filename.rstrip("/").casefold() == prefix.casefold()
+               or i.filename.casefold().startswith(prefix.casefold() + "/")
+               for i in archive.infolist()):
+            raise ValueError("Input already contains TTS; refusing to overwrite or regenerate")
+        raw = archive.read(narration)
+        pronunciation_files = [i for i in files if PurePosixPath(i.filename).name.casefold()
+                               == "fish_pronunciation.json"]
+        if len(pronunciation_files) > 1:
+            raise ValueError("Multiple pronunciation files")
+        override_dir = job / "pronunciation"
+        override_dir.mkdir(exist_ok=True)
+        if pronunciation_files:
+            item = pronunciation_files[0]
+            if item.file_size > 2 * 1024 * 1024:
+                raise ValueError("Pronunciation file exceeds 2 MiB")
+            (override_dir / "fish_pronunciation.json").write_bytes(archive.read(item))
+        if language == "auto":
+            metadata = [i for i in files if PurePosixPath(i.filename).name.casefold() == "metadata.json"]
+            if len(metadata) == 1 and metadata[0].file_size <= 2 * 1024 * 1024:
+                value = json.loads(archive.read(metadata[0]).decode("utf-8-sig"))
+                if isinstance(value, dict) and value.get("language") in ("zh", "en"):
+                    language = value["language"]
+        manifest = prepare_manifest(raw.decode("utf-8-sig"),
+                                    hashlib.sha256(raw).hexdigest(), language, override_dir)
+        return manifest, prefix, narration.filename
+
+
+def pack_zip(source, target, job, prefix, narration_name, source_hash, identity):
+    """Copy the original archive, append portable TTS assets, publish atomically."""
+    if digest(source) != source_hash:
+        raise RuntimeError("Input ZIP changed during generation")
+    tts = job / "tts"
+    rendered = json.loads((tts / "rendered_segments.json").read_text(encoding="utf-8"))
+    for segment in rendered["segments"]:
+        name = Path(segment["file"]).name
+        if not (tts / name).is_file():
+            raise RuntimeError("Missing generated audio")
+        # Paths resolve relative to the extracted narration folder, not this machine.
+        segment["file"] = "tts/" + name
+    portable = json.dumps(rendered, ensure_ascii=False, separators=(",", ":"))
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temp = target.with_name(target.name + ".partial")
+    if target.exists():
+        raise RuntimeError("Output ZIP already exists; refusing overwrite")
+    try:
+        shutil.copyfile(source, temp)
+        if digest(temp) != source_hash:
+            raise RuntimeError("Copied source ZIP differs from original")
+        with zipfile.ZipFile(temp, "a", compression=zipfile.ZIP_DEFLATED, allowZip64=True) as archive:
+            archive.writestr(prefix + "/rendered_segments.json", portable)
+            archive.write(job / "manifest.json", prefix + "/manifest.json")
+            archive.write(job / "manifest-validation.json", prefix + "/manifest-validation.json")
+            for segment in rendered["segments"]:
+                audio = tts / PurePosixPath(segment["file"]).name
+                receipt = audio.with_suffix(".receipt.json")
+                cached = json.loads(receipt.read_text(encoding="utf-8"))
+                if digest(audio) != cached["sha256"]:
+                    raise RuntimeError("Generated audio changed before ZIP export")
+                archive.write(audio, prefix + "/" + audio.name, compress_type=zipfile.ZIP_STORED)
+                archive.write(receipt, prefix + "/" + receipt.name)
+        with zipfile.ZipFile(temp) as archive:
+            if archive.testzip() is not None:
+                raise RuntimeError("ZIP CRC validation failed")
+        write_json(job / "export.json", {"identity": identity, "input_sha256": source_hash,
+                   "output_sha256": digest(temp), "narration": narration_name})
+        if target.exists():
+            raise RuntimeError("Output ZIP appeared during generation")
+        os.replace(temp, target)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
 def batch(source, output, language="auto"):
     source, output = Path(source).resolve(), Path(output).resolve()
     if not source.exists() or (source.is_dir() and output.is_relative_to(source)):
         raise ValueError("Choose an existing input and an output outside the input folder")
     if source.is_file():
-        files = [source] if source.suffix.lower() in (".txt", ".md") else []
+        files = [source] if source.suffix.lower() == ".zip" else []
+        if output / source.name == source:
+            raise ValueError("Choose a separate output folder")
     else:
-        files = sorted(p for p in source.rglob("*") if p.is_file()
-                       and p.suffix.lower() in (".txt", ".md"))
+        files = sorted(p for p in source.rglob("*") if p.is_file() and p.suffix.lower() == ".zip")
     if not files:
-        raise ValueError("No TXT/MD narration files found")
+        raise ValueError("No input ZIP files found")
     from fish_tts import MODEL as engine_model
     if engine_model != MODEL:
         raise RuntimeError("Refusing non-free Fish model")
@@ -84,38 +183,54 @@ def batch(source, output, language="auto"):
     if not shutil.which("ffprobe"):
         raise RuntimeError("ffprobe must be on PATH")
     output.mkdir(parents=True, exist_ok=True)
+    failed = []
     with exclusive_file_lock(output / ".fish-batch.lock", wait=False):
         with fish_slot(ROOT):
             for index, file in enumerate(files, 1):
-                raw = file.read_bytes()
-                source_hash = hashlib.sha256(raw).hexdigest()
-                manifest = prepare_manifest(raw.decode("utf-8-sig"), source_hash, language)
-                relative = file.relative_to(source).as_posix() if source.is_dir() else file.name
+                relative = file.relative_to(source) if source.is_dir() else Path(file.name)
+                target = output / relative
+                if target.resolve() == file.resolve():
+                    raise RuntimeError("Input and output ZIP are the same")
+                source_hash = digest(file)
                 identity = hashlib.sha256(json.dumps(
-                    [relative, source_hash, voice, MODEL, manifest["language"]],
-                    ensure_ascii=False).encode("utf-8")).hexdigest()[:20]
-                stem = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", file.stem).strip(" .")[:48] or "narration"
-                job = output / (stem + "-" + identity)
-                job.mkdir(exist_ok=True)
-                original = job / "original_narration.txt"
-                if original.exists() and digest(original) != source_hash:
-                    raise RuntimeError("Existing source has changed; refusing overwrite")
-                if not original.exists():
-                    original.write_bytes(raw)
-                manifest_path = job / "manifest.json"
-                if manifest_path.exists():
-                    if json.loads(manifest_path.read_text(encoding="utf-8")) != manifest:
-                        raise RuntimeError("Manifest changed; reconcile before resuming")
-                else:
-                    write_json(manifest_path, manifest, compact=True)
-                checked = json.loads(run_checked("validate_manifest.py", manifest_path, capture=True).stdout)
-                if checked.get("ok") is not True:
-                    raise RuntimeError("Manifest failed validation")
-                checked["manifest_sha256"] = digest(manifest_path)
-                write_json(job / "manifest-validation.json", checked)
-                print(f"[{index}/{len(files)}] {relative}", flush=True)
+                    [relative.as_posix(), source_hash, voice, MODEL, language],
+                    ensure_ascii=False).encode("utf-8")).hexdigest()
+                job = output / ".fish-work" / identity
+                job.mkdir(parents=True, exist_ok=True)
+                if target.exists():
+                    receipt = job / "export.json"
+                    if receipt.is_file():
+                        saved = json.loads(receipt.read_text(encoding="utf-8"))
+                        if saved.get("identity") == identity and saved.get("output_sha256") == digest(target):
+                            print(f"[{index}/{len(files)}] Already complete: {relative}", flush=True)
+                            continue
+                    failed.append(str(relative))
+                    print(f"Skipped: {relative}: output already exists and cannot be verified", flush=True)
+                    continue
+                try:
+                    manifest, prefix, narration_name = prepare_zip(file, job, language)
+                    manifest_path = job / "manifest.json"
+                    if manifest_path.exists():
+                        if json.loads(manifest_path.read_text(encoding="utf-8")) != manifest:
+                            raise ValueError("Manifest changed; reconcile before resuming")
+                    else:
+                        write_json(manifest_path, manifest, compact=True)
+                    checked = json.loads(run_checked("validate_manifest.py", manifest_path, capture=True).stdout)
+                    if checked.get("ok") is not True:
+                        raise ValueError("Manifest failed validation")
+                    checked["manifest_sha256"] = digest(manifest_path)
+                    write_json(job / "manifest-validation.json", checked)
+                except (ValueError, UnicodeError, OSError, zipfile.BadZipFile, subprocess.CalledProcessError) as exc:
+                    failed.append(str(relative))
+                    print(f"Skipped: {relative}: {exc}", flush=True)
+                    continue
+                print(f"[{index}/{len(files)}] {relative}: {narration_name}", flush=True)
+                # Any API failure stops the queue, preserving receipts and pending markers.
                 run_checked("fish_tts.py", manifest_path, "--out", job / "tts", "--resume")
-                print(f"Saved: {job}", flush=True)
+                pack_zip(file, target, job, prefix, narration_name, source_hash, identity)
+                print(f"Saved: {target}", flush=True)
+    if failed:
+        raise RuntimeError(f"{len(failed)} ZIP(s) skipped; see log. Valid ZIPs were processed.")
 
 
 def gui():
@@ -124,7 +239,7 @@ def gui():
     import threading
     import queue
     window = tk.Tk()
-    window.title("Fish Audio Only")
+    window.title("Fish Audio Only - ZIP Batch")
     window.geometry("720x480")
     fields = {key: tk.StringVar(value=os.environ.get(env, "")) for key, env in
               [("Input", ""), ("Output", ""), ("API key", "FISH_AUDIO_API_KEY"),
@@ -141,7 +256,7 @@ def gui():
                     v.set(path)
             tk.Button(window, text="Folder...", command=choose).grid(row=row, column=2)
     tk.Button(window, text="File...", command=lambda: fields["Input"].set(
-        filedialog.askopenfilename(filetypes=[("Narration", "*.txt *.md")]) or fields["Input"].get()
+        filedialog.askopenfilename(filetypes=[("ZIP archives", "*.zip")]) or fields["Input"].get()
     )).grid(row=0, column=3)
     tk.Label(window, text="Language").grid(row=4, column=0, sticky="w", padx=8)
     tk.OptionMenu(window, lang, "auto", "zh", "en").grid(row=4, column=1, sticky="w")
