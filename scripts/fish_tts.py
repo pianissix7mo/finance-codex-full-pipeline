@@ -329,6 +329,100 @@ def _parse_retry_after(header: str) -> float:
         return dt.timestamp() - time.time()
 
 
+def _classify_fish_error(exc: BaseException) -> dict:
+    """Classify Fish TTS failures for outer AudioOnly recovery vs immediate stop."""
+    message = str(exc).strip() or type(exc).__name__
+    api_key = os.getenv("FISH_AUDIO_API_KEY", "").strip()
+    if api_key:
+        message = message.replace(api_key, "[REDACTED]")
+    base = {
+        "category": "unknown",
+        "error_type": type(exc).__name__,
+        "http_status": None,
+        "retry_after_seconds": None,
+        "uncertain_usage": False,
+        "errno": None,
+        "message": message[:500],
+    }
+    if isinstance(exc, requests.exceptions.ConnectTimeout):
+        base.update(category="transient", uncertain_usage=False)
+        return base
+    if isinstance(exc, requests.exceptions.ReadTimeout):
+        base.update(category="transient", uncertain_usage=True)
+        return base
+    if isinstance(exc, requests.exceptions.ChunkedEncodingError):
+        base.update(category="transient", uncertain_usage=True)
+        return base
+    if isinstance(exc, requests.exceptions.ConnectionError):
+        base.update(category="transient", uncertain_usage=True)
+        return base
+    if isinstance(exc, requests.HTTPError):
+        response = exc.response
+        code = response.status_code if response is not None else None
+        base["http_status"] = code
+        if code in (401, 402, 403):
+            base["category"] = "auth_fatal"
+            return base
+        if code in (429, 500, 502, 503, 504):
+            base["category"] = "transient"
+            base["uncertain_usage"] = code != 429
+            header = response.headers.get("Retry-After", "") if response is not None else ""
+            if header:
+                try:
+                    retry_after = _parse_retry_after(header)
+                except (ValueError, TypeError, OverflowError):
+                    retry_after = None
+                if retry_after is not None and math.isfinite(retry_after) and retry_after > 0:
+                    base["retry_after_seconds"] = float(retry_after)
+            return base
+        return base
+    # Note: requests.RequestException subclasses IOError/OSError; check it explicitly.
+    if isinstance(exc, OSError) and not isinstance(exc, requests.RequestException):
+        base.update(category="disk_or_io", errno=exc.errno)
+        return base
+    if isinstance(exc, ValueError):
+        base["category"] = "config_or_input"
+        return base
+    return base
+
+
+def _select_primary_error(errors: list[BaseException]) -> tuple[BaseException, dict]:
+    priority = {
+        "auth_fatal": 0,
+        "disk_or_io": 1,
+        "config_or_input": 2,
+        "unknown": 3,
+        "transient": 4,
+    }
+    classified = [(exc, _classify_fish_error(exc)) for exc in errors]
+    primary_exc, primary_info = min(classified, key=lambda pair: priority.get(pair[1]["category"], 3))
+    if primary_info["category"] == "transient":
+        retry_values = [
+            info["retry_after_seconds"]
+            for _, info in classified
+            if info["category"] == "transient" and info["retry_after_seconds"] is not None
+        ]
+        if retry_values:
+            primary_info = dict(primary_info, retry_after_seconds=max(retry_values))
+        if any(info["uncertain_usage"] for _, info in classified if info["category"] == "transient"):
+            primary_info = dict(primary_info, uncertain_usage=True)
+    return primary_exc, primary_info
+
+
+def _write_error_report(report: dict) -> None:
+    target_env = os.getenv("FISH_TTS_ERROR_FILE", "").strip()
+    if not target_env:
+        return
+    try:
+        path = Path(target_env)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temp = path.with_suffix(".tmp")
+        temp.write_text(json.dumps(report, ensure_ascii=False), encoding="utf-8")
+        os.replace(temp, path)
+    except OSError:
+        pass
+
+
 def generate_segment(
     item: dict,
     api_key: str,
@@ -338,13 +432,14 @@ def generate_segment(
     coordinator: _RequestCoordinator | None = None,
 ) -> None:
     """Bound retries; retain pending state when a request's outcome is unknown."""
+    fail_fast = os.getenv("FISH_TTS_FAIL_FAST") == "1"
     network_retries = 0
     rate_retries = 0
     connect_retries = 0
     # One shared ceiling prevents mixed failures from causing retry storms.
-    max_attempts = CONNECT_MAX_ATTEMPTS
-    retry_402 = os.getenv("FISH_TTS_NO_402_RETRY") != "1"
-    retry_interrupted = os.getenv("FISH_TTS_RETRY_INTERRUPTED") == "1"
+    max_attempts = 1 if fail_fast else CONNECT_MAX_ATTEMPTS
+    retry_402 = False if fail_fast else (os.getenv("FISH_TTS_NO_402_RETRY") != "1")
+    retry_interrupted = False if fail_fast else (os.getenv("FISH_TTS_RETRY_INTERRUPTED") == "1")
 
     def pause(seconds: float) -> None:
         if coordinator is not None:
@@ -374,6 +469,11 @@ def generate_segment(
             return
         except requests.ConnectTimeout:
             item["pending"].unlink(missing_ok=True)
+            if fail_fast:
+                if coordinator is not None:
+                    coordinator.abort()
+                print(f"Fish connection timeout (fail-fast): {seg_label}", flush=True)
+                raise
             connect_retries += 1
             if attempt == max_attempts:
                 print(f"Fish connection timeout exhausted: {seg_label}", flush=True)
@@ -387,6 +487,11 @@ def generate_segment(
             # Only explicit client rejections prove that generation was refused.
             if code in {400, 401, 402, 403, 404, 405, 422, 429}:
                 item["pending"].unlink(missing_ok=True)
+            if fail_fast:
+                if coordinator is not None:
+                    coordinator.abort()
+                print(f"Fish HTTP error ({code or 'unknown'}) (fail-fast): {seg_label}", flush=True)
+                raise
             if code != 429 or attempt == max_attempts or rate_retries >= 1:
                 print(f"Fish HTTP error ({code or 'unknown'}): {seg_label}; stopping batch", flush=True)
                 raise
@@ -409,6 +514,11 @@ def generate_segment(
         except requests.exceptions.ChunkedEncodingError:
             # The provider may already have generated/charged this segment.
             # Bounded retry; never erase the uncertain pending marker.
+            if fail_fast:
+                if coordinator is not None:
+                    coordinator.abort()
+                print(f"Fish response interrupted (fail-fast): {seg_label}", flush=True)
+                raise
             if attempt == max_attempts or network_retries >= 2:
                 print(f"Fish response interrupted (retries exhausted): {seg_label}", flush=True)
                 raise
@@ -417,6 +527,11 @@ def generate_segment(
             print(f"Fish response interrupted: {seg_label}; retry in {delay}s (possible duplicate usage)", flush=True)
             pause(delay)
         except (requests.exceptions.ReadTimeout, requests.exceptions.ConnectionError) as exc:
+            if fail_fast:
+                if coordinator is not None:
+                    coordinator.abort()
+                print(f"Fish network error ({type(exc).__name__}) (fail-fast): {seg_label}", flush=True)
+                raise
             if (
                 not retry_interrupted
                 or isinstance(exc, (requests.exceptions.ProxyError, requests.exceptions.SSLError))
@@ -433,9 +548,13 @@ def generate_segment(
                 flush=True,
             )
             pause(delay)
+        except Exception:
+            if fail_fast and coordinator is not None:
+                coordinator.abort()
+            raise
 
 
-def main() -> int:
+def _main() -> int:
     parser = argparse.ArgumentParser(description="Generate ordered Fish Audio semantic segments")
     parser.add_argument("manifest", help="Already-validated JSON manifest containing ordered segments")
     parser.add_argument("--out", required=True)
@@ -557,17 +676,29 @@ def main() -> int:
                     except Exception as exc:
                         errors.append(exc)
                 if errors:
-                    # Wake sleeping workers immediately and stop starting new segments.
+                    # Stop dispatching new segments, wake sleeping workers, and drain
+                    # every already-started in-flight request before returning.
                     coordinator.abort()
                     for future in pending:
                         future.cancel()
+                    for future in list(pending):
+                        if future.cancelled():
+                            continue
+                        try:
+                            future.result()
+                        except _BatchAborted:
+                            pass
+                        except Exception as exc:
+                            errors.append(exc)
                     break
                 for _ in done:
                     item = next(remaining, None)
                     if item is not None:
                         pending.add(pool.submit(generate, item))
         if errors:
-            raise errors[0]
+            primary_exc, report = _select_primary_error(errors)
+            _write_error_report(report)
+            raise primary_exc
     else:
         print(f"Fish all {len(planned)} segments reused from cache (0 API requests)", flush=True)
 
@@ -593,6 +724,17 @@ def main() -> int:
     os.replace(temp_manifest, output_manifest)
     print(output_manifest, flush=True)
     return 0
+
+
+def main() -> int:
+    try:
+        return _main()
+    except BaseException as exc:
+        if isinstance(exc, Exception) and os.getenv("FISH_TTS_ERROR_FILE", "").strip():
+            path = Path(os.getenv("FISH_TTS_ERROR_FILE", "").strip())
+            if not path.is_file():
+                _write_error_report(_classify_fish_error(exc))
+        raise
 
 
 if __name__ == "__main__":

@@ -220,7 +220,7 @@ class FishAudioZipTests(unittest.TestCase):
             )
             # Credentials hydrated (no "Fish API key ... required" error); failed only on invalid ZIP.
             self.assertNotIn("Fish API key and voice reference ID are required", proc.stderr)
-            self.assertIn("Skipped:", proc.stdout)
+            self.assertIn("跳过无效 ZIP", proc.stdout)
 
 
 class FishBatchPowerTests(unittest.TestCase):
@@ -595,6 +595,478 @@ class FishCoordinatorAndStreamingTests(unittest.TestCase):
             t2 = next(ts for ts, chunk in received if "LINE_2_STDERR" in chunk)
             # Line 1 must arrive incrementally BEFORE line 2 (not buffered until process exit).
             self.assertGreaterEqual(t2 - t1, 0.15)
+
+
+class FishUnattendedRecoveryTests(unittest.TestCase):
+    def _make_input_zip(self, path: Path, title: str = "标题", body: str = "第一段正文。") -> bytes:
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.writestr("narration.txt", f"{title}\n\nSlide 1\n{body}\n")
+        return path.read_bytes()
+
+    def _produce_mock_tts_outputs(self, manifest_path: Path, out_dir: Path) -> None:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        rendered = []
+        for idx, seg in enumerate(manifest["segments"], 1):
+            mp3 = out_dir / f"{idx:03d}-{seg['id']}.mp3"
+            mp3.write_bytes(b"mock-audio-bytes")
+            sha = hashlib.sha256(mp3.read_bytes()).hexdigest()
+            mp3.with_suffix(".receipt.json").write_text(
+                json.dumps({"identity": "a" * 64, "sha256": sha, "duration": 1.5}),
+                encoding="utf-8",
+            )
+            rendered.append({**seg, "file": str(mp3), "raw_duration": 1.5})
+        (out_dir / "rendered_segments.json").write_text(
+            json.dumps({**manifest, "model": "s2.1-pro-free", "segments": rendered}, ensure_ascii=False),
+            encoding="utf-8",
+        )
+
+    def _seed_partial_tts(self, out_dir: Path) -> None:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        (out_dir / "001-seg-001.mp3").write_bytes(b"partial-audio")
+        (out_dir / "001-seg-001.receipt.json").write_text("{}", encoding="utf-8")
+        (out_dir / "002-seg-002.pending").write_text("pending-id", encoding="utf-8")
+
+    def test_simplified_gui_logs_two_lines_per_normal_zip_and_keeps_diagnostics(self):
+        from contextlib import redirect_stdout
+        import io
+        import fish_audio_only as app
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            z1 = root / "01_alpha.zip"
+            z2 = root / "02_beta.zip"
+            self._make_input_zip(z1, "标题一", "内容一。")
+            self._make_input_zip(z2, "标题二", "内容二。")
+            out = root / "out"
+            real_run_checked = app.run_checked
+
+            def fake_run(script, *args, **kwargs):
+                if script == "validate_manifest.py":
+                    return real_run_checked(script, *args, **kwargs)
+                self.assertEqual(script, "fish_tts.py")
+                self.assertIsNotNone(kwargs.get("log_file"))
+                app._append_diag(kwargs["log_file"], "Fish segment complete [1/1]: seg-001 duration=1.50s")
+                manifest_path = Path(args[0])
+                tts_out = Path(args[2])
+                self._produce_mock_tts_outputs(manifest_path, tts_out)
+                return subprocess.CompletedProcess([script], 0)
+
+            buf = io.StringIO()
+            with (
+                patch.dict(
+                    os.environ,
+                    {
+                        "FISH_AUDIO_API_KEY": "secret-key",
+                        "FISH_AUDIO_REFERENCE_ID": "voice-1",
+                        "FINANCE_RESOURCE_LOCK_DIR": str(root / "locks"),
+                    },
+                ),
+                patch.object(app.shutil, "which", return_value="/usr/bin/ffprobe"),
+                patch.object(app, "run_checked", side_effect=fake_run),
+                redirect_stdout(buf),
+            ):
+                app._batch([z1, z2], out, "zh", 1, 4)
+
+            lines = [line.strip() for line in buf.getvalue().splitlines() if line.strip()]
+            self.assertEqual(
+                lines,
+                [
+                    "[1/2] 正在配音：01_alpha.zip",
+                    "[1/2] 配音完成，ZIP 已保存",
+                    "[2/2] 正在配音：02_beta.zip",
+                    "[2/2] 配音完成，ZIP 已保存",
+                ],
+            )
+            diag_text = (out / ".fish-work" / "diagnostics.log").read_text(encoding="utf-8")
+            self.assertIn("Fish segment complete [1/1]", diag_text)
+            self.assertNotIn("secret-key", diag_text)
+            self.assertTrue((out / "01_alpha.zip").is_file())
+            self.assertTrue((out / "02_beta.zip").is_file())
+
+    def test_transient_errors_reset_only_current_job_cooldown_respects_retry_after_and_preserves_history(self):
+        from contextlib import redirect_stdout
+        import io
+        import fish_audio_only as app
+
+        transient_cases = [
+            {"category": "transient", "error_type": "ChunkedEncodingError", "http_status": None, "retry_after_seconds": None, "uncertain_usage": True, "message": "chunked drop"},
+            {"category": "transient", "error_type": "HTTPError", "http_status": 429, "retry_after_seconds": 480.0, "uncertain_usage": False, "message": "429"},
+            {"category": "transient", "error_type": "HTTPError", "http_status": 502, "retry_after_seconds": None, "uncertain_usage": True, "message": "502"},
+            {"category": "transient", "error_type": "HTTPError", "http_status": 503, "retry_after_seconds": None, "uncertain_usage": True, "message": "503"},
+            {"category": "transient", "error_type": "HTTPError", "http_status": 504, "retry_after_seconds": None, "uncertain_usage": True, "message": "504"},
+            {"category": "transient", "error_type": "HTTPError", "http_status": 500, "retry_after_seconds": None, "uncertain_usage": True, "message": "500"},
+            {"category": "transient", "error_type": "ConnectionError", "http_status": None, "retry_after_seconds": None, "uncertain_usage": True, "message": "reset"},
+            {"category": "transient", "error_type": "ReadTimeout", "http_status": None, "retry_after_seconds": None, "uncertain_usage": True, "message": "read timeout"},
+            {"category": "transient", "error_type": "ConnectTimeout", "http_status": None, "retry_after_seconds": None, "uncertain_usage": False, "message": "connect timeout"},
+        ]
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            z1 = root / "01_done.zip"
+            z2 = root / "02_flaky.zip"
+            z3 = root / "03_fresh.zip"
+            z1_orig = self._make_input_zip(z1, "第一篇", "已完成正文。")
+            z2_orig = self._make_input_zip(z2, "第二篇", "波动正文。")
+            z3_orig = self._make_input_zip(z3, "第三篇", "恢复后正文。")
+            out = root / "out"
+
+            # Seed another unrelated job's cache to verify it is NEVER deleted during z2 retries.
+            other_cache = out / ".fish-work" / "unrelated-job-id" / "tts" / "keep.mp3"
+            other_cache.parent.mkdir(parents=True)
+            other_cache.write_bytes(b"other-job-audio")
+
+            real_run_checked = app.run_checked
+            cooldowns = []
+            z2_attempts = {"count": 0}
+            z3_attempts = {"count": 0}
+            seen_clean_on_retry = []
+
+            def fake_run(script, *args, **kwargs):
+                if script == "validate_manifest.py":
+                    return real_run_checked(script, *args, **kwargs)
+                manifest_path = Path(args[0])
+                tts_out = Path(args[2])
+                manifest_text = manifest_path.read_text(encoding="utf-8")
+                if "已完成正文" in manifest_text:
+                    self._produce_mock_tts_outputs(manifest_path, tts_out)
+                    return subprocess.CompletedProcess([script], 0)
+                if "波动正文" in manifest_text:
+                    idx = z2_attempts["count"]
+                    if idx > 0:
+                        # Every retry must start clean with zero stale audio/receipts/pending.
+                        seen_clean_on_retry.append(not tts_out.exists() or not any(tts_out.iterdir()))
+                    z2_attempts["count"] += 1
+                    if idx < len(transient_cases):
+                        self._seed_partial_tts(tts_out)
+                        Path(os.environ["FISH_TTS_ERROR_FILE"]).write_text(
+                            json.dumps(transient_cases[idx]), encoding="utf-8"
+                        )
+                        raise subprocess.CalledProcessError(1, [script])
+                    self._produce_mock_tts_outputs(manifest_path, tts_out)
+                    return subprocess.CompletedProcess([script], 0)
+                # z3 fails once to prove retry counter reset back to 1/12!
+                idx = z3_attempts["count"]
+                z3_attempts["count"] += 1
+                if idx == 0:
+                    self._seed_partial_tts(tts_out)
+                    Path(os.environ["FISH_TTS_ERROR_FILE"]).write_text(
+                        json.dumps(transient_cases[0]), encoding="utf-8"
+                    )
+                    raise subprocess.CalledProcessError(1, [script])
+                self._produce_mock_tts_outputs(manifest_path, tts_out)
+                return subprocess.CompletedProcess([script], 0)
+
+            buf = io.StringIO()
+            with (
+                patch.dict(
+                    os.environ,
+                    {
+                        "FISH_AUDIO_API_KEY": "secret-key",
+                        "FISH_AUDIO_REFERENCE_ID": "voice-1",
+                        "FINANCE_RESOURCE_LOCK_DIR": str(root / "locks"),
+                    },
+                ),
+                patch.object(app.shutil, "which", return_value="/usr/bin/ffprobe"),
+                patch.object(app, "run_checked", side_effect=fake_run),
+                patch.object(app, "_wait_cooldown", side_effect=lambda sec, stop=None: (cooldowns.append(sec), True)[1]),
+                redirect_stdout(buf),
+            ):
+                app._batch([z1, z2, z3], out, "zh", 1, 4)
+
+            text = buf.getvalue()
+            # All 9 retries on z2 + 1 retry on z3 started clean from segment 1.
+            self.assertEqual(seen_clean_on_retry, [True] * len(transient_cases))
+            # Default 300s cooldown, except HTTP 429 with Retry-After=480 -> waited 480s!
+            self.assertEqual(cooldowns[0], 300.0)
+            self.assertEqual(cooldowns[1], 480.0)
+            self.assertEqual(len(cooldowns), len(transient_cases) + 1)
+            # Uncertain errors note possible duplicate usage; z3 restarted counter at 1/12.
+            self.assertIn("网络断流，等待300秒后重新配音（重试 1/12；可能产生重复用量）", text)
+            self.assertIn("触发限流（HTTP 429），等待480秒后重新配音（重试 2/12）", text)
+            self.assertIn("[3/3] 网络断流，等待300秒后重新配音（重试 1/12；可能产生重复用量）", text)
+            self.assertIn("[2/3] 冷却结束，重新开始配音", text)
+            # Historical exported ZIP #1, unrelated cache, and original inputs are 100% intact.
+            self.assertTrue((out / "01_done.zip").is_file())
+            self.assertTrue((out / "02_flaky.zip").is_file())
+            self.assertTrue((out / "03_fresh.zip").is_file())
+            self.assertEqual(other_cache.read_bytes(), b"other-job-audio")
+            self.assertEqual(z1.read_bytes(), z1_orig)
+            self.assertEqual(z2.read_bytes(), z2_orig)
+            self.assertEqual(z3.read_bytes(), z3_orig)
+
+    def test_exhausting_12_retries_stops_queue_without_starting_next_zip(self):
+        from contextlib import redirect_stdout
+        import io
+        import fish_audio_only as app
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            z1 = root / "01_always_fails.zip"
+            z2 = root / "02_should_not_run.zip"
+            self._make_input_zip(z1, "失败篇", "总是断流。")
+            self._make_input_zip(z2, "下一篇", "不应执行。")
+            out = root / "out"
+            real_run_checked = app.run_checked
+            attempts = []
+            cooldowns = []
+
+            def fake_run(script, *args, **kwargs):
+                if script == "validate_manifest.py":
+                    return real_run_checked(script, *args, **kwargs)
+                manifest_text = Path(args[0]).read_text(encoding="utf-8")
+                self.assertNotIn("不应执行", manifest_text)
+                attempts.append(len(attempts) + 1)
+                self._seed_partial_tts(Path(args[2]))
+                Path(os.environ["FISH_TTS_ERROR_FILE"]).write_text(
+                    json.dumps(
+                        {
+                            "category": "transient",
+                            "error_type": "ChunkedEncodingError",
+                            "http_status": None,
+                            "retry_after_seconds": None,
+                            "uncertain_usage": True,
+                            "message": "drop",
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                raise subprocess.CalledProcessError(1, [script])
+
+            buf = io.StringIO()
+            with (
+                patch.dict(
+                    os.environ,
+                    {
+                        "FISH_AUDIO_API_KEY": "secret-key",
+                        "FISH_AUDIO_REFERENCE_ID": "voice-1",
+                        "FINANCE_RESOURCE_LOCK_DIR": str(root / "locks"),
+                    },
+                ),
+                patch.object(app.shutil, "which", return_value="/usr/bin/ffprobe"),
+                patch.object(app, "run_checked", side_effect=fake_run),
+                patch.object(app, "_wait_cooldown", side_effect=lambda sec, stop=None: (cooldowns.append(sec), True)[1]),
+                redirect_stdout(buf),
+            ):
+                with self.assertRaisesRegex(RuntimeError, r"最大重试次数（12/12）"):
+                    app._batch([z1, z2], out, "zh", 1, 4)
+
+            # 1 initial try + 12 automatic retries = 13 total attempts, 12 cooldown waits.
+            self.assertEqual(len(attempts), 13)
+            self.assertEqual(cooldowns, [300.0] * 12)
+            self.assertFalse((out / "02_should_not_run.zip").exists())
+
+    def test_stop_cancels_300s_cooldown_immediately_with_no_further_requests(self):
+        import threading
+        import time
+        import fish_audio_only as app
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            z1 = root / "01_wait.zip"
+            self._make_input_zip(z1, "冷却取消", "测试取消。")
+            out = root / "out"
+            real_run_checked = app.run_checked
+            stop_event = threading.Event()
+            tts_calls = []
+
+            def fake_run(script, *args, **kwargs):
+                if script == "validate_manifest.py":
+                    return real_run_checked(script, *args, **kwargs)
+                tts_calls.append(1)
+                Path(os.environ["FISH_TTS_ERROR_FILE"]).write_text(
+                    json.dumps(
+                        {
+                            "category": "transient",
+                            "error_type": "ReadTimeout",
+                            "http_status": None,
+                            "retry_after_seconds": None,
+                            "uncertain_usage": True,
+                            "message": "timeout",
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                # Trigger stop shortly after entering the real 300s cooldown!
+                threading.Timer(0.08, stop_event.set).start()
+                raise subprocess.CalledProcessError(1, [script])
+
+            started = time.monotonic()
+            with (
+                patch.dict(
+                    os.environ,
+                    {
+                        "FISH_AUDIO_API_KEY": "secret-key",
+                        "FISH_AUDIO_REFERENCE_ID": "voice-1",
+                        "FINANCE_RESOURCE_LOCK_DIR": str(root / "locks"),
+                    },
+                ),
+                patch.object(app.shutil, "which", return_value="/usr/bin/ffprobe"),
+                patch.object(app, "run_checked", side_effect=fake_run),
+            ):
+                with self.assertRaises(app._BatchCancelled):
+                    app._batch([z1], out, "zh", 1, 4, stop_event=stop_event)
+
+            self.assertLess(time.monotonic() - started, 1.5)
+            self.assertEqual(len(tts_calls), 1)
+
+    def test_permanent_auth_and_disk_errors_stop_immediately_without_retry(self):
+        import fish_audio_only as app
+
+        cases = [
+            ({"category": "auth_fatal", "error_type": "HTTPError", "http_status": 401, "retry_after_seconds": None, "uncertain_usage": False, "message": "401"}, "HTTP 401"),
+            ({"category": "auth_fatal", "error_type": "HTTPError", "http_status": 402, "retry_after_seconds": None, "uncertain_usage": False, "message": "402"}, "HTTP 402"),
+            ({"category": "auth_fatal", "error_type": "HTTPError", "http_status": 403, "retry_after_seconds": None, "uncertain_usage": False, "message": "403"}, "HTTP 403"),
+            ({"category": "disk_or_io", "error_type": "OSError", "http_status": None, "retry_after_seconds": None, "uncertain_usage": False, "message": "No space left on device"}, "磁盘空间不足"),
+        ]
+        for error_payload, expected_text in cases:
+            with self.subTest(expected=expected_text), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                z1 = root / "01.zip"
+                z2 = root / "02.zip"
+                self._make_input_zip(z1, "第一篇", "正文一。")
+                self._make_input_zip(z2, "第二篇", "正文二。")
+                out = root / "out"
+                real_run_checked = app.run_checked
+                tts_calls = []
+
+                def fake_run(script, *args, **kwargs):
+                    if script == "validate_manifest.py":
+                        return real_run_checked(script, *args, **kwargs)
+                    tts_calls.append(1)
+                    Path(os.environ["FISH_TTS_ERROR_FILE"]).write_text(json.dumps(error_payload), encoding="utf-8")
+                    raise subprocess.CalledProcessError(1, [script])
+
+                with (
+                    patch.dict(
+                        os.environ,
+                        {
+                            "FISH_AUDIO_API_KEY": "secret-key",
+                            "FISH_AUDIO_REFERENCE_ID": "voice-1",
+                            "FINANCE_RESOURCE_LOCK_DIR": str(root / "locks"),
+                        },
+                    ),
+                    patch.object(app.shutil, "which", return_value="/usr/bin/ffprobe"),
+                    patch.object(app, "run_checked", side_effect=fake_run),
+                    patch.object(app, "_wait_cooldown") as wait_mock,
+                ):
+                    with self.assertRaisesRegex(RuntimeError, expected_text):
+                        app._batch([z1, z2], out, "zh", 1, 4)
+                self.assertEqual(len(tts_calls), 1)
+                wait_mock.assert_not_called()
+
+    def test_invalid_zip_is_skipped_while_next_valid_zip_completes(self):
+        import fish_audio_only as app
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            bad = root / "01_corrupt.zip"
+            bad.write_bytes(b"corrupt zip bytes")
+            good = root / "02_good.zip"
+            self._make_input_zip(good, "正常篇", "合法正文。")
+            out = root / "out"
+            real_run_checked = app.run_checked
+
+            def fake_run(script, *args, **kwargs):
+                if script == "validate_manifest.py":
+                    return real_run_checked(script, *args, **kwargs)
+                self._produce_mock_tts_outputs(Path(args[0]), Path(args[2]))
+                return subprocess.CompletedProcess([script], 0)
+
+            with (
+                patch.dict(
+                    os.environ,
+                    {
+                        "FISH_AUDIO_API_KEY": "secret-key",
+                        "FISH_AUDIO_REFERENCE_ID": "voice-1",
+                        "FINANCE_RESOURCE_LOCK_DIR": str(root / "locks"),
+                    },
+                ),
+                patch.object(app.shutil, "which", return_value="/usr/bin/ffprobe"),
+                patch.object(app, "run_checked", side_effect=fake_run),
+            ):
+                with self.assertRaisesRegex(RuntimeError, r"1 ZIP\(s\) skipped"):
+                    app._batch([bad, good], out, "zh", 1, 4)
+
+            self.assertFalse((out / "01_corrupt.zip").exists())
+            self.assertTrue((out / "02_good.zip").is_file())
+
+    def test_fish_tts_fail_fast_drains_inflight_threads_and_writes_classified_report(self):
+        import threading
+        import time
+        import requests
+        import fish_tts
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            manifest_path = root / "manifest.json"
+            out_dir = root / "tts"
+            error_file = root / "tts-error.json"
+            manifest = {
+                "schema_version": 3,
+                "language": "zh",
+                "segments": [
+                    {"id": f"seg-{i:03d}", "scene_id": f"scene-{i:03d}", "tts_text": f"第{i}段正文。", "display_text": f"第{i}段正文。"}
+                    for i in range(1, 9)
+                ],
+            }
+            manifest_path.write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+
+            in_flight_lock = threading.Lock()
+            in_flight = 0
+            inflight_finished = threading.Event()
+            synth_calls = []
+
+            def fake_synthesize(text, api_key, reference_id, **kwargs):
+                nonlocal in_flight
+                coord = kwargs.get("coordinator")
+                if coord is not None:
+                    coord.wait_slot()
+                with in_flight_lock:
+                    in_flight += 1
+                    call_idx = len(synth_calls)
+                    synth_calls.append(text)
+                try:
+                    if call_idx == 0:
+                        # Worker 1 starts first and stays in flight briefly while Worker 2 hits 429.
+                        time.sleep(0.18)
+                        inflight_finished.set()
+                        return b"audio"
+                    resp = requests.Response()
+                    resp.status_code = 429
+                    resp.headers["Retry-After"] = "420"
+                    raise requests.HTTPError(response=resp)
+                finally:
+                    with in_flight_lock:
+                        in_flight -= 1
+
+            with (
+                patch.dict(
+                    os.environ,
+                    {
+                        "FISH_AUDIO_API_KEY": "mock-key",
+                        "FISH_AUDIO_REFERENCE_ID": "voice-ref",
+                        "FISH_TTS_CONCURRENCY": "4",
+                        "FISH_TTS_REQUEST_DELAY": "0.02",
+                        "FISH_TTS_FAIL_FAST": "1",
+                        "FISH_TTS_ERROR_FILE": str(error_file),
+                    },
+                ),
+                patch.object(fish_tts, "synthesize", side_effect=fake_synthesize),
+                patch.object(fish_tts, "write_segment", return_value=1.0),
+                patch.object(sys, "argv", ["fish_tts.py", str(manifest_path), "--out", str(out_dir), "--resume"]),
+            ):
+                with self.assertRaises(requests.HTTPError):
+                    fish_tts.main()
+
+            # Zero in-flight threads left behind, worker 1 safely drained, and remaining segments were NOT dispatched!
+            self.assertEqual(in_flight, 0)
+            self.assertTrue(inflight_finished.is_set())
+            self.assertLess(len(synth_calls), 8)
+            report = json.loads(error_file.read_text(encoding="utf-8"))
+            self.assertEqual(report["category"], "transient")
+            self.assertEqual(report["http_status"], 429)
+            self.assertEqual(report["retry_after_seconds"], 420.0)
 
 
 if __name__ == "__main__":

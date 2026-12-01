@@ -1,16 +1,22 @@
 #!/usr/bin/env python3
 """Fish-only batch producer. No rendering, publishing, or paid-model fallback."""
 import argparse
+from datetime import datetime, timezone
 import hashlib
 import json
+import math
 import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import zipfile
+import zlib
 
 ROOT = (
     Path(sys.executable).resolve().parent
@@ -34,7 +40,13 @@ from validate_manifest import TAG_RE
 MODEL = "s2.1-pro-free"
 DEFAULT_CONCURRENCY = 4
 DEFAULT_DELAY = 1
+TRANSIENT_COOLDOWN_SECONDS = 300
+MAX_ZIP_RETRIES = 12
 _PREFS_FILENAME = "audio-only-prefs.json"
+
+
+class _BatchCancelled(RuntimeError):
+    """Raised when the user stops the AudioOnly batch during voicing or cooldown."""
 
 
 def _is_ignored_junk(path_like) -> bool:
@@ -149,7 +161,25 @@ def _configure_stdio_streaming():
                 pass
 
 
-def run_checked(script, *args, capture=False):
+def _append_diag(log_file, message):
+    """Append redacted diagnostic output to the batch log file without crashing active flows."""
+    if log_file is None:
+        return
+    api_key = os.environ.get("FISH_AUDIO_API_KEY", "").strip()
+    if api_key:
+        message = message.replace(api_key, "[REDACTED]")
+    stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    try:
+        path = Path(log_file)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8", errors="replace") as stream:
+            for line in message.splitlines():
+                stream.write(f"[{stamp}] {line}\n")
+    except OSError:
+        pass
+
+
+def run_checked(script, *args, capture=False, log_file=None, stop_event=None):
     frozen = getattr(sys, "frozen", False)
     command = (
         [sys.executable, "--internal", script]
@@ -181,10 +211,12 @@ def run_checked(script, *args, capture=False):
         )
     # Explicitly pipe stdout/stderr even in windowed PyInstaller builds on Windows:
     # subprocess.run(..., capture_output=False) uses close_fds=True (bInheritHandles=False),
-    # which drops inherited handles in windowed grandchildren and swallows live progress.
-    import threading
+    # which drops inherited handles in windowed grandchildren.
+    if stop_event is not None and stop_event.is_set():
+        raise _BatchCancelled("用户已停止任务")
 
     timed_out = threading.Event()
+    done_event = threading.Event()
     proc = subprocess.Popen(
         full_cmd,
         cwd=ROOT,
@@ -201,17 +233,52 @@ def run_checked(script, *args, capture=False):
     timer = threading.Timer(7200, lambda: (timed_out.set(), terminate_process_tree(proc)))
     timer.daemon = True
     timer.start()
+
+    if stop_event is not None:
+        def _watch_stop():
+            while not done_event.is_set():
+                if stop_event.wait(0.1):
+                    terminate_process_tree(proc)
+                    return
+
+        threading.Thread(target=_watch_stop, daemon=True).start()
+
+    api_key = os.environ.get("FISH_AUDIO_API_KEY", "").strip()
+    diag_stream = None
+    if log_file is not None:
+        try:
+            Path(log_file).parent.mkdir(parents=True, exist_ok=True)
+            diag_stream = Path(log_file).open("a", encoding="utf-8", errors="replace")
+        except OSError:
+            diag_stream = None
     try:
         with child_process_job(proc):
             for line in iter(proc.stdout.readline, ""):
-                sys.stdout.write(line)
-                sys.stdout.flush()
+                if api_key:
+                    line = line.replace(api_key, "[REDACTED]")
+                if diag_stream is not None:
+                    try:
+                        diag_stream.write(line)
+                        diag_stream.flush()
+                    except OSError:
+                        pass
+                else:
+                    sys.stdout.write(line)
+                    sys.stdout.flush()
             code = proc.wait()
     finally:
+        done_event.set()
         timer.cancel()
         terminate_process_tree(proc)
         if proc.stdout and not proc.stdout.closed:
             proc.stdout.close()
+        if diag_stream is not None:
+            try:
+                diag_stream.close()
+            except OSError:
+                pass
+    if stop_event is not None and stop_event.is_set():
+        raise _BatchCancelled("用户已停止任务")
     if timed_out.is_set():
         raise subprocess.TimeoutExpired(full_cmd, 7200)
     if code:
@@ -394,26 +461,130 @@ def collect_inputs(sources, output):
     return list(files.items())
 
 
-def batch(source, output, language="auto", delay=DEFAULT_DELAY, concurrency=DEFAULT_CONCURRENCY):
+def _is_link_or_junction(path: Path) -> bool:
+    return path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction())
+
+
+def _reset_current_job_tts(job: Path, output: Path, target: Path) -> None:
+    """Remove ONLY the current ZIP's temporary TTS outputs/receipts/pending markers.
+
+    Never deletes already-exported ZIPs, original inputs, or any other job's cache.
+    """
+    if target.exists():
+        raise RuntimeError(f"Refusing cache reset because output ZIP already exists: {target}")
+    work_root = (output / ".fish-work").resolve()
+    resolved_job = job.resolve()
+    if _is_link_or_junction(job) or not resolved_job.is_relative_to(work_root) or resolved_job == work_root:
+        raise RuntimeError(f"Unsafe temporary work directory: {job}")
+    tts_dir = job / "tts"
+    if tts_dir.exists():
+        if _is_link_or_junction(tts_dir) or not tts_dir.is_dir():
+            raise RuntimeError(f"Unsafe temporary TTS directory: {tts_dir}")
+        shutil.rmtree(tts_dir)
+    (job / "tts-error.json").unlink(missing_ok=True)
+    target.with_name(target.name + ".partial").unlink(missing_ok=True)
+
+
+def _wait_cooldown(seconds: float, stop_event=None) -> bool:
+    """Wait for cooldown duration; returns False immediately if cancelled via stop_event."""
+    seconds = max(0.0, float(seconds))
+    if seconds <= 0:
+        return not (stop_event is not None and stop_event.is_set())
+    if stop_event is not None:
+        return not stop_event.wait(seconds)
+    time.sleep(seconds)
+    return True
+
+
+def _read_tts_error_report(error_file: Path) -> dict | None:
+    if not error_file.is_file():
+        return None
+    try:
+        data = json.loads(error_file.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else None
+    except (OSError, ValueError):
+        return None
+    finally:
+        error_file.unlink(missing_ok=True)
+
+
+def _describe_tts_failure(error_info: dict | None, exc: BaseException):
+    """Map fish_tts failure report to ('retry'|'stop', label, detail, retry_after, uncertain_usage)."""
+    if isinstance(exc, subprocess.TimeoutExpired):
+        return ("retry", "配音进程超时", "fish_tts subprocess timed out", None, True)
+    if not isinstance(error_info, dict):
+        msg = str(exc).strip() or type(exc).__name__
+        return ("stop", "配音失败", f"配音异常中止（详见诊断日志）：{msg}", None, False)
+    category = error_info.get("category")
+    error_type = str(error_info.get("error_type") or "")
+    code = error_info.get("http_status")
+    retry_after = error_info.get("retry_after_seconds")
+    uncertain = bool(error_info.get("uncertain_usage"))
+    message = str(error_info.get("message") or error_type or "unknown error")
+
+    if category == "transient":
+        if code == 429:
+            label = "触发限流（HTTP 429）"
+        elif code in (500, 502, 503, 504):
+            label = f"服务器临时错误（HTTP {code}）"
+        elif error_type == "ChunkedEncodingError":
+            label = "网络断流"
+        elif error_type == "ReadTimeout":
+            label = "响应超时"
+        elif error_type == "ConnectTimeout":
+            label = "连接超时"
+        elif error_type == "ConnectionError":
+            label = "网络连接中断"
+        else:
+            label = f"临时网络错误（{error_type or 'Network'}）"
+        return ("retry", label, message, retry_after, uncertain)
+
+    if category == "auth_fatal":
+        if code == 401:
+            detail = "认证失败（HTTP 401），请检查 Fish API Key"
+        elif code == 402:
+            detail = "账户余额不足或套餐受限（HTTP 402），请检查 Fish Audio 余额"
+        elif code == 403:
+            detail = "权限不足（HTTP 403），请检查 API 权限或 Voice Reference ID"
+        else:
+            detail = f"认证或权限失败（HTTP {code}），请检查 Fish 配置"
+        return ("stop", detail, detail, None, False)
+
+    if category == "disk_or_io":
+        detail = f"本地磁盘空间不足或文件写入失败：{message}"
+        return ("stop", "磁盘/写入失败", detail, None, False)
+
+    if category == "config_or_input":
+        detail = f"配置或输入错误：{message}"
+        return ("stop", "配置错误", detail, None, False)
+
+    detail = f"配音失败（非暂时性错误，详见诊断日志）：{message}"
+    return ("stop", "配音失败", detail, None, False)
+
+
+def batch(
+    source,
+    output,
+    language="auto",
+    delay=DEFAULT_DELAY,
+    concurrency=DEFAULT_CONCURRENCY,
+    *,
+    stop_event=None,
+):
     # Keep the child batch process awake until completion or failure; the idle GUI is unaffected.
     delay, concurrency = int(delay), int(concurrency)
     if not 0 <= delay <= 60 or not 1 <= concurrency <= 4:
         raise ValueError("Delay must be 0–60 seconds; concurrency must be 1–4.")
     with keep_awake():
-        return _batch(source, output, language, delay, concurrency)
+        if stop_event is None:
+            return _batch(source, output, language, delay, concurrency)
+        return _batch(source, output, language, delay, concurrency, stop_event=stop_event)
 
 
-def _batch(source, output, language, delay, concurrency):
+def _batch(source, output, language, delay, concurrency, *, stop_event=None):
     output = Path(output).resolve()
     sources = [source] if isinstance(source, (str, Path)) else source
     files = collect_inputs(sources, output)
-    # At most four concurrent segment requests; one ZIP job at a time.
-    os.environ["FISH_TTS_CONCURRENCY"] = str(concurrency)
-    os.environ["FISH_TTS_REQUEST_DELAY"] = str(delay)
-    os.environ["FISH_TTS_RETRY_INTERRUPTED"] = "1"
-    os.environ["FISH_TTS_NO_402_RETRY"] = "1"
-    os.environ.setdefault("FINANCE_RESOURCE_LOCK_DIR", str(shared_profile_directory() / "locks"))
-    print(f"Fish batch concurrency={concurrency}; request delay={delay}s", flush=True)
     from fish_tts import MODEL as engine_model
     if engine_model != MODEL:
         raise RuntimeError("Refusing non-free Fish model")
@@ -422,75 +593,208 @@ def _batch(source, output, language, delay, concurrency):
         raise RuntimeError("Fish API key and voice reference ID are required")
     if not shutil.which("ffprobe"):
         raise RuntimeError("ffprobe must be on PATH")
-    output.mkdir(parents=True, exist_ok=True)
+    try:
+        output.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise RuntimeError(f"无法创建或写入输出目录（{output}）：{exc}") from exc
+
+    diag_log = output / ".fish-work" / "diagnostics.log"
+    os.environ.setdefault("FINANCE_RESOURCE_LOCK_DIR", str(shared_profile_directory() / "locks"))
+
+    prev_env = {
+        k: os.environ.get(k)
+        for k in (
+            "FISH_TTS_CONCURRENCY",
+            "FISH_TTS_REQUEST_DELAY",
+            "FISH_TTS_FAIL_FAST",
+            "FISH_TTS_NO_402_RETRY",
+            "FISH_TTS_RETRY_INTERRUPTED",
+            "FISH_TTS_ERROR_FILE",
+        )
+    }
+    os.environ["FISH_TTS_CONCURRENCY"] = str(concurrency)
+    os.environ["FISH_TTS_REQUEST_DELAY"] = str(delay)
+    # Delegate transient retries cleanly to AudioOnly's outer whole-ZIP recovery so
+    # inner segment retries and outer cooldowns never stack.
+    os.environ["FISH_TTS_FAIL_FAST"] = "1"
+    os.environ["FISH_TTS_NO_402_RETRY"] = "1"
+    os.environ.pop("FISH_TTS_RETRY_INTERRUPTED", None)
+
+    _append_diag(
+        diag_log,
+        f"Batch start: total={len(files)} concurrency={concurrency} delay={delay}s language={language}",
+    )
+
+    total = len(files)
     failed = []
-    with exclusive_file_lock(output / ".fish-batch.lock", wait=False):
-        with fish_slot(ROOT):
-            for index, (file, relative) in enumerate(files, 1):
-                target = output / relative
-                if target.resolve() == file.resolve():
-                    raise RuntimeError("Input and output ZIP are the same")
-                source_hash = digest(file)
-                identity = hashlib.sha256(
-                    json.dumps(
-                        [relative.as_posix(), source_hash, voice, MODEL, language],
-                        ensure_ascii=False,
-                    ).encode("utf-8")
-                ).hexdigest()
-                job = output / ".fish-work" / identity
-                job.mkdir(parents=True, exist_ok=True)
-                if target.exists():
-                    receipt = job / "export.json"
-                    saved = None
-                    if receipt.is_file():
-                        try:
-                            saved = json.loads(receipt.read_text(encoding="utf-8"))
-                        except (OSError, ValueError):
-                            saved = None
-                    if (
-                        isinstance(saved, dict)
-                        and saved.get("identity") == identity
-                        and saved.get("output_sha256") == digest(target)
-                    ):
-                        print(f"[{index}/{len(files)}] Already complete: {relative}", flush=True)
+    try:
+        with exclusive_file_lock(output / ".fish-batch.lock", wait=False):
+            with fish_slot(ROOT):
+                for index, (file, relative) in enumerate(files, 1):
+                    if stop_event is not None and stop_event.is_set():
+                        raise _BatchCancelled("用户已停止任务")
+                    target = output / relative
+                    if target.resolve() == file.resolve():
+                        raise RuntimeError("Input and output ZIP are the same")
+                    source_hash = digest(file)
+                    identity = hashlib.sha256(
+                        json.dumps(
+                            [relative.as_posix(), source_hash, voice, MODEL, language],
+                            ensure_ascii=False,
+                        ).encode("utf-8")
+                    ).hexdigest()
+                    job = output / ".fish-work" / identity
+                    try:
+                        job.mkdir(parents=True, exist_ok=True)
+                    except OSError as exc:
+                        msg = f"[{index}/{total}] 本地磁盘空间不足或无法创建缓存目录，已停止队列：{exc}"
+                        print(msg, flush=True)
+                        _append_diag(diag_log, msg)
+                        raise RuntimeError(msg) from exc
+
+                    if target.exists():
+                        receipt = job / "export.json"
+                        saved = None
+                        if receipt.is_file():
+                            try:
+                                saved = json.loads(receipt.read_text(encoding="utf-8"))
+                            except (OSError, ValueError):
+                                saved = None
+                        if (
+                            isinstance(saved, dict)
+                            and saved.get("identity") == identity
+                            and saved.get("output_sha256") == digest(target)
+                        ):
+                            print(f"[{index}/{total}] 已完成，跳过：{relative}", flush=True)
+                            _append_diag(diag_log, f"[{index}/{total}] Already complete: {relative}")
+                            continue
+                        failed.append(str(relative))
+                        print(f"[{index}/{total}] 跳过：{relative}（输出 ZIP 已存在且无法验证）", flush=True)
+                        _append_diag(diag_log, f"[{index}/{total}] Skipped unverified existing output: {relative}")
                         continue
-                    failed.append(str(relative))
-                    print(f"Skipped: {relative}: output already exists and cannot be verified", flush=True)
-                    continue
-                try:
-                    manifest, prefix, narration_name = prepare_zip(file, job, language)
-                    manifest_path = job / "manifest.json"
-                    if manifest_path.exists():
-                        if json.loads(manifest_path.read_text(encoding="utf-8")) != manifest:
-                            raise ValueError("Manifest changed; reconcile before resuming")
-                    else:
-                        write_json(manifest_path, manifest, compact=True)
-                    checked = json.loads(run_checked("validate_manifest.py", manifest_path, capture=True).stdout)
-                    if checked.get("ok") is not True:
-                        raise ValueError("Manifest failed validation")
-                    checked["manifest_sha256"] = digest(manifest_path)
-                    write_json(job / "manifest-validation.json", checked)
-                except (
-                    Blocked,
-                    ValueError,
-                    UnicodeError,
-                    OSError,
-                    zipfile.BadZipFile,
-                    subprocess.CalledProcessError,
-                ) as exc:
-                    failed.append(str(relative))
-                    print(f"Skipped: {relative}: {exc}", flush=True)
-                    continue
-                print(
-                    f"[{index}/{len(files)}] {relative}: {narration_name} ({len(manifest['segments'])} segments)",
-                    flush=True,
-                )
-                # Any API failure stops the queue, preserving receipts and pending markers.
-                run_checked("fish_tts.py", manifest_path, "--out", job / "tts", "--resume")
-                print(f"[{index}/{len(files)}] Packing ZIP: {relative}", flush=True)
-                pack_zip(file, target, job, prefix, narration_name, source_hash, identity)
-                _cleanup_exported_audio(job)
-                print(f"[{index}/{len(files)}] Saved: {target}", flush=True)
+
+                    try:
+                        manifest, prefix, narration_name = prepare_zip(file, job, language)
+                        manifest_path = job / "manifest.json"
+                        if manifest_path.exists():
+                            if json.loads(manifest_path.read_text(encoding="utf-8")) != manifest:
+                                raise ValueError("Manifest changed; reconcile before resuming")
+                        else:
+                            write_json(manifest_path, manifest, compact=True)
+                        checked = json.loads(run_checked("validate_manifest.py", manifest_path, capture=True).stdout)
+                        if checked.get("ok") is not True:
+                            raise ValueError("Manifest failed validation")
+                        checked["manifest_sha256"] = digest(manifest_path)
+                        write_json(job / "manifest-validation.json", checked)
+                    except (
+                        Blocked,
+                        ValueError,
+                        UnicodeError,
+                        zipfile.BadZipFile,
+                        zlib.error,
+                        EOFError,
+                        subprocess.CalledProcessError,
+                    ) as exc:
+                        failed.append(str(relative))
+                        print(f"[{index}/{total}] 跳过无效 ZIP：{relative}（{exc}）", flush=True)
+                        _append_diag(diag_log, f"[{index}/{total}] Skipped invalid input {relative}: {exc}")
+                        continue
+                    except OSError as exc:
+                        msg = f"[{index}/{total}] 本地磁盘空间不足或文件写入失败，已停止队列：{exc}"
+                        print(msg, flush=True)
+                        _append_diag(diag_log, msg)
+                        raise RuntimeError(msg) from exc
+
+                    error_file = job / "tts-error.json"
+                    retries = 0
+                    while True:
+                        if stop_event is not None and stop_event.is_set():
+                            raise _BatchCancelled("用户已停止任务")
+                        if retries == 0:
+                            print(f"[{index}/{total}] 正在配音：{relative}", flush=True)
+                        else:
+                            print(f"[{index}/{total}] 冷却结束，重新开始配音", flush=True)
+                        _append_diag(
+                            diag_log,
+                            f"[{index}/{total}] Start TTS {relative} ({narration_name}, "
+                            f"{len(manifest['segments'])} segments, retry={retries}/{MAX_ZIP_RETRIES})",
+                        )
+                        error_file.unlink(missing_ok=True)
+                        os.environ["FISH_TTS_ERROR_FILE"] = str(error_file)
+                        try:
+                            run_checked(
+                                "fish_tts.py",
+                                manifest_path,
+                                "--out",
+                                job / "tts",
+                                "--resume",
+                                log_file=diag_log,
+                                stop_event=stop_event,
+                            )
+                        except _BatchCancelled:
+                            raise
+                        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+                            error_info = _read_tts_error_report(error_file)
+                            action, label, detail, retry_after, uncertain = _describe_tts_failure(error_info, exc)
+                            _append_diag(
+                                diag_log,
+                                f"[{index}/{total}] TTS failed {relative}: action={action} "
+                                f"info={json.dumps(error_info, ensure_ascii=False)} detail={detail}",
+                            )
+                            if action == "retry":
+                                _reset_current_job_tts(job, output, target)
+                                if retries >= MAX_ZIP_RETRIES:
+                                    msg = (
+                                        f"[{index}/{total}] {label}，已达到最大重试次数"
+                                        f"（{MAX_ZIP_RETRIES}/{MAX_ZIP_RETRIES}），已停止队列"
+                                    )
+                                    print(msg, flush=True)
+                                    _append_diag(diag_log, msg)
+                                    raise RuntimeError(msg) from exc
+                                retries += 1
+                                wait_seconds = float(TRANSIENT_COOLDOWN_SECONDS)
+                                if (
+                                    isinstance(retry_after, (int, float))
+                                    and math.isfinite(retry_after)
+                                    and retry_after > wait_seconds
+                                ):
+                                    wait_seconds = float(retry_after)
+                                wait_int = int(math.ceil(wait_seconds))
+                                usage_note = "；可能产生重复用量" if uncertain else ""
+                                print(
+                                    f"[{index}/{total}] {label}，等待{wait_int}秒后重新配音"
+                                    f"（重试 {retries}/{MAX_ZIP_RETRIES}{usage_note}）",
+                                    flush=True,
+                                )
+                                _append_diag(
+                                    diag_log,
+                                    f"[{index}/{total}] Cooldown {wait_seconds:.1f}s before retry {retries}/{MAX_ZIP_RETRIES}",
+                                )
+                                if not _wait_cooldown(wait_seconds, stop_event):
+                                    raise _BatchCancelled("用户已停止任务")
+                                continue
+                            msg = f"[{index}/{total}] {detail}，已停止队列"
+                            print(msg, flush=True)
+                            _append_diag(diag_log, msg)
+                            raise RuntimeError(msg) from exc
+
+                        try:
+                            pack_zip(file, target, job, prefix, narration_name, source_hash, identity)
+                            _cleanup_exported_audio(job)
+                        except OSError as exc:
+                            msg = f"[{index}/{total}] 本地磁盘空间不足或 ZIP 写入失败，已停止队列：{exc}"
+                            print(msg, flush=True)
+                            _append_diag(diag_log, msg)
+                            raise RuntimeError(msg) from exc
+                        print(f"[{index}/{total}] 配音完成，ZIP 已保存", flush=True)
+                        _append_diag(diag_log, f"[{index}/{total}] Saved: {target}")
+                        break
+    finally:
+        for key, old_value in prev_env.items():
+            if old_value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = old_value
     if failed:
         raise RuntimeError(f"{len(failed)} ZIP(s) skipped; see log. Valid ZIPs were processed.")
 
@@ -758,9 +1062,10 @@ def gui():
     ttk.Combobox(config, textvariable=parallel, values=("1", "2", "3", "4"), state="readonly", width=10).grid(
         row=5, column=1, sticky="w"
     )
-    ttk.Label(config, text="Prevents sleep during batch; stops on unrecovered API errors.").grid(
-        row=6, column=0, columnspan=3, sticky="w"
-    )
+    ttk.Label(
+        config,
+        text="批量期间防休眠；遇限流/断流自动冷却300秒后重配（最多12次）；详细诊断日志保存在输出目录 .fish-work/diagnostics.log。",
+    ).grid(row=6, column=0, columnspan=3, sticky="w")
 
     log_frame = ttk.Frame(window)
     log_frame.grid(row=4, column=0, sticky="nsew", padx=8, pady=8)
@@ -772,7 +1077,7 @@ def gui():
     log_bar.grid(row=0, column=1, sticky="ns")
     log.config(yscrollcommand=log_bar.set)
 
-    status = tk.StringVar(value="Ready")
+    status = tk.StringVar(value="就绪")
     actions = ttk.Frame(window, padding=8)
     actions.grid(row=3, column=0, sticky="ew")
     ttk.Label(actions, textvariable=status).pack(side="right")
@@ -788,7 +1093,7 @@ def gui():
             return
         cancel_requested.set()
         stop_button.config(state="disabled")
-        status.set("Stopping…")
+        status.set("正在停止…")
         threading.Thread(target=terminate_active, daemon=True).start()
 
     def start():
@@ -839,7 +1144,7 @@ def gui():
         busy = True
         button.config(state="disabled")
         stop_button.config(state="normal")
-        status.set("Running")
+        status.set("运行中")
 
         def work():
             try:
@@ -892,18 +1197,21 @@ def gui():
                             if active_process["proc"] is proc:
                                 active_process["proc"] = None
                     if cancel_requested.is_set():
-                        messages.put(("done", "Stopped by user"))
+                        messages.put(("done", "已停止（用户取消）"))
                     else:
-                        messages.put(("done", "Completed" if code == 0 else "Stopped; check log"))
+                        messages.put(("done", "全部完成" if code == 0 else "已停止，请查看日志"))
             except Exception as exc:
                 messages.put(("done", type(exc).__name__))
 
         threading.Thread(target=work, daemon=True).start()
 
+    batch_tag_re = re.compile(r"^\[(\d+/\d+)\]")
+
     def poll():
         nonlocal busy
         lines = []
         done_value = None
+        latest_status = None
         try:
             for _ in range(200):
                 kind, value = messages.get_nowait()
@@ -912,6 +1220,17 @@ def gui():
                     done_value = value
                     break
                 lines.append(value)
+                match = batch_tag_re.match(value.strip())
+                if match:
+                    tag = match.group(1)
+                    if "正在配音：" in value:
+                        latest_status = f"正在配音 [{tag}]"
+                    elif "后重新配音" in value:
+                        latest_status = f"冷却等待中 [{tag}]"
+                    elif "冷却结束" in value:
+                        latest_status = f"重新配音中 [{tag}]"
+                    elif "配音完成" in value:
+                        latest_status = f"已完成 [{tag}]"
         except queue.Empty:
             pass
         if lines:
@@ -922,6 +1241,8 @@ def gui():
                 log.delete("1.0", f"{line_count - 2000}.0")
             log.see("end")
             log.config(state="disabled")
+        if latest_status and done_value is None and not cancel_requested.is_set():
+            status.set(latest_status)
         if done_value is not None:
             busy = False
             button.config(state="normal")
@@ -937,7 +1258,7 @@ def gui():
         if busy:
             if not messagebox.askyesno(
                 "Batch running",
-                "批处理正在运行。是否立即停止当前进程并退出？（已完成的片段回执会保留）",
+                "批处理正在运行。是否立即停止当前进程并退出？（已导出的 ZIP 不会被删除）",
             ):
                 return
             closing = True
@@ -983,12 +1304,24 @@ if __name__ == "__main__":
         parser.add_argument("--concurrency", type=int, choices=range(1, 5), default=DEFAULT_CONCURRENCY)
         parser.add_argument("--runtime-credentials-stdin", action="store_true")
         args = parser.parse_args()
+        cli_stop = threading.Event()
+        for _sig_name in ("SIGINT", "SIGTERM"):
+            _sig = getattr(signal, _sig_name, None)
+            if _sig is not None:
+                try:
+                    signal.signal(_sig, lambda *_: cli_stop.set())
+                except (OSError, ValueError):
+                    pass
         try:
             if args.runtime_credentials_stdin:
                 from pipeline.runtime import hydrate_credentials
                 hydrate_credentials(sys.stdin)
             sources = args.input or json.loads(Path(args.queue_file).read_text(encoding="utf-8"))
-            batch(sources, args.output, args.language, args.delay, args.concurrency)
+            batch(sources, args.output, args.language, args.delay, args.concurrency, stop_event=cli_stop)
+        except _BatchCancelled:
+            raise SystemExit(130)
         except Exception as exc:
-            print(f"Batch stopped: {exc}", file=sys.stderr, flush=True)
+            text = str(exc)
+            if not text.startswith("["):
+                print(f"队列已停止：{text}", file=sys.stderr, flush=True)
             raise SystemExit(2)
