@@ -360,5 +360,242 @@ class FishRetryTests(unittest.TestCase):
             coord.wait_slot()
 
 
+class FishCoordinatorAndStreamingTests(unittest.TestCase):
+    def test_nonzero_delay_four_workers_does_not_hang_and_preserves_concurrency(self):
+        from concurrent.futures import ThreadPoolExecutor
+        import threading
+        import time
+        import fish_tts
+
+        delay = 0.05
+        coord = fish_tts._RequestCoordinator(delay)
+        lock = threading.Lock()
+        starts = []
+        active = 0
+        peak_active = 0
+
+        def worker(idx):
+            nonlocal active, peak_active
+            coord.wait_slot()
+            t = time.monotonic()
+            with lock:
+                starts.append(t)
+                active += 1
+                if active > peak_active:
+                    peak_active = active
+            try:
+                # Hold long enough that all 4 workers overlap in flight.
+                time.sleep(0.25)
+            finally:
+                with lock:
+                    active -= 1
+            return idx
+
+        started = time.monotonic()
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            futures = [pool.submit(worker, i) for i in range(8)]
+            results = [f.result(timeout=5.0) for f in futures]
+        elapsed = time.monotonic() - started
+
+        self.assertEqual(sorted(results), list(range(8)))
+        # Must remain concurrent (serialized 8 * 0.25s = 2.0s; 4-way parallel completes well under 1.2s).
+        self.assertGreaterEqual(peak_active, 3)
+        self.assertLess(elapsed, 1.5)
+        # Global start spacing should respect delay across consecutive dispatches.
+        starts.sort()
+        total_span = starts[-1] - starts[0]
+        self.assertGreaterEqual(total_span, delay * 6 * 0.8)
+
+    def test_zero_delay_four_workers_runs_concurrently(self):
+        from concurrent.futures import ThreadPoolExecutor
+        import threading
+        import time
+        import fish_tts
+
+        coord = fish_tts._RequestCoordinator(0.0)
+        barrier = threading.Barrier(4, timeout=2.0)
+
+        def worker(_):
+            coord.wait_slot()
+            barrier.wait()
+            return True
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            results = [f.result(timeout=3.0) for f in [pool.submit(worker, i) for i in range(4)]]
+        self.assertEqual(results, [True] * 4)
+
+    def test_shared_429_cooldown_with_nonzero_delay_resumes_without_hanging(self):
+        from concurrent.futures import ThreadPoolExecutor
+        import threading
+        import time
+        import fish_tts
+
+        coord = fish_tts._RequestCoordinator(0.03)
+        cooldown_until_expected = time.monotonic() + 0.15
+        coord.note_rate_limit(0.15)
+        release_times = []
+        lock = threading.Lock()
+
+        def worker(_):
+            coord.wait_slot()
+            with lock:
+                release_times.append(time.monotonic())
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            futures = [pool.submit(worker, i) for i in range(4)]
+            for f in futures:
+                f.result(timeout=3.0)
+
+        self.assertEqual(len(release_times), 4)
+        # None may proceed before the 429 cooldown expires (allow small timer granularity).
+        self.assertGreaterEqual(min(release_times), cooldown_until_expected - 0.02)
+
+    def test_fatal_abort_wakes_workers_sleeping_on_large_delay_immediately(self):
+        from concurrent.futures import ThreadPoolExecutor
+        import threading
+        import time
+        import fish_tts
+
+        coord = fish_tts._RequestCoordinator(60.0)
+        first_entered = threading.Event()
+
+        def worker(i):
+            if i == 0:
+                coord.wait_slot()
+                first_entered.set()
+                time.sleep(0.05)
+                coord.abort()
+                return "aborted-trigger"
+            first_entered.wait(timeout=2.0)
+            coord.wait_slot()
+            return "unexpected"
+
+        started = time.monotonic()
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            f0 = pool.submit(worker, 0)
+            others = [pool.submit(worker, i) for i in range(1, 4)]
+            self.assertEqual(f0.result(timeout=2.0), "aborted-trigger")
+            for f in others:
+                with self.assertRaises(fish_tts._BatchAborted):
+                    f.result(timeout=2.0)
+        self.assertLess(time.monotonic() - started, 1.5)
+
+    def test_fish_tts_main_logs_cache_reuse_and_live_segment_progress(self):
+        from contextlib import redirect_stdout
+        import io
+        import fish_tts
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            manifest_path = root / "manifest.json"
+            out_dir = root / "tts"
+            out_dir.mkdir()
+            manifest = {
+                "schema_version": 3,
+                "language": "zh",
+                "segments": [
+                    {"id": "seg-001", "scene_id": "scene-001", "tts_text": "第一段正文。", "display_text": "第一段正文。"},
+                    {"id": "seg-002", "scene_id": "scene-002", "tts_text": "第二段正文。", "display_text": "第二段正文。"},
+                    {"id": "seg-003", "scene_id": "scene-003", "tts_text": "第三段正文。", "display_text": "第三段正文。"},
+                ],
+            }
+            manifest_path.write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+
+            # Pre-seed segment 1 as cached so cache reuse reporting is exercised.
+            seg1_mp3 = out_dir / "001-seg-001.mp3"
+            seg1_mp3.write_bytes(b"cached-mp3-bytes")
+            seg1_id = fish_tts.identity_for("第一段正文。", "voice-ref", display_text="第一段正文。", language="zh")
+            seg1_mp3.with_suffix(".receipt.json").write_text(
+                json.dumps(
+                    {
+                        "identity": seg1_id,
+                        "sha256": hashlib.sha256(seg1_mp3.read_bytes()).hexdigest(),
+                        "duration": 1.25,
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            def fake_write(audio_bytes, target, receipt_path, identity):
+                target.write_bytes(audio_bytes)
+                receipt_path.write_text(
+                    json.dumps(
+                        {
+                            "identity": identity,
+                            "sha256": hashlib.sha256(audio_bytes).hexdigest(),
+                            "duration": 2.5,
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                return 2.5
+
+            buf = io.StringIO()
+            with (
+                patch.dict(
+                    os.environ,
+                    {
+                        "FISH_AUDIO_API_KEY": "mock-key",
+                        "FISH_AUDIO_REFERENCE_ID": "voice-ref",
+                        "FISH_TTS_CONCURRENCY": "4",
+                        "FISH_TTS_REQUEST_DELAY": "0.02",
+                    },
+                ),
+                patch.object(fish_tts, "ffprobe_duration", return_value=1.25),
+                patch.object(fish_tts, "synthesize", return_value=b"mock-audio"),
+                patch.object(fish_tts, "write_segment", side_effect=fake_write),
+                patch.object(sys, "argv", ["fish_tts.py", str(manifest_path), "--out", str(out_dir), "--resume"]),
+                redirect_stdout(buf),
+            ):
+                rc = fish_tts.main()
+
+            self.assertEqual(rc, 0)
+            output = buf.getvalue()
+            self.assertIn("Fish audio cache reused: 1/3 segments cached; 2 to generate", output)
+            self.assertIn("Fish bulk generation: 2/3 segments, concurrency=2, delay=0.02s", output)
+            self.assertIn("Fish segment complete [2/3]:", output)
+            self.assertIn("Fish segment complete [3/3]:", output)
+            self.assertIn("duration=2.50s", output)
+            self.assertIn("elapsed=", output)
+
+    def test_run_checked_streams_stdout_and_stderr_in_real_time(self):
+        import time
+        import fish_audio_only as app
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            scripts_dir = root / "scripts"
+            scripts_dir.mkdir()
+            helper = scripts_dir / "emit_progress.py"
+            helper.write_text(
+                "import sys, time\n"
+                "print('LINE_1_STDOUT', flush=True)\n"
+                "time.sleep(0.25)\n"
+                "print('LINE_2_STDERR', file=sys.stderr, flush=True)\n",
+                encoding="utf-8",
+            )
+            received = []
+
+            class TimestampCapture:
+                def write(self, data):
+                    if data:
+                        received.append((time.monotonic(), data))
+                    return len(data)
+
+                def flush(self):
+                    pass
+
+            with patch.object(app, "ROOT", root), patch.object(sys, "stdout", TimestampCapture()):
+                app.run_checked("emit_progress.py")
+
+            combined = "".join(chunk for _, chunk in received)
+            self.assertIn("LINE_1_STDOUT", combined)
+            self.assertIn("LINE_2_STDERR", combined)
+            t1 = next(ts for ts, chunk in received if "LINE_1_STDOUT" in chunk)
+            t2 = next(ts for ts, chunk in received if "LINE_2_STDERR" in chunk)
+            # Line 1 must arrive incrementally BEFORE line 2 (not buffered until process exit).
+            self.assertGreaterEqual(t2 - t1, 0.15)
+
+
 if __name__ == "__main__":
     unittest.main()

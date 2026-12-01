@@ -140,31 +140,83 @@ def prepare_manifest(raw, source_hash, language="auto", pronunciation_dir=None):
     }
 
 
+def _configure_stdio_streaming():
+    for stream in (sys.stdout, sys.stderr):
+        if stream is not None and hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(line_buffering=True, write_through=True)
+            except (OSError, ValueError):
+                pass
+
+
 def run_checked(script, *args, capture=False):
     frozen = getattr(sys, "frozen", False)
     command = (
         [sys.executable, "--internal", script]
         if frozen
-        else [sys.executable, str(ROOT / "scripts" / script)]
+        else [sys.executable, "-u", str(ROOT / "scripts" / script)]
     )
     env = os.environ.copy()
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONUNBUFFERED"] = "1"
     if not frozen:
         existing_py = env.get("PYTHONPATH", "")
         paths = [str(ROOT), str(ROOT / "scripts")]
         if existing_py:
             paths.append(existing_py)
         env["PYTHONPATH"] = os.pathsep.join(paths)
-    return subprocess.run(
-        [*command, *map(str, args)],
+    creationflags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+    full_cmd = [*command, *map(str, args)]
+    if capture:
+        return subprocess.run(
+            full_cmd,
+            cwd=ROOT,
+            env=env,
+            check=True,
+            text=True,
+            encoding="utf-8",
+            capture_output=True,
+            timeout=7200,
+            creationflags=creationflags,
+        )
+    # Explicitly pipe stdout/stderr even in windowed PyInstaller builds on Windows:
+    # subprocess.run(..., capture_output=False) uses close_fds=True (bInheritHandles=False),
+    # which drops inherited handles in windowed grandchildren and swallows live progress.
+    import threading
+
+    timed_out = threading.Event()
+    proc = subprocess.Popen(
+        full_cmd,
         cwd=ROOT,
         env=env,
-        check=True,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
         text=True,
         encoding="utf-8",
-        capture_output=capture,
-        timeout=7200,
-        creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+        errors="replace",
+        bufsize=1,
+        creationflags=creationflags,
     )
+    timer = threading.Timer(7200, lambda: (timed_out.set(), terminate_process_tree(proc)))
+    timer.daemon = True
+    timer.start()
+    try:
+        with child_process_job(proc):
+            for line in iter(proc.stdout.readline, ""):
+                sys.stdout.write(line)
+                sys.stdout.flush()
+            code = proc.wait()
+    finally:
+        timer.cancel()
+        terminate_process_tree(proc)
+        if proc.stdout and not proc.stdout.closed:
+            proc.stdout.close()
+    if timed_out.is_set():
+        raise subprocess.TimeoutExpired(full_cmd, 7200)
+    if code:
+        raise subprocess.CalledProcessError(code, full_cmd)
+    return subprocess.CompletedProcess(full_cmd, code)
 
 
 def locate_narration(archive, files):
@@ -429,12 +481,16 @@ def _batch(source, output, language, delay, concurrency):
                     failed.append(str(relative))
                     print(f"Skipped: {relative}: {exc}", flush=True)
                     continue
-                print(f"[{index}/{len(files)}] {relative}: {narration_name}", flush=True)
+                print(
+                    f"[{index}/{len(files)}] {relative}: {narration_name} ({len(manifest['segments'])} segments)",
+                    flush=True,
+                )
                 # Any API failure stops the queue, preserving receipts and pending markers.
                 run_checked("fish_tts.py", manifest_path, "--out", job / "tts", "--resume")
+                print(f"[{index}/{len(files)}] Packing ZIP: {relative}", flush=True)
                 pack_zip(file, target, job, prefix, narration_name, source_hash, identity)
                 _cleanup_exported_audio(job)
-                print(f"Saved: {target}", flush=True)
+                print(f"[{index}/{len(files)}] Saved: {target}", flush=True)
     if failed:
         raise RuntimeError(f"{len(failed)} ZIP(s) skipped; see log. Valid ZIPs were processed.")
 
@@ -809,6 +865,7 @@ def gui():
                         text=True,
                         encoding="utf-8",
                         errors="replace",
+                        bufsize=1,
                         creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
                     )
                     with process_lock:
@@ -821,7 +878,7 @@ def gui():
                                 ) + "\n"
                             )
                             proc.stdin.close()
-                            for line in proc.stdout:
+                            for line in iter(proc.stdout.readline, ""):
                                 if key:
                                     line = line.replace(key, "[REDACTED]")
                                 messages.put(("log", line))
@@ -902,6 +959,7 @@ if __name__ == "__main__":
         sys.stdout = sys.stdout or open(os.devnull, "w", encoding="utf-8")
         sys.stderr = sys.stderr or sys.stdout
         os.environ["PATH"] = str(ROOT) + os.pathsep + os.environ.get("PATH", "")
+    _configure_stdio_streaming()
     if len(sys.argv) > 2 and sys.argv[1] == "--internal":
         script = sys.argv[2]
         sys.argv = [script, *sys.argv[3:]]
@@ -932,5 +990,5 @@ if __name__ == "__main__":
             sources = args.input or json.loads(Path(args.queue_file).read_text(encoding="utf-8"))
             batch(sources, args.output, args.language, args.delay, args.concurrency)
         except Exception as exc:
-            print(f"Batch stopped: {exc}", file=sys.stderr)
+            print(f"Batch stopped: {exc}", file=sys.stderr, flush=True)
             raise SystemExit(2)

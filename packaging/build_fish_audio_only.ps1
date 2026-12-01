@@ -61,25 +61,29 @@ Copy-Item $FFprobe dist/FishAudioZIPStudio/ffprobe.exe -Force
 if (-not (Test-Path "dist/FishAudioZIPStudio/FishAudioZIPStudio.exe")) { throw "FishAudioZIPStudio.exe missing" }
 if (-not (Test-Path "dist/FishAudioZIPStudio/ffprobe.exe")) { throw "Bundled ffprobe.exe missing" }
 
-# Smoke-check frozen CLI dispatch (--internal and --help) with zero network access.
-function Invoke-FrozenSmoke([string[]]$SmokeArgs) {
+# Smoke-check frozen CLI dispatch (--internal and --help) and pipe stdout output with zero network access.
+function Invoke-FrozenSmoke([string[]]$SmokeArgs, [string]$ExpectText = "usage:") {
     $outFile = Join-Path ([System.IO.Path]::GetTempPath()) ("fish-smoke-" + [guid]::NewGuid().ToString("N") + ".out")
     $errFile = Join-Path ([System.IO.Path]::GetTempPath()) ("fish-smoke-" + [guid]::NewGuid().ToString("N") + ".err")
     try {
         $proc = Start-Process -FilePath "dist/FishAudioZIPStudio/FishAudioZIPStudio.exe" `
             -ArgumentList $SmokeArgs -NoNewWindow -Wait -PassThru `
             -RedirectStandardOutput $outFile -RedirectStandardError $errFile
+        $outText = if (Test-Path $outFile) { Get-Content $outFile -Raw } else { "" }
+        $errText = if (Test-Path $errFile) { Get-Content $errFile -Raw } else { "" }
         if ($proc.ExitCode -ne 0) {
-            $errText = if (Test-Path $errFile) { Get-Content $errFile -Raw } else { "" }
             throw "Frozen FishAudioZIPStudio smoke check failed ($($SmokeArgs -join ' ')): exit=$($proc.ExitCode) $errText"
+        }
+        if ($ExpectText -and ($outText -notmatch [regex]::Escape($ExpectText))) {
+            throw "Frozen FishAudioZIPStudio stdout missing '$ExpectText' ($($SmokeArgs -join ' ')): got '$outText'"
         }
     } finally {
         Remove-Item $outFile, $errFile -Force -ErrorAction SilentlyContinue
     }
 }
-Invoke-FrozenSmoke @("--help")
-Invoke-FrozenSmoke @("--internal", "validate_manifest.py", "--help")
-Invoke-FrozenSmoke @("--internal", "fish_tts.py", "--help")
+Invoke-FrozenSmoke @("--help") "usage:"
+Invoke-FrozenSmoke @("--internal", "validate_manifest.py", "--help") "usage:"
+Invoke-FrozenSmoke @("--internal", "fish_tts.py", "--help") "usage:"
 
 $sevenZip = Join-Path $env:ProgramFiles "7-Zip/7z.exe"
 $outputFull = if ([System.IO.Path]::IsPathRooted($OutputZip)) { $OutputZip } else { Join-Path (Get-Location) $OutputZip }

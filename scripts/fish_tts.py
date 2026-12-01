@@ -61,6 +61,7 @@ class _RequestCoordinator:
         self._lock = threading.Lock()
         self._next_slot = 0.0
         self._cooldown_until = 0.0
+        self._cooldown_logged_until = 0.0
         self._abort = threading.Event()
 
     def abort(self) -> None:
@@ -79,26 +80,42 @@ class _RequestCoordinator:
         with self._lock:
             if target > self._cooldown_until:
                 self._cooldown_until = target
+            if self._next_slot < target:
+                self._next_slot = target
 
     def wait_slot(self) -> None:
         while True:
             if self._abort.is_set():
                 raise _BatchAborted("Fish batch already stopped")
+            log_cooldown = 0.0
             with self._lock:
                 now = time.monotonic()
                 cooldown_wait = self._cooldown_until - now
                 if cooldown_wait > 0:
                     wait_for = cooldown_wait
+                    reserved = False
+                    if self._cooldown_until > self._cooldown_logged_until and cooldown_wait >= 1.0:
+                        self._cooldown_logged_until = self._cooldown_until
+                        log_cooldown = cooldown_wait
+                elif self.delay_seconds > 0:
+                    scheduled = max(now, self._next_slot)
+                    self._next_slot = scheduled + self.delay_seconds
+                    wait_for = scheduled - now
+                    reserved = True
                 else:
-                    if self.delay_seconds > 0:
-                        scheduled = max(now, self._next_slot)
-                        self._next_slot = scheduled + self.delay_seconds
-                        wait_for = scheduled - now
-                    else:
+                    return
+            if log_cooldown > 0:
+                print(f"Fish 429 shared cooldown active: waiting {log_cooldown:.0f}s", flush=True)
+            if wait_for > 0:
+                self.sleep(wait_for)
+            if self._abort.is_set():
+                raise _BatchAborted("Fish batch already stopped")
+            if reserved:
+                # This worker already owns its reserved slot; only re-enter if another
+                # worker recorded a 429 cooldown while we were waiting.
+                with self._lock:
+                    if time.monotonic() >= self._cooldown_until:
                         return
-            if wait_for <= 0:
-                return
-            self.sleep(wait_for)
 
 
 # Fish-only safeguard for natural Mandarin cardinal pronunciation. Convert only
@@ -335,9 +352,12 @@ def generate_segment(
         else:
             time.sleep(seconds)
 
+    seg_label = item.get("segment_id") or Path(str(item.get("target", "segment"))).name
     for attempt in range(1, max_attempts + 1):
         if coordinator is not None:
             coordinator.sleep(0)
+        if attempt > 1:
+            print(f"Fish retry starting ({attempt}/{max_attempts}): {seg_label}", flush=True)
         item["pending"].write_text(item["identity"])
         try:
             synth_kwargs = {
@@ -356,9 +376,9 @@ def generate_segment(
             item["pending"].unlink(missing_ok=True)
             connect_retries += 1
             if attempt == max_attempts:
+                print(f"Fish connection timeout exhausted: {seg_label}", flush=True)
                 raise
             delay = 10 * connect_retries
-            seg_label = item.get("segment_id") or Path(str(item.get("target", "segment"))).name
             print(f"Fish connection timeout: {seg_label}; retry in {delay}s ({attempt}/{max_attempts - 1})", flush=True)
             pause(delay)
         except requests.HTTPError as exc:
@@ -368,6 +388,7 @@ def generate_segment(
             if code in {400, 401, 402, 403, 404, 405, 422, 429}:
                 item["pending"].unlink(missing_ok=True)
             if code != 429 or attempt == max_attempts or rate_retries >= 1:
+                print(f"Fish HTTP error ({code or 'unknown'}): {seg_label}; stopping batch", flush=True)
                 raise
             rate_retries += 1
             delay = 120.0
@@ -383,17 +404,16 @@ def generate_segment(
                 delay = max(delay, retry_after)
             if coordinator is not None:
                 coordinator.note_rate_limit(delay)
-            seg_label = item.get("segment_id") or Path(str(item.get("target", "segment"))).name
             print(f"Fish HTTP 429: {seg_label}; retry in {delay:.0f}s", flush=True)
             pause(delay)
         except requests.exceptions.ChunkedEncodingError:
             # The provider may already have generated/charged this segment.
             # Bounded retry; never erase the uncertain pending marker.
             if attempt == max_attempts or network_retries >= 2:
+                print(f"Fish response interrupted (retries exhausted): {seg_label}", flush=True)
                 raise
             network_retries += 1
             delay = 30 * network_retries
-            seg_label = item.get("segment_id") or Path(str(item.get("target", "segment"))).name
             print(f"Fish response interrupted: {seg_label}; retry in {delay}s (possible duplicate usage)", flush=True)
             pause(delay)
         except (requests.exceptions.ReadTimeout, requests.exceptions.ConnectionError) as exc:
@@ -403,10 +423,10 @@ def generate_segment(
                 or attempt == max_attempts
                 or network_retries >= 2
             ):
+                print(f"Fish network error ({type(exc).__name__}): {seg_label}; stopping batch", flush=True)
                 raise
             network_retries += 1
             delay = 30 * network_retries
-            seg_label = item.get("segment_id") or Path(str(item.get("target", "segment"))).name
             print(
                 f"Fish connection interrupted ({type(exc).__name__}): {seg_label}; "
                 f"retry in {delay}s (possible duplicate usage)",
@@ -487,13 +507,27 @@ def main() -> int:
         })
 
     fresh = [item for item in planned if item["status"] == "fresh"]
+    cached_count = len(planned) - len(fresh)
+    if cached_count:
+        print(
+            f"Fish audio cache reused: {cached_count}/{len(planned)} segments cached; "
+            f"{len(fresh)} to generate",
+            flush=True,
+        )
     coordinator = _RequestCoordinator(_request_delay_seconds())
+    progress_lock = threading.Lock()
+    completed_count = cached_count
 
     def generate(item):
+        nonlocal completed_count
         started = time.monotonic()
         generate_segment(item, api_key, reference_id, language=language, coordinator=coordinator)
+        with progress_lock:
+            completed_count += 1
+            done_now = completed_count
         print(
-            f"Fish segment complete: {item['segment_id']} elapsed={time.monotonic() - started:.2f}s",
+            f"Fish segment complete [{done_now}/{len(planned)}]: {item['segment_id']} "
+            f"duration={item['duration']:.2f}s elapsed={time.monotonic() - started:.2f}s",
             flush=True,
         )
         return item
@@ -504,7 +538,11 @@ def main() -> int:
         except ValueError:
             requested_concurrency = DEFAULT_CONCURRENCY
         concurrency = max(1, min(4, requested_concurrency, len(fresh)))
-        print(f"Fish bulk generation concurrency={concurrency}", flush=True)
+        print(
+            f"Fish bulk generation: {len(fresh)}/{len(planned)} segments, "
+            f"concurrency={concurrency}, delay={coordinator.delay_seconds:g}s",
+            flush=True,
+        )
         errors = []
         with ThreadPoolExecutor(max_workers=concurrency, thread_name_prefix="fish-tts") as pool:
             pending = {pool.submit(generate, item) for item in fresh[:concurrency]}
@@ -530,6 +568,8 @@ def main() -> int:
                         pending.add(pool.submit(generate, item))
         if errors:
             raise errors[0]
+    else:
+        print(f"Fish all {len(planned)} segments reused from cache (0 API requests)", flush=True)
 
     rendered = []
     for item in planned:
@@ -551,7 +591,7 @@ def main() -> int:
         encoding="utf-8",
     )
     os.replace(temp_manifest, output_manifest)
-    print(output_manifest)
+    print(output_manifest, flush=True)
     return 0
 
 
