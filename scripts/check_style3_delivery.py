@@ -60,7 +60,7 @@ def check_delivery(source, approved_photos=None, require_precomputed_tts=False):
         if approved_photos is not None:
             result["approved_photo_slides"] = check_photos(Path(approved_photos), scenes)
             cover = Path(inputs["thumbnail"]["path"])
-            if not cover.is_relative_to(folder) or inputs["thumbnail"]["sha256"] in {
+            if not cover.resolve().is_relative_to(folder.resolve()) or inputs["thumbnail"]["sha256"] in {
                 scene["sha256"] for scene in scenes
             }:
                 raise ValueError("Include a separate thumbnail in the ZIP")
