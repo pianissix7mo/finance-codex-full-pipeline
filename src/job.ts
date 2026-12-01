@@ -37,6 +37,7 @@ export type MathBoardState = {
   hasGraph: boolean;
   readingPrompt?: string;
   readingCountdownSeconds?: number;
+  readingDurationSeconds?: number;
 };
 
 export type MathSvgElement = {

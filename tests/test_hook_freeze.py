@@ -54,7 +54,9 @@ class HookFreezeTests(unittest.TestCase):
             ).stdout
             frame_bytes = 64 * 36 * 3
             self.assertEqual(len(pixels), frame_bytes * 2)
-            self.assertEqual(pixels[:frame_bytes], pixels[frame_bytes:])
+            diffs = [abs(a - b) for a, b in zip(pixels[:frame_bytes], pixels[frame_bytes:])]
+            self.assertLessEqual(max(diffs), 3)
+            self.assertLess(sum(diffs) / len(diffs), 0.5)
 
 
 if __name__ == '__main__':

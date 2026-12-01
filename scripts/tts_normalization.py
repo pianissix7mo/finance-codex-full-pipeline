@@ -319,8 +319,17 @@ def normalize_simple_integer_powers(text: str) -> str:
     return _TWO_POWER_RE.sub(speak, text)
 
 
-def normalize_mixed_tts_text(text: str) -> str:
+_CHEMICAL_2_EXCLUSION_RE = re.compile(
+    r"^(?:H2O2?|H2S(?:O4)?|H2CO3|CO2e|N2O\d?|NO2x|CH2O|C2H\d+|"
+    r"Fe2O3|Al2O3|Cr2O3|B2O3|P2O5|N2O5|Na2O|Na2CO3|K2O|K2CO3|"
+    r"Li2O|Li2CO3|SO2Cl2|Cl2O)$"
+)
+_SIGNED_NUM = r"(?:(?<![A-Za-z0-9.,万亿兆%％])[+-])?\d[\d,]*(?:\.\d+)?"
+
+
+def normalize_mixed_tts_text(text: str, *, legacy_compat: bool = False) -> str:
     """Normalize every Fish-bound mixed numeric/ASCII token without changing display text."""
+    num_re = _NUM if legacy_compat else _SIGNED_NUM
     text = normalize_big_o_formulas(text)
     text = normalize_simple_integer_powers(text)
     # ID numbers are spoken digit-by-digit in Mandarin (YLGB-1496 -> YLGB 一四九六).
@@ -329,13 +338,33 @@ def normalize_mixed_tts_text(text: str) -> str:
         text,
     )
     # English-only exceptions first.
-    text = re.sub(r"(?<=[A-Za-z])2(?=[A-Za-z])", "to", text)
+    if legacy_compat:
+        text = re.sub(r"(?<=[A-Za-z])2(?=[A-Za-z])", "to", text)
+    else:
+        text = re.sub(
+            r"(?<![A-Za-z0-9])([A-Za-z0-9]*[A-Za-z]2[A-Za-z][A-Za-z0-9]*)(?![A-Za-z0-9])",
+            lambda m: (
+                m.group(1)
+                if _CHEMICAL_2_EXCLUSION_RE.fullmatch(m.group(1))
+                else re.sub(r"(?<=[A-Za-z])2(?=[A-Za-z])", "to", m.group(1))
+            ),
+            text,
+        )
     text = re.sub(
         r"(?<![A-Za-z0-9])([A-Za-z][A-Za-z0-9]*(?:-[A-Za-z][A-Za-z0-9]*)*-)"
         r"(\d+(?:\.\d+)?)(?![A-Za-z0-9])",
         lambda m: m.group(1) + _english_number(m.group(2)),
         text,
     )
+    if not legacy_compat:
+        # Hyphenated alphanumeric model/parameter identifiers with a letter suffix
+        # (GPT-4o, GPT-4V, Qwen-72B, Llama-3.1-8B, F-16V): never parse "-" as minus
+        # or "B/M/K" as a Chinese currency scale.
+        text = re.sub(
+            r"(?<=[A-Za-z])-(\d+(?:\.\d+)?)([A-Za-z]+)(?![A-Za-z0-9])",
+            lambda m: "-" + _english_number(m.group(1)) + " " + m.group(2),
+            text,
+        )
     text = re.sub(
         r"(?<![A-Za-z0-9])10-([KQ])(?![A-Za-z0-9])",
         lambda m: "十 " + m.group(1).upper(),
@@ -420,7 +449,7 @@ def normalize_mixed_tts_text(text: str) -> str:
 
     # Currency and finance forms.
     text = re.sub(
-        r"\$\s*(" + _NUM + r")([KMBT])?(?![A-Za-z0-9])",
+        r"\$\s*(" + num_re + r")([KMBT])?(?![A-Za-z0-9])",
         lambda m: (
             (_scale_to_chinese(m.group(1), m.group(2)) if m.group(2)
              else _number_to_chinese(m.group(1))) + "美元"
@@ -429,7 +458,7 @@ def normalize_mixed_tts_text(text: str) -> str:
     )
     codes = "|".join(_CURRENCY)
     text = re.sub(
-        rf"(?<![A-Za-z0-9])({codes})\s*({_NUM})([KMBT])?(?![A-Za-z0-9])",
+        rf"(?<![A-Za-z0-9])({codes})\s*({num_re})([KMBT])?(?![A-Za-z0-9])",
         lambda m: (
             (_scale_to_chinese(m.group(2), m.group(3)) if m.group(3)
              else _number_to_chinese(m.group(2))) + _CURRENCY[m.group(1).upper()]
@@ -437,66 +466,82 @@ def normalize_mixed_tts_text(text: str) -> str:
         text,
         flags=re.I,
     )
-    text = re.sub(rf"(>=|≥)\s*({_NUM})\s*%", lambda m: "大于等于" + _percent_to_chinese(m.group(2)), text)
-    text = re.sub(rf"(<=|≤)\s*({_NUM})\s*%", lambda m: "小于等于" + _percent_to_chinese(m.group(2)), text)
-    text = re.sub(rf">\s*({_NUM})\s*%", lambda m: "大于" + _percent_to_chinese(m.group(1)), text)
-    text = re.sub(rf"<\s*({_NUM})\s*%", lambda m: "小于" + _percent_to_chinese(m.group(1)), text)
-    text = re.sub(rf"[~～]\s*({_NUM})\s*%", lambda m: "大约" + _percent_to_chinese(m.group(1)), text)
+    text = re.sub(rf"(>=|≥)\s*({num_re})\s*%", lambda m: "大于等于" + _percent_to_chinese(m.group(2)), text)
+    text = re.sub(rf"(<=|≤)\s*({num_re})\s*%", lambda m: "小于等于" + _percent_to_chinese(m.group(2)), text)
+    text = re.sub(rf">\s*({num_re})\s*%", lambda m: "大于" + _percent_to_chinese(m.group(1)), text)
+    text = re.sub(rf"<\s*({num_re})\s*%", lambda m: "小于" + _percent_to_chinese(m.group(1)), text)
+    text = re.sub(rf"[~～]\s*({num_re})\s*%", lambda m: "大约" + _percent_to_chinese(m.group(1)), text)
     text = re.sub(
-        rf"±\s*({_NUM})\s*%",
+        rf"±\s*({num_re})\s*%",
         lambda m: "正负百分之" + _number_to_chinese(m.group(1).lstrip("+-")),
         text,
     )
     text = re.sub(
-        rf"({_NUM})\s*%\s*[-–—~～到至]\s*({_NUM})\s*%",
+        rf"({num_re})\s*%\s*[-–—~～到至]\s*({num_re})\s*%",
         lambda m: _percent_to_chinese(m.group(1)) + "到" + _percent_to_chinese(m.group(2)),
         text,
     )
     text = re.sub(
-        rf"({_NUM})\s*[-–—~～到至]\s*({_NUM})\s*%",
+        rf"({num_re})\s*[-–—~～到至]\s*({num_re})\s*%",
         lambda m: _percent_to_chinese(m.group(1)) + "到" + _percent_to_chinese(m.group(2)),
         text,
     )
-    text = re.sub(rf"({_NUM})\s*%", lambda m: _percent_to_chinese(m.group(1)), text)
+    text = re.sub(rf"({num_re})\s*%", lambda m: _percent_to_chinese(m.group(1)), text)
     text = re.sub(
-        rf"({_NUM})\s*(?:bps?|BP|BPS)(?![A-Za-z0-9])",
+        rf"({num_re})\s*(?:bps?|BP|BPS)(?![A-Za-z0-9])",
         lambda m: _number_to_chinese(m.group(1)) + "个基点",
         text,
         flags=re.I,
     )
     text = re.sub(
-        rf"({_NUM})\s*[-–—~～到至]\s*({_NUM})\s*[xX×](?![A-Za-z0-9])",
+        rf"({num_re})\s*[-–—~～到至]\s*({num_re})\s*[xX×](?![A-Za-z0-9])",
         lambda m: _number_to_chinese(m.group(1)) + "到" + _number_to_chinese(m.group(2)) + "倍",
         text,
     )
     text = re.sub(
-        rf"({_NUM})\s*[xX×](?![A-Za-z0-9])",
+        rf"({num_re})\s*[xX×](?![A-Za-z0-9])",
         lambda m: _number_to_chinese(m.group(1)) + "倍",
         text,
     )
 
     # Time, physical/technical units and temperatures.
-    time_pattern = "|".join(sorted(_TIME, key=len, reverse=True))
-    text = re.sub(
-        rf"({_NUM})\s*({time_pattern})(?![A-Za-z0-9])",
-        lambda m: _number_to_chinese(m.group(1)) + _TIME[m.group(2).lower()],
-        text,
-        flags=re.I,
-    )
+    if legacy_compat:
+        time_pattern = "|".join(sorted(_TIME, key=len, reverse=True))
+        text = re.sub(
+            rf"({num_re})\s*({time_pattern})(?![A-Za-z0-9])",
+            lambda m: _number_to_chinese(m.group(1)) + _TIME[m.group(2).lower()],
+            text,
+            flags=re.I,
+        )
+    else:
+        # Keep single-letter "d" lowercase-only so dimensional terms like 2D/3D/4D
+        # are never spoken as "二天/三天/四天".
+        time_ci = "|".join(sorted((k for k in _TIME if k != "d"), key=len, reverse=True))
+        text = re.sub(
+            rf"({num_re})\s*({time_ci})(?![A-Za-z0-9])",
+            lambda m: _number_to_chinese(m.group(1)) + _TIME[m.group(2).lower()],
+            text,
+            flags=re.I,
+        )
+        text = re.sub(
+            rf"({num_re})\s*(d)(?![A-Za-z0-9])",
+            lambda m: _number_to_chinese(m.group(1)) + "天",
+            text,
+        )
     unit_pattern = "|".join(sorted((re.escape(k) for k in _UNIT), key=len, reverse=True))
     text = re.sub(
-        rf"({_NUM})\s*({unit_pattern})(?![A-Za-z0-9])",
+        rf"({num_re})\s*({unit_pattern})(?![A-Za-z0-9])",
         lambda m: _number_to_chinese(m.group(1)) + _UNIT[m.group(2)],
         text,
     )
     text = re.sub(
-        rf"({_NUM})\s*°\s*C(?![A-Za-z0-9])",
+        rf"({num_re})\s*°\s*C(?![A-Za-z0-9])",
         lambda m: _number_to_chinese(m.group(1)) + "摄氏度",
         text,
         flags=re.I,
     )
     text = re.sub(
-        rf"({_NUM})\s*°\s*F(?![A-Za-z0-9])",
+        rf"({num_re})\s*°\s*F(?![A-Za-z0-9])",
         lambda m: _number_to_chinese(m.group(1)) + "华氏度",
         text,
         flags=re.I,
@@ -504,7 +549,7 @@ def normalize_mixed_tts_text(text: str) -> str:
 
     # Remaining uppercase scale suffixes in finance prose: 500M, 4B, 1T.
     text = re.sub(
-        rf"({_NUM})([KMBT])(?![A-Za-z0-9])",
+        rf"({num_re})([KMBT])(?![A-Za-z0-9])",
         lambda m: _scale_to_chinese(m.group(1), m.group(2)),
         text,
     )
@@ -525,24 +570,46 @@ def normalize_mixed_tts_text(text: str) -> str:
         text,
     )
 
+    if not legacy_compat:
+        # Chinese-scale ranges (400万-500万, 100亿-200亿): read the dash as "到",
+        # never as a negative sign on the upper bound.
+        text = re.sub(
+            rf"(?<![A-Za-z0-9.,-])({num_re})[ \t]*(万亿|亿|万)[ \t]*[-–—~～][ \t]*(\d[\d,]*(?:\.\d+)?)[ \t]*(万亿|亿|万)",
+            lambda m: (
+                _number_to_chinese(m.group(1)) + m.group(2) + "到"
+                + _number_to_chinese(m.group(3)) + m.group(4)
+            ),
+            text,
+        )
+
     # Fish may split Arabic figures before Chinese quantity scales (e.g.
     # 846万亿美元). Spell out only the numeric part; leave the original
     # display text, scale and currency unit unchanged. Calendar years and
     # English model identifiers have already been handled above.
     text = re.sub(
-        rf"(?<![A-Za-z0-9.,-])({_NUM})[ \t]*(?=(?:万亿|亿|万))",
+        rf"(?<![A-Za-z0-9.,-])({num_re})[ \t]*(?=(?:万亿|亿|万))",
         lambda m: _number_to_chinese(m.group(1)),
         text,
     )
 
     # Final safety net: never send a raw number glued to ASCII letters.
+    if legacy_compat:
+        text = re.sub(
+            rf"({num_re})([A-Za-z]+)(?![A-Za-z0-9])",
+            lambda m: _number_to_chinese(m.group(1)) + " " + m.group(2),
+            text,
+        )
+    else:
+        text = re.sub(
+            rf"([A-Za-z]*)({num_re})([A-Za-z]+)(?![A-Za-z0-9])",
+            lambda m: (
+                (m.group(1) + " " if m.group(1) else "")
+                + _number_to_chinese(m.group(2)) + " " + m.group(3)
+            ),
+            text,
+        )
     text = re.sub(
-        rf"({_NUM})([A-Za-z]+)(?![A-Za-z0-9])",
-        lambda m: _number_to_chinese(m.group(1)) + " " + m.group(2),
-        text,
-    )
-    text = re.sub(
-        rf"(?<![A-Za-z0-9])([A-Za-z]+)({_NUM})(?![A-Za-z0-9])",
+        rf"(?<![A-Za-z0-9])([A-Za-z]+)({num_re})(?![A-Za-z0-9])",
         lambda m: m.group(1) + " " + _number_to_chinese(m.group(2)),
         text,
     )

@@ -93,7 +93,7 @@ def _thumbnail(path: Path, target: Path) -> Path:
             ], check=True, capture_output=True, timeout=120)
         else:
             with Image.open(path) as source:
-                image = ImageOps.fit(source.convert('RGB'), (1280, 720))
+                image = ImageOps.fit(ImageOps.exif_transpose(source).convert('RGB'), (1280, 720))
                 image.save(target, format='JPEG', quality=90)
         _image_valid(target)
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
@@ -101,12 +101,20 @@ def _thumbnail(path: Path, target: Path) -> Path:
     return target
 
 
+_HORIZONTAL_RULE = re.compile(r'\s*[-*_]{3,}\s*')
+
+
+def _is_ignored_junk(path: Path, root: Path) -> bool:
+    rel = path.relative_to(root).parts
+    return any(part == '__MACOSX' for part in rel) or path.name.startswith('._') or path.name == '.DS_Store'
+
+
 def load_slideshow_input(folder, root, validation_dir):
     folder = Path(folder).resolve()
     job = Path(validation_dir).resolve()
     job.mkdir(parents=True, exist_ok=True)
     # Scan ZIP contents once, then reuse this fixed inventory for all input checks.
-    files = [p for p in folder.rglob('*') if p.is_file()]
+    files = [p for p in folder.rglob('*') if p.is_file() and not _is_ignored_junk(p, folder)]
     hashes = {}
 
     def frozen_hash(path):
@@ -131,16 +139,17 @@ def load_slideshow_input(folder, root, validation_dir):
     if title_index is None:
         raise Blocked('SLIDESHOW_NARRATION', '口播稿为空')
     title = lines[title_index].strip().lstrip('#').strip()
-    if not title or len(title) > 100 or SLIDE_HEADING.match(lines[title_index]) or FISH_TAG.fullmatch(title):
+    if not title or len(title) > 100 or SLIDE_HEADING.match(lines[title_index].replace('**', '')) or FISH_TAG.fullmatch(title):
         raise Blocked('SLIDESHOW_TITLE', '第一非空行必须是最多 100 字符的视频主标题')
     if any(re.search(r'(?i)\bHOOK\b', line) and re.match(r'^\s*(?:#+\s*)?[【\[]?\s*HOOK', line)
            for line in lines):
         raise Blocked('SLIDESHOW_HOOK', '图片+视频模式不使用独立 HOOK')
     headings = [(i, int(match.group(1)))
-                for i, line in enumerate(lines) if (match := SLIDE_HEADING.match(line))]
+                for i, line in enumerate(lines)
+                if (match := SLIDE_HEADING.match(line.replace('**', '')))]
     if not headings or [num for _, num in headings] != list(range(1, len(headings) + 1)):
         raise Blocked('SLIDESHOW_SCENES', '口播稿必须包含连续编号的 Slide 1、Slide 2……标题')
-    if any(line.strip() and not re.fullmatch(r'\s*[-*_]{3,}\s*', line)
+    if any(line.strip() and not _HORIZONTAL_RULE.fullmatch(line)
            for line in lines[title_index + 1:headings[0][0]]):
         raise Blocked('SLIDESHOW_PRELUDE', '标题与 Slide 1 之间不能有未归属的口播（本模式无 HOOK）')
     sources = {}
@@ -165,10 +174,13 @@ def load_slideshow_input(folder, root, validation_dir):
     source_bodies = []
     for index, (start, number) in enumerate(headings):
         end = headings[index + 1][0] if index + 1 < len(headings) else len(lines)
-        body = '\n'.join(lines[start + 1:end]).strip()
+        body = '\n'.join(
+            line for line in lines[start + 1:end]
+            if not _HORIZONTAL_RULE.fullmatch(line)
+        ).strip()
         if not body or not FISH_TAG.sub('', body).strip():
             raise Blocked('SLIDESHOW_BODY', f'Slide {number} 没有可配音正文')
-        if any(SLIDE_HEADING.match(line) for line in body.splitlines()):
+        if any(SLIDE_HEADING.match(line.replace('**', '')) for line in body.splitlines()):
             raise Blocked('SLIDESHOW_BODY', f'Slide {number} 正文中包含标题')
         scene_id = f'scene-{number:03d}'
         segments.append(build_slide_segment(number, body, pronunciations.get(number, ())))
@@ -184,7 +196,7 @@ def load_slideshow_input(folder, root, validation_dir):
         scenes.append({'id':scene_id, 'path':str(source), 'sha256':frozen_hash(source),
                        'media_type':media_type, 'media_duration':duration})
     language = detect_slideshow_language(segments)
-    metadata_files = [p for p in files if p.name == 'metadata.json']
+    metadata_files = [p for p in files if p.name.casefold() == 'metadata.json']
     if not metadata_files:
         raise Blocked('SLIDESHOW_METADATA', '图片+视频 ZIP 必须包含 metadata.json（long.title 和 long.description）')
     if len(metadata_files) > 1:

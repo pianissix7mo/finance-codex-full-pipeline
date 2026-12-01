@@ -69,18 +69,32 @@ def bind_slideshow(ctx):
             # Seek near the file's end, reverse only the short remaining tail,
             # and save the last decodable frame (no looping or slowed playback).
             offset = max(0.0, float(scene['media_duration']) - 0.7)
-            try:
-                subprocess.run([
-                    'ffmpeg', '-hide_banner', '-loglevel', 'error', '-nostdin',
-                    '-y', '-ss', f'{offset:.6f}', '-i', str(source),
-                    '-map', '0:v:0', '-an', '-vf', 'reverse',
-                    '-frames:v', '1', '-q:v', '2', str(frame),
-                ], check=True, capture_output=True, timeout=180)
-                from .slideshow import _image_valid
-                _image_valid(frame)
-            except (OSError, subprocess.SubprocessError) as exc:
+            from .slideshow import _image_valid
+            import os
+            creationflags = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
+            attempts = [
+                ['-ss', f'{offset:.6f}'],
+                ['-sseof', '-2'],
+                ['-sseof', '-5'],
+            ]
+            last_error = None
+            for seek_args in attempts:
+                frame.unlink(missing_ok=True)
+                try:
+                    subprocess.run([
+                        'ffmpeg', '-hide_banner', '-loglevel', 'error', '-nostdin',
+                        '-y', *seek_args, '-i', str(source),
+                        '-map', '0:v:0', '-an', '-vf', 'reverse',
+                        '-frames:v', '1', '-q:v', '2', str(frame),
+                    ], check=True, capture_output=True, timeout=180, creationflags=creationflags)
+                    _image_valid(frame)
+                    last_error = None
+                    break
+                except (OSError, subprocess.SubprocessError, Blocked) as exc:
+                    last_error = exc
+            if last_error is not None:
                 raise Blocked('SLIDESHOW_LAST_FRAME',
-                              '无法提取视频最后一帧：'+source.name) from exc
+                              '无法提取视频最后一帧：'+source.name) from last_error
             plate['freeze'] = frame.relative_to(ctx['root']/'public').as_posix()
             outputs.append(frame)
         plates.append(plate)
@@ -294,6 +308,63 @@ def save_and_upload(ctx):
 
 
 
+def _manifests_compatible(supplied, expected):
+    """Accept exact match or pre-fix FishAudioZIPStudio manifests differing only by legacy 2->to links."""
+    if supplied == expected:
+        return True
+    if not isinstance(supplied, dict) or not isinstance(expected, dict):
+        return False
+    if {k: v for k, v in supplied.items() if k != 'segments'} != {k: v for k, v in expected.items() if k != 'segments'}:
+        return False
+    sup_segs = supplied.get('segments')
+    exp_segs = expected.get('segments')
+    if not isinstance(sup_segs, list) or not isinstance(exp_segs, list) or len(sup_segs) != len(exp_segs):
+        return False
+    from validate_manifest import (
+        _is_exact_2_to_spoken_link,
+        apply_declared_replacements,
+        extract_fish_tags,
+        normalize_for_integrity,
+        remove_fish_tags,
+    )
+    for sup, exp in zip(sup_segs, exp_segs):
+        if sup == exp:
+            continue
+        if not isinstance(sup, dict) or not isinstance(exp, dict):
+            return False
+        if any(sup.get(k) != exp.get(k) for k in ('id', 'scene_id', 'display_text')):
+            return False
+        sup_tts = str(sup.get('tts_text', ''))
+        exp_tts = str(exp.get('tts_text', ''))
+        if extract_fish_tags(sup_tts) != extract_fish_tags(exp_tts):
+            return False
+        sup_reps = sup.get('tts_replacements')
+        exp_reps = exp.get('tts_replacements')
+        if not isinstance(sup_reps, list) or not isinstance(exp_reps, list):
+            return False
+        remaining = list(sup_reps)
+        for rep in exp_reps:
+            if rep not in remaining:
+                return False
+            remaining.remove(rep)
+        if not remaining:
+            return False
+        for extra in remaining:
+            if (
+                not isinstance(extra, dict)
+                or extra.get('kind') != 'spoken_link'
+                or not _is_exact_2_to_spoken_link(str(extra.get('original', '')), str(extra.get('spoken', '')))
+            ):
+                return False
+        try:
+            expected_spoken = apply_declared_replacements(sup['display_text'], sup_reps, sup['id'])
+        except ValueError:
+            return False
+        if normalize_for_integrity(remove_fish_tags(sup_tts)) != normalize_for_integrity(expected_spoken):
+            return False
+    return True
+
+
 def import_precomputed_tts(ctx):
     """Import a FishAudioZIPStudio bundle without making any Fish API request.
 
@@ -316,21 +387,22 @@ def import_precomputed_tts(ctx):
         validation = read_json(source/'manifest-validation.json')
         if validation.get('ok') is not True or validation.get('manifest_sha256') != digest(supplied_path):
             raise ValueError('exported manifest validation receipt does not match')
-        if supplied != expected:
+        if not _manifests_compatible(supplied, expected):
             raise ValueError('exported manifest differs from the validated narration, language or segments')
         portable = read_json(source/'rendered_segments.json')
         if portable.get('model') != MODEL:
             raise ValueError('unexpected Fish model')
-        if {k:v for k,v in portable.items() if k not in ('model','segments')} != {k:v for k,v in expected.items() if k != 'segments'}:
+        if {k:v for k,v in portable.items() if k not in ('model','segments')} != {k:v for k,v in supplied.items() if k != 'segments'}:
             raise ValueError('rendered manifest metadata differs')
         segments = portable['segments']
-        if not isinstance(segments, list) or not segments or len(segments) != len(expected['segments']):
+        if not isinstance(segments, list) or not segments or len(segments) != len(supplied['segments']):
             raise ValueError('audio segment count differs')
         dest = job/'tts'
         copied = []
         result = []
         allowed = {'manifest.json', 'manifest-validation.json', 'rendered_segments.json'}
-        for index, (segment, authored) in enumerate(zip(segments, expected['segments']), 1):
+        staged = []
+        for index, (segment, authored) in enumerate(zip(segments, supplied['segments']), 1):
             sid = authored['id']
             if not re.fullmatch(r'[A-Za-z0-9_-]{1,80}', sid):
                 raise ValueError('unsafe segment id')
@@ -340,11 +412,16 @@ def import_precomputed_tts(ctx):
             allowed.update((audio.name, receipt.name))
             if segment.get('file') != 'tts/' + name:
                 raise ValueError(f'nonportable or mismatched audio path: {sid}')
-            expected_segment = dict(authored)
-            expected_segment['tts_text'] = final_fish_text(
-                strip_slide_headings(authored['tts_text']), authored['display_text'],
-                language=expected['language'])
-            if {k:v for k,v in segment.items() if k not in ('file','raw_duration')} != expected_segment:
+            stripped = strip_slide_headings(authored['tts_text'])
+            allowed_tts = {
+                final_fish_text(stripped, authored['display_text'], language=supplied['language']),
+                final_fish_text(stripped, authored['display_text'], language=supplied['language'], legacy_compat=True),
+            }
+            if (
+                {k:v for k,v in segment.items() if k not in ('file','raw_duration','tts_text')}
+                != {k:v for k,v in authored.items() if k != 'tts_text'}
+                or segment.get('tts_text') not in allowed_tts
+            ):
                 raise ValueError(f'rendered narration differs: {sid}')
             if not audio.is_file() or not receipt.is_file() or audio.is_symlink() or receipt.is_symlink():
                 raise ValueError(f'missing or unsafe audio/receipt: {sid}')
@@ -353,7 +430,12 @@ def import_precomputed_tts(ctx):
                 raise ValueError(f'invalid Fish receipt identity: {sid}')
             if cached.get('sha256') != digest(audio):
                 raise ValueError(f'audio SHA256 mismatch: {sid}')
-            duration = ffprobe_duration(audio)
+            staged.append((sid, name, segment, audio, receipt, cached))
+        if {p.name for p in source.iterdir()} != allowed:
+            raise ValueError('unexpected or incomplete TTS bundle contents')
+        with ThreadPoolExecutor(max_workers=min(4, max(1, len(staged)))) as pool:
+            durations = list(pool.map(ffprobe_duration, [item[3] for item in staged]))
+        for (sid, name, segment, audio, receipt, cached), duration in zip(staged, durations):
             for declared in (cached['duration'], segment['raw_duration']):
                 if not isinstance(declared, (int, float)) or isinstance(declared, bool) or not math.isfinite(declared) or abs(duration - declared) > 0.02:
                     raise ValueError(f'audio duration mismatch: {sid}')
@@ -362,8 +444,6 @@ def import_precomputed_tts(ctx):
             copied.extend(((audio, dest/audio.name, cached['sha256']),
                            (receipt, dest/receipt.name, digest(receipt))))
             result.append({**segment, 'file': str((dest/name).resolve()), 'raw_duration':duration})
-        if {p.name for p in source.iterdir()} != allowed:
-            raise ValueError('unexpected or incomplete TTS bundle contents')
         dest.mkdir(parents=True, exist_ok=True)
         # Do not overwrite conflicting data left by another Stage 4 attempt.
         for original, target, sha in copied:
@@ -407,7 +487,9 @@ def execute_stage(number, ctx):
         imported = import_precomputed_tts(ctx)
         if imported is not None:
             return imported
-        script(root, 'fish_tts.py', job/'manifest.json', '--out', job/'tts', '--resume', timeout=7200)
+        from .concurrency import fish_slot
+        with fish_slot(root):
+            script(root, 'fish_tts.py', job/'manifest.json', '--out', job/'tts', '--resume', timeout=7200)
         target = job / 'tts/rendered_segments.json'
         return [target, *[Path(s['file']) for s in read_json(target)['segments']]]
     if number == 5:

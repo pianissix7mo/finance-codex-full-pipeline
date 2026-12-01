@@ -68,11 +68,26 @@ def caption_visible(caption, frame, chunks):
     return chunks[-1]
 
 
+def _has_animated_active_item(board):
+    active_ids = board.get("activeIds") or []
+    if not active_ids or board.get("pageEntry") is True:
+        return False
+    left = board.get("left")
+    right = board.get("right")
+    if left is None and right is None:
+        return True
+    active_set = set(active_ids)
+    items = [*(left or ()), *(right or ())]
+    if not items:
+        return True
+    return any(item.get("id") in active_set and item.get("kind") != "svg" for item in items)
+
+
 def changing_frames(props):
     """Return every frame where the browser-painted image can change.
 
     Style 4 v2 has no burned-in captions. Only scene changes,
-    ten-frame formula reveals and the 15-second intro countdown can change
+    ten-frame formula reveals and the intro countdown can change
     pixels. Ignore any obsolete caption data in cached props.
     """
     if props.get("mathMode") != "math_board_v2" or props.get("visualTheme") != "style4":
@@ -99,7 +114,7 @@ def changing_frames(props):
         scene = scenes[scene_index]
         board = scene["mathBoard"]
         local = frame - scene["startFrame"]
-        if board.get("activeIds"):
+        if _has_animated_active_item(board):
             reveal = int(board.get("revealFrame", 0))
             # ActionPlayer.interpolate clamps before reveal and after frame 10.
             motion = max(0, min(10, local - reveal))
@@ -107,8 +122,9 @@ def changing_frames(props):
             motion = -1
         countdown = None
         if board.get("page") == 0 and board.get("readingCountdownSeconds"):
-            countdown_start = (15 - board["readingCountdownSeconds"]) * FPS
-            if countdown_start <= local < 15 * FPS:
+            reading_seconds = max(1, int(board.get("readingDurationSeconds") or 15))
+            countdown_start = max(0, (reading_seconds - board["readingCountdownSeconds"]) * FPS)
+            if countdown_start <= local < reading_seconds * FPS:
                 countdown = board["readingCountdownSeconds"] - (local - countdown_start) // FPS
         signature = (scene_index, motion, countdown)
         if signature != prev:
@@ -149,7 +165,98 @@ def _concat_manifest(path, paths, frames, total):
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def _encode_ffmpeg(ctx, concat_file, props, dest, use_gpu):
+def _emit_render_progress(percent, frames, total):
+    print("REMOTION_RENDER_PROGRESS " + json.dumps({
+        "percent": int(percent), "frames": int(frames), "total": int(total),
+    }), flush=True)
+
+
+def _run_ffmpeg_with_progress(command, cwd, total_frames, start_pct, end_pct, timeout=3600):
+    """Run FFmpeg with -progress pipe:1 to drive live Studio progress bars without hanging."""
+    progress_cmd = [command[0], "-progress", "pipe:1", "-nostats", *command[1:]]
+    creationflags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+    proc = subprocess.Popen(
+        progress_cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        text=True, encoding="utf-8", errors="replace", bufsize=1,
+        creationflags=creationflags,
+    )
+    stderr_chunks = []
+
+    def drain_stderr():
+        try:
+            for chunk in iter(lambda: proc.stderr.read(4096), ""):
+                stderr_chunks.append(chunk)
+        except OSError:
+            pass
+
+    import threading
+    reader = threading.Thread(target=drain_stderr, daemon=True)
+    reader.start()
+    last_pct = start_pct
+    deadline = time.monotonic() + timeout
+    try:
+        for line in proc.stdout:
+            if time.monotonic() > deadline:
+                proc.kill()
+                raise subprocess.TimeoutExpired(progress_cmd, timeout)
+            if line.startswith("frame="):
+                raw = line.split("=", 1)[1].strip()
+                if raw.isdigit() and total_frames > 0:
+                    encoded = min(total_frames, int(raw))
+                    pct = min(end_pct, start_pct + int((end_pct - start_pct) * encoded / total_frames))
+                    if pct > last_pct:
+                        last_pct = pct
+                        _emit_render_progress(pct, encoded, total_frames)
+        remaining = max(1.0, deadline - time.monotonic())
+        code = proc.wait(timeout=remaining)
+    except BaseException:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        raise
+    finally:
+        reader.join(timeout=5)
+        for stream in (proc.stdout, proc.stderr):
+            if stream and not stream.closed:
+                stream.close()
+    stderr = "".join(stderr_chunks)
+    return code, stderr
+
+
+def _verify_muxed_streams(dest, expected_frames, expected_duration):
+    """Verify exact frame count and audio/video stream durations after FFmpeg composition."""
+    ffprobe = shutil.which("ffprobe")
+    if not ffprobe:
+        raise RuntimeError("FFprobe not found for hybrid output verification")
+    verified = subprocess.run(
+        [ffprobe, "-v", "error", "-show_entries",
+         "stream=codec_type,nb_frames,duration", "-of", "json", str(dest)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        timeout=60, creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+    )
+    if verified.returncode:
+        raise RuntimeError("FFprobe could not verify hybrid output: " + verified.stderr[-1000:])
+    try:
+        streams = json.loads(verified.stdout)["streams"]
+        video = next(s for s in streams if s.get("codec_type") == "video")
+        narration = next(s for s in streams if s.get("codec_type") == "audio")
+        frame_count = int(video["nb_frames"])
+        video_seconds = float(video["duration"])
+        audio_seconds = float(narration["duration"])
+    except (ValueError, KeyError, StopIteration, TypeError) as exc:
+        raise RuntimeError("Invalid hybrid output stream metadata") from exc
+    if (frame_count != expected_frames or
+            abs(video_seconds - expected_duration) > 0.10 or
+            abs(audio_seconds - expected_duration) > 0.15):
+        raise RuntimeError(
+            "Hybrid output truncated: "
+            f"frames={frame_count}/{expected_frames}, "
+            f"video={video_seconds:.3f}s, audio={audio_seconds:.3f}s, "
+            f"expected={expected_duration:.3f}s"
+        )
+
+
+def _encode_ffmpeg(ctx, concat_file, props, dest, use_gpu, *, progress_range=None):
     audio_name = props.get("audio")
     if not isinstance(audio_name, str) or not audio_name:
         raise ValueError("No processed narration audio")
@@ -177,51 +284,61 @@ def _encode_ffmpeg(ctx, concat_file, props, dest, use_gpu):
                 "-pix_fmt", "yuv420p", "-vf", "format=yuv420p",
                 "-af", "aresample=async=1:first_pts=0,apad,atrim=duration=%.9f" % duration]
     if use_gpu:
-        command += ["-c:v", "h264_nvenc", "-b:v", "16M"]
+        command += ["-c:v", "h264_nvenc", "-rc", "vbr", "-cq", "20", "-b:v", "0", "-maxrate", "16M", "-preset", "p4"]
     else:
         command += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "19"]
     command += ["-c:a", "aac", "-b:a", "192k",
                 "-movflags", "+faststart", str(dest)]
-    done = subprocess.run(command, cwd=root, capture_output=True,
-                          text=True, encoding="utf-8", errors="replace", timeout=3600)
-    if done.returncode:
-        raise RuntimeError("FFmpeg hybrid encoding failed: " + done.stderr[-2500:])
+    if progress_range is not None:
+        code, stderr = _run_ffmpeg_with_progress(
+            command, root, props["durationInFrames"], progress_range[0], progress_range[1], timeout=3600
+        )
+    else:
+        done = subprocess.run(
+            command, cwd=root, capture_output=True, text=True, encoding="utf-8",
+            errors="replace", timeout=3600,
+            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+        )
+        code, stderr = done.returncode, done.stderr
+    if code:
+        raise RuntimeError("FFmpeg hybrid encoding failed: " + stderr[-2500:])
     if not dest.is_file() or dest.stat().st_size < 2048:
         raise RuntimeError("FFmpeg hybrid video is empty")
-    # The concat demuxer needs its final sentinel picture to hold the last
-    # frame. An output -t at exactly the target time can discard that sentinel,
-    # silently truncating video/audio long before -frames:v is reached.
-    # Audio is independently bounded by atrim; verify both streams here.
-    ffprobe = shutil.which("ffprobe")
-    if not ffprobe:
-        raise RuntimeError("FFprobe not found for hybrid output verification")
-    verified = subprocess.run(
-        [ffprobe, "-v", "error", "-show_entries",
-         "stream=codec_type,nb_frames,duration", "-of", "json", str(dest)],
-        capture_output=True, text=True, encoding="utf-8", errors="replace",
-        timeout=60,
-    )
-    if verified.returncode:
-        raise RuntimeError("FFprobe could not verify hybrid output: " + verified.stderr[-1000:])
-    try:
-        streams = json.loads(verified.stdout)["streams"]
-        video = next(s for s in streams if s.get("codec_type") == "video")
-        narration = next(s for s in streams if s.get("codec_type") == "audio")
-        frame_count = int(video["nb_frames"])
-        video_seconds = float(video["duration"])
-        audio_seconds = float(narration["duration"])
-    except (ValueError, KeyError, StopIteration, TypeError) as exc:
-        raise RuntimeError("Invalid hybrid output stream metadata") from exc
-    if (frame_count != props["durationInFrames"] or
-            abs(video_seconds - duration) > 0.10 or
-            abs(audio_seconds - duration) > 0.15):
-        raise RuntimeError(
-            "Hybrid output truncated: "
-            f"frames={frame_count}/{props['durationInFrames']}, "
-            f"video={video_seconds:.3f}s, audio={audio_seconds:.3f}s, "
-            f"expected={duration:.3f}s"
-        )
-    return done.stderr
+    _verify_muxed_streams(dest, props["durationInFrames"], duration)
+    return stderr
+
+
+def _render_batched_frames(run_remotion, cli, props_file, folder, frames, browser_args, concurrency, total, *, end_pct=60):
+    """Render selected Remotion frames in CLI-safe chunks with live progress updates."""
+    frame_pattern = re.compile(r"\bRendered\s+(\d+)\s*/\s*(\d+)\b")
+    chunk_size = 400
+    logs = []
+    completed_before = 0
+    last_pct = -1
+    for start in range(0, len(frames), chunk_size):
+        batch = frames[start:start + chunk_size]
+        cmd = [cli, "render", "src/index.ts", "FinanceVideo", folder,
+               "--props", str(props_file), "--frames=" + ",".join(map(str, batch)),
+               "--sequence", "--image-format=png",
+               "--image-sequence-pattern=frame_[frame].[ext]",
+               "--concurrency=" + str(int(concurrency)), "--log=verbose", *browser_args]
+        if os.getenv("FINANCE_GPU_GL") == "angle":
+            cmd.append("--gl=angle")
+
+        def on_line(line, base=completed_before):
+            nonlocal last_pct
+            match = frame_pattern.search(line)
+            if not match:
+                return
+            rendered = base + int(match.group(1))
+            pct = min(end_pct, int(end_pct * rendered / max(1, len(frames))))
+            if pct > last_pct:
+                last_pct = pct
+                _emit_render_progress(pct, min(total, int(total * pct / 100)), total)
+
+        logs.append(run_remotion(cmd, timeout=7200, on_line=on_line))
+        completed_before += len(batch)
+    return "\n".join(logs)
 
 
 def render_hybrid_math(ctx, cli, props_file, output, browser_args, concurrency):
@@ -236,9 +353,7 @@ def render_hybrid_math(ctx, cli, props_file, output, browser_args, concurrency):
     props = read_json(props_file)
     frames = changing_frames(props)
     total = props["durationInFrames"]
-    if len(frames) >= math.ceil(total * 0.75) or len(frames) > 1800:
-        # Also stay well below the Windows CreateProcess command-line limit:
-        # --frames=... contains every selected timestamp.
+    if len(frames) >= math.ceil(total * 0.75):
         raise ValueError("Too many changing frames for hybrid rendering")
     folder = Path(ctx["job"]) / "math-hybrid-frames"
     if folder.exists():
@@ -252,26 +367,22 @@ def render_hybrid_math(ctx, cli, props_file, output, browser_args, concurrency):
             "selected": len(frames), "total": total,
             "skipped_browser_frames": total - len(frames),
         }), flush=True)
-        cmd = [cli, "render", "src/index.ts", "FinanceVideo", folder,
-               "--props", props_file, "--frames=" + ",".join(map(str, frames)),
-               "--sequence", "--image-format=png",
-               "--image-sequence-pattern=frame_[frame].[ext]",
-               "--concurrency=" + str(int(concurrency)), *browser_args]
-        if os.getenv("FINANCE_GPU_GL") == "angle":
-            cmd.append("--gl=angle")
         # Remotion renders no encoded audio/video at this stage: only screenshots.
         with Monitor() as monitor:
-            log = _run_remotion(cmd, ctx["root"], timeout=7200)
+            log = _render_batched_frames(
+                lambda cmd, **kw: _run_remotion(cmd, ctx["root"], **kw),
+                cli, props_file, folder, frames, browser_args, concurrency, total, end_pct=65,
+            )
             paths = _frame_map(folder, frames)
             _concat_manifest(concat_file, paths, frames, total)
             try:
-                encode_log = _encode_ffmpeg(ctx, concat_file, props, output, use_gpu)
-            except RuntimeError as exc:
+                encode_log = _encode_ffmpeg(ctx, concat_file, props, output, use_gpu, progress_range=(65, 99))
+            except RuntimeError:
                 if not use_gpu:
                     raise
                 print("MATH_HYBRID_GPU_FALLBACK CPU encoding", flush=True)
                 output.unlink(missing_ok=True)
-                encode_log = _encode_ffmpeg(ctx, concat_file, props, output, False)
+                encode_log = _encode_ffmpeg(ctx, concat_file, props, output, False, progress_range=(65, 99))
                 use_gpu = False
         report = monitor.report()
         report.update({
@@ -287,9 +398,7 @@ def render_hybrid_math(ctx, cli, props_file, output, browser_args, concurrency):
             "Hybrid screenshot render:\n" + log[-16000:] +
             "\nFFmpeg:\n" + encode_log[-16000:], encoding="utf-8")
         print("GPU_RENDER_STATUS " + report["status"], flush=True)
-        print("REMOTION_RENDER_PROGRESS " + json.dumps({
-            "percent": 100, "frames": total, "total": total,
-        }), flush=True)
+        _emit_render_progress(100, total, total)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
         concat_file.unlink(missing_ok=True)

@@ -255,12 +255,13 @@ def script(root, name, *args, timeout=120, env=None):
 
 def image_info(path):
     try:
-        from PIL import Image
+        from PIL import Image, ImageOps
         with Image.open(path) as image:
-            width, height = image.size
             if image.format not in {'PNG', 'JPEG', 'WEBP'}:
                 raise ValueError('Unsupported image format')
-            image.verify()
+            width, height = ImageOps.exif_transpose(image).size
+        with Image.open(path) as check:
+            check.verify()
         return width, height
     except (ImportError, OSError, ValueError) as exc:
         raise Blocked('IMAGE_UNREADABLE', 'Need a readable PNG/JPEG/WebP and Pillow', path=str(path)) from exc

@@ -127,12 +127,20 @@ class TaskQueue:
                         try:
                             config=json.loads(path.read_text(encoding='utf-8'))
                             reason = config.get('result', {}).get('reason', '')
-                            if reason in ('MATH_BOARD_OVERFLOW', 'MATH_TITLE_OVERFLOW',
-                                          'MATH_SVG_OVERFLOW', 'MATH_PREFLIGHT_FAILED'):
-                                raise ValueError('确定性板书错误；保留检查点，禁止自动重做：' + reason)
+                            if (
+                                reason in (
+                                    'MATH_BOARD_OVERFLOW', 'MATH_TITLE_OVERFLOW',
+                                    'MATH_SVG_OVERFLOW', 'MATH_PREFLIGHT_FAILED',
+                                    'PRECOMPUTED_TTS_INVALID', 'MANIFEST_INVALID',
+                                    'OUTPUT_DRIVE_UNAVAILABLE', 'OUTPUT_DISK_FULL',
+                                    'OUTPUT_NOT_WRITABLE',
+                                )
+                                or reason.startswith(('SLIDESHOW_', 'MATH_'))
+                            ):
+                                raise ValueError('确定性输入/配置错误；保留检查点，禁止自动重做：' + reason)
                             checkpoint = Path(config['state']) if config.get('state') else None
                             stages = json.loads(checkpoint.read_text(encoding='utf-8')).get('stages', {}) if checkpoint and checkpoint.is_file() else {}
-                            resume_only = all(stages.get(str(n), {}).get('status') == 'completed' for n in (4, 5, 6, 7))
+                            resume_only = stages.get('4', {}).get('status') == 'completed'
                             if resume_only:
                                 if stages.get('11'):
                                     raise ValueError('上传阶段已启动；保留检查点，需人工核对。')

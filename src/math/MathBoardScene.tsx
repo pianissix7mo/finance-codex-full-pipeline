@@ -24,7 +24,7 @@ export const MathBoardScene: React.FC<{
   const diagramRef = React.useRef<HTMLDivElement>(null);
   const reading = board.page === 0;
   const graphVisible = !reading && board.hasGraph;
-  const titleHeight = Math.max(120, Math.min(170, layout.title_height || 150));
+  const titleHeight = Math.max(110, Math.min(260, layout.title_height || 150));
   // Every math block must fit above y=1000; the remaining 80px stays free.
   const mainHeight = MATH_CONTENT_BOTTOM_Y - titleHeight;
   const availableWidth = W - 2 * MARGIN;
@@ -33,12 +33,14 @@ export const MathBoardScene: React.FC<{
   // One focused diagram at a time: stacking tall SVG canvases caused clipped content.
   // Older diagrams remain visible during their earlier narration beats.
   const focusedDiagram = graphVisible ? board.right[board.right.length - 1] : undefined;
+  const readingDurationSeconds = Math.max(1, board.readingDurationSeconds ?? 15);
+  const readingFrames = readingDurationSeconds * 30;
   const countdownSeconds = board.readingCountdownSeconds ?? 0;
-  const countdownStart = (15 - countdownSeconds) * 30;
+  const countdownStart = Math.max(0, (readingDurationSeconds - countdownSeconds) * 30);
   const countdown = reading && countdownSeconds > 0 &&
-    frame >= countdownStart && frame < 450
+    frame >= countdownStart && frame < readingFrames
     ? countdownSeconds - Math.floor((frame - countdownStart) / 30) : null;
-  const readingProgress = Math.max(0, Math.min(1, frame / 450));
+  const readingProgress = Math.max(0, Math.min(1, frame / readingFrames));
   const title = board.title || (reading ? 'Read the problem' : 'Mathematical reasoning');
   const titleFont = title.length > 95 ? 32 : title.length > 62 ? 39 : 47;
   const itemCount = board.left.length;

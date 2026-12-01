@@ -18,6 +18,29 @@ def app_payload():
     return Path(sys.executable).parent/'payload' if getattr(sys,'frozen',False) else Path(__file__).resolve().parents[1]
 
 
+def _prune_stale_runtimes(directory, keep_root):
+    """Remove unused older runtime snapshots without touching any active or resumable task."""
+    runtime_dir = Path(directory) / 'runtime'
+    if not runtime_dir.is_dir() or runtime_dir.is_symlink():
+        return
+    in_use = {Path(keep_root).resolve()}
+    tasks_dir = Path(directory) / 'tasks'
+    if tasks_dir.is_dir():
+        for task_file in tasks_dir.glob('*.json'):
+            try:
+                cfg = json.loads(task_file.read_text(encoding='utf-8'))
+            except (OSError, ValueError):
+                return
+            runtime = cfg.get('runtime')
+            if runtime:
+                in_use.add(Path(runtime).resolve())
+    for child in runtime_dir.iterdir():
+        if child.is_symlink() or (hasattr(child, 'is_junction') and child.is_junction()):
+            continue
+        if child.is_dir() and child.resolve() not in in_use:
+            shutil.rmtree(child, ignore_errors=True)
+
+
 def prepare_runtime(directory):
     source = app_payload()
     identity = inspect_bundle(source)
@@ -33,6 +56,7 @@ def prepare_runtime(directory):
             elif path.is_file(): shutil.copy2(path,temp/name)
         root.parent.mkdir(parents=True,exist_ok=True);os.replace(temp,root)
     inspect_bundle(root)
+    _prune_stale_runtimes(directory, root)
     return root
 
 
@@ -57,6 +81,11 @@ def environment(root, directory, config):
                EXPECTED_FINANCE_CHANNEL_ID=config['channel']['channel_id'],
                PYTHONPATH=str(root),PYTHONUTF8='1',PYTHONUNBUFFERED='1',
                PATH=os.pathsep.join(map(str,bins))+os.pathsep+env.get('PATH',''))
+    output_dir = str(config.get('output_dir') or '').strip()
+    if output_dir:
+        env['FINANCE_OUTPUT_DIR'] = output_dir
+    else:
+        env.pop('FINANCE_OUTPUT_DIR', None)
     return env
 
 
@@ -217,7 +246,7 @@ class Engine:
                 if self.process is process:self.process=None
         self.require_active()
         if process.returncode:raise ValueError(stdout.strip() or 'ZIP 验证失败')
-        data=json.loads(stdout.splitlines()[-1]);self.emit('title',data['title']);return data['input_dir']
+        data=json.loads(stdout.splitlines()[-1]);self.last_validation=data;self.emit('title',data['title']);return data['input_dir']
     def run(self,config=None,resume=None,on_render_confirmed=None):
         self.require_active()
         path=Path(resume) if resume else self.jobs/(uuid.uuid4().hex+'.json')
@@ -234,26 +263,41 @@ class Engine:
         self.save(path,config)
         env=environment(root,self.directory,config)
         input_dir = None
+        self.last_validation = {}
         if not (resume and config.get('state')):
             input_dir = self.validate(root,config,env)
         if not 1 <= int(config.get('concurrency',8)) <= min(8,os.cpu_count() or 1):
             raise ValueError('渲染并发超过本机可用 CPU 数量；请为新任务选择 Auto 或较低并发。')
         from .output import check_output_root
-        check_output_root()
+        check_output_root(base_override=config.get('output_dir'))
         # Validate channel before any paid Fish request, using exactly frozen credentials.
         token=json.loads(self.profiles.vault.get(config['channel']['secret']))
         from .accounts import verify_channel
         verify_channel(token,config['channel']['channel_id'])
         self.require_active()
-        credentials={'FISH_AUDIO_API_KEY':self.profiles.vault.get(config['fish']['secret']),
-                     'FISH_AUDIO_REFERENCE_ID':config['voice']['reference'],
-                     'YOUTUBE_FINANCE_TOKEN_JSON':json.dumps(token)}
-        command=[python_executable(),'-B',str(root/'scripts/run_pipeline.py'),'--execute','--runtime-credentials-stdin']
         saved_state = Path(config['state']) if config.get('state') else None
-        if resume and saved_state and saved_state.is_file():
+        resuming_state = bool(resume and saved_state and saved_state.is_file())
+        if not resuming_state and input_dir is None:
+            input_dir = self.validate(root,config,env)
+        credentials={'YOUTUBE_FINANCE_TOKEN_JSON':json.dumps(token)}
+        fish_cfg = config.get('fish')
+        voice_ref = (config.get('voice') or {}).get('reference')
+        if fish_cfg and fish_cfg.get('secret') and voice_ref:
+            credentials['FISH_AUDIO_API_KEY'] = self.profiles.vault.get(fish_cfg['secret'])
+            credentials['FISH_AUDIO_REFERENCE_ID'] = voice_ref
+        else:
+            stage4_done = False
+            if resuming_state:
+                try:
+                    stage4_done = json.loads(saved_state.read_text(encoding='utf-8')).get('stages', {}).get('4', {}).get('status') == 'completed'
+                except (OSError, ValueError):
+                    stage4_done = False
+            if not self.last_validation.get('precomputed_tts') and not stage4_done:
+                raise ValueError('此 ZIP 不含预生成 Fish 配音，请先配置并选择 Fish 配音配置（API + 声音）。')
+        command=[python_executable(),'-B',str(root/'scripts/run_pipeline.py'),'--execute','--runtime-credentials-stdin']
+        if resuming_state:
             command += ['--resume','--state',config['state']]
         else:
-            if input_dir is None: input_dir = self.validate(root,config,env)
             config.setdefault('run_id', 'desktop-'+path.stem)
             config['state'] = str(root/'work/jobs'/config['run_id']/'pipeline_state.json')
             command += ['--input-dir',input_dir,'--desktop-run-id',config['run_id']]
@@ -268,7 +312,7 @@ class Engine:
         try:
             with child_process_job(process):
                 self.process.stdin.write(json.dumps(credentials)+'\n');self.process.stdin.close()
-                secrets=[credentials['FISH_AUDIO_API_KEY'],* [str(token.get(k,'')) for k in ('token','refresh_token','client_secret')]]
+                secrets=[credentials.get('FISH_AUDIO_API_KEY',''),* [str(token.get(k,'')) for k in ('token','refresh_token','client_secret')]]
                 render_confirmed=False
                 for line in process.stdout:
                     for secret in secrets:

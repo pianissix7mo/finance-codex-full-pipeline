@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 import argparse
 from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
+from datetime import timezone
+from email.utils import parsedate_to_datetime
 import hashlib
 import json
 import math
@@ -8,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import threading
 import time
 
 import requests
@@ -20,6 +23,83 @@ MODEL = "s2.1-pro-free"
 FISH_SPEED = 1.0
 CONNECT_MAX_ATTEMPTS = 3
 DEFAULT_CONCURRENCY = 4
+
+_REAL_REQUESTS_POST = requests.post
+_THREAD_LOCAL = threading.local()
+
+
+def _post(url: str, **kwargs):
+    """Reuse per-thread HTTP keep-alive sessions while keeping requests.post patchable in tests."""
+    if requests.post is not _REAL_REQUESTS_POST:
+        return requests.post(url, **kwargs)
+    session = getattr(_THREAD_LOCAL, "session", None)
+    if session is None:
+        session = requests.Session()
+        _THREAD_LOCAL.session = session
+    return session.post(url, **kwargs)
+
+
+def _request_delay_seconds() -> float:
+    try:
+        value = float(os.getenv("FISH_TTS_REQUEST_DELAY", "0"))
+    except ValueError:
+        return 0.0
+    if not math.isfinite(value):
+        return 0.0
+    return max(0.0, min(60.0, value))
+
+
+class _BatchAborted(RuntimeError):
+    """Internal signal to stop waiting workers after another worker fails fatally."""
+
+
+class _RequestCoordinator:
+    """Coordinate request pacing, 429 cooldowns and fail-fast aborts across worker threads."""
+
+    def __init__(self, delay_seconds: float = 0.0):
+        self.delay_seconds = max(0.0, float(delay_seconds))
+        self._lock = threading.Lock()
+        self._next_slot = 0.0
+        self._cooldown_until = 0.0
+        self._abort = threading.Event()
+
+    def abort(self) -> None:
+        self._abort.set()
+
+    def sleep(self, seconds: float) -> None:
+        if seconds <= 0:
+            if self._abort.is_set():
+                raise _BatchAborted("Fish batch already stopped")
+            return
+        if self._abort.wait(seconds):
+            raise _BatchAborted("Fish batch already stopped")
+
+    def note_rate_limit(self, delay: float) -> None:
+        target = time.monotonic() + max(0.0, float(delay))
+        with self._lock:
+            if target > self._cooldown_until:
+                self._cooldown_until = target
+
+    def wait_slot(self) -> None:
+        while True:
+            if self._abort.is_set():
+                raise _BatchAborted("Fish batch already stopped")
+            with self._lock:
+                now = time.monotonic()
+                cooldown_wait = self._cooldown_until - now
+                if cooldown_wait > 0:
+                    wait_for = cooldown_wait
+                else:
+                    if self.delay_seconds > 0:
+                        scheduled = max(now, self._next_slot)
+                        self._next_slot = scheduled + self.delay_seconds
+                        wait_for = scheduled - now
+                    else:
+                        return
+            if wait_for <= 0:
+                return
+            self.sleep(wait_for)
+
 
 # Fish-only safeguard for natural Mandarin cardinal pronunciation. Convert only
 # a leading 二 before large cardinal units; do not touch compound values such as
@@ -99,7 +179,8 @@ def ffprobe_duration(path: Path) -> float:
     result = subprocess.run(
         ["ffprobe", "-v", "error", "-show_entries", "format=duration",
          "-of", "default=noprint_wrappers=1:nokey=1", str(path)],
-        check=True, text=True, capture_output=True,
+        check=True, text=True, capture_output=True, timeout=60,
+        creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
     )
     return float(result.stdout.strip())
 
@@ -112,7 +193,13 @@ def request_headers(api_key: str) -> dict:
     }
 
 
-def final_fish_text(text: str, display_text: str | None = None, *, language: str = 'zh') -> str:
+def final_fish_text(
+    text: str,
+    display_text: str | None = None,
+    *,
+    language: str = 'zh',
+    legacy_compat: bool = False,
+) -> str:
     """One final-boundary text for Fish requests, cache identity and traceability."""
     if _SLIDE_BRACKETED_PREFIX_RE.search(text) or _SLIDE_HEADING_LINE_RE.search(text):
         text = strip_slide_headings(text)
@@ -136,7 +223,7 @@ def final_fish_text(text: str, display_text: str | None = None, *, language: str
     if display_text is not None:
         display_text = TAG_RE.sub("", display_text)
         text = normalize_source_identifier_numbers(text, display_text)
-    text = normalize_mixed_tts_text(text)
+    text = normalize_mixed_tts_text(text, legacy_compat=legacy_compat)
     if display_text is not None:
         text = normalize_calendar_years(text, display_text)
     text = normalize_spoken_two(text)
@@ -158,13 +245,28 @@ def request_body(text: str, reference_id: str, *, display_text: str | None = Non
     }
 
 
-def synthesize(text: str, api_key: str, reference_id: str, *, retry_402: bool, display_text: str | None = None, language: str = 'zh') -> bytes:
+def synthesize(
+    text: str,
+    api_key: str,
+    reference_id: str,
+    *,
+    retry_402: bool,
+    display_text: str | None = None,
+    language: str = 'zh',
+    coordinator: _RequestCoordinator | None = None,
+) -> bytes:
     headers = request_headers(api_key)
     body = request_body(text, reference_id, display_text=display_text, language=language)
-    response = requests.post(API_URL, headers=headers, json=body, timeout=(30, 600))
+    if coordinator is not None:
+        coordinator.wait_slot()
+    else:
+        delay = _request_delay_seconds()
+        if delay:
+            time.sleep(delay)
+    response = _post(API_URL, headers=headers, json=body, timeout=(30, 600))
     if retry_402 and response.status_code == 402:
         time.sleep(1)
-        response = requests.post(API_URL, headers=headers, json=body, timeout=(30, 600))
+        response = _post(API_URL, headers=headers, json=body, timeout=(30, 600))
     if response.status_code == 402:
         raise requests.HTTPError("Fish Audio rejected model=s2.1-pro-free with HTTP 402", response=response)
     response.raise_for_status()
@@ -200,28 +302,117 @@ def write_segment(audio: bytes, target: Path, receipt: Path, identity: str) -> f
     return duration
 
 
-def generate_segment(item: dict, api_key: str, reference_id: str, *, language: str = 'zh') -> None:
-    """Retry only a proven pre-connect failure; preserve uncertain pending state."""
-    for attempt in range(1, CONNECT_MAX_ATTEMPTS + 1):
+def _parse_retry_after(header: str) -> float:
+    try:
+        return float(header)
+    except ValueError:
+        dt = parsedate_to_datetime(header)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.timestamp() - time.time()
+
+
+def generate_segment(
+    item: dict,
+    api_key: str,
+    reference_id: str,
+    *,
+    language: str = 'zh',
+    coordinator: _RequestCoordinator | None = None,
+) -> None:
+    """Bound retries; retain pending state when a request's outcome is unknown."""
+    network_retries = 0
+    rate_retries = 0
+    connect_retries = 0
+    # One shared ceiling prevents mixed failures from causing retry storms.
+    max_attempts = CONNECT_MAX_ATTEMPTS
+    retry_402 = os.getenv("FISH_TTS_NO_402_RETRY") != "1"
+    retry_interrupted = os.getenv("FISH_TTS_RETRY_INTERRUPTED") == "1"
+
+    def pause(seconds: float) -> None:
+        if coordinator is not None:
+            coordinator.sleep(seconds)
+        else:
+            time.sleep(seconds)
+
+    for attempt in range(1, max_attempts + 1):
+        if coordinator is not None:
+            coordinator.sleep(0)
         item["pending"].write_text(item["identity"])
         try:
-            audio = synthesize(item["tts_text"], api_key, reference_id, retry_402=True,
-                               display_text=item["display_text"], language=language)
+            synth_kwargs = {
+                "retry_402": retry_402,
+                "display_text": item["display_text"],
+                "language": language,
+            }
+            if coordinator is not None:
+                synth_kwargs["coordinator"] = coordinator
+            audio = synthesize(item["tts_text"], api_key, reference_id, **synth_kwargs)
             item["duration"] = write_segment(audio, item["target"], item["receipt"], item["identity"])
             item["status"] = "generated"
             item["pending"].unlink(missing_ok=True)
             return
         except requests.ConnectTimeout:
             item["pending"].unlink(missing_ok=True)
-            if attempt == CONNECT_MAX_ATTEMPTS:
+            connect_retries += 1
+            if attempt == max_attempts:
                 raise
-            time.sleep(attempt)
+            delay = 10 * connect_retries
+            seg_label = item.get("segment_id") or Path(str(item.get("target", "segment"))).name
+            print(f"Fish connection timeout: {seg_label}; retry in {delay}s ({attempt}/{max_attempts - 1})", flush=True)
+            pause(delay)
         except requests.HTTPError as exc:
+            code = exc.response.status_code if exc.response is not None else None
             # A proxy failure, 408 or 5xx can hide an accepted/charged request.
             # Only explicit client rejections prove that generation was refused.
-            if exc.response is not None and exc.response.status_code in {400, 401, 402, 403, 404, 405, 422, 429}:
+            if code in {400, 401, 402, 403, 404, 405, 422, 429}:
                 item["pending"].unlink(missing_ok=True)
-            raise
+            if code != 429 or attempt == max_attempts or rate_retries >= 1:
+                raise
+            rate_retries += 1
+            delay = 120.0
+            # Respect numeric/HTTP-date Retry-After; stop rather than ignore a long cooldown.
+            header = exc.response.headers.get("Retry-After", "")
+            if header:
+                try:
+                    retry_after = _parse_retry_after(header)
+                except (ValueError, TypeError, OverflowError):
+                    raise exc
+                if not math.isfinite(retry_after) or retry_after > 900:
+                    raise
+                delay = max(delay, retry_after)
+            if coordinator is not None:
+                coordinator.note_rate_limit(delay)
+            seg_label = item.get("segment_id") or Path(str(item.get("target", "segment"))).name
+            print(f"Fish HTTP 429: {seg_label}; retry in {delay:.0f}s", flush=True)
+            pause(delay)
+        except requests.exceptions.ChunkedEncodingError:
+            # The provider may already have generated/charged this segment.
+            # Bounded retry; never erase the uncertain pending marker.
+            if attempt == max_attempts or network_retries >= 2:
+                raise
+            network_retries += 1
+            delay = 30 * network_retries
+            seg_label = item.get("segment_id") or Path(str(item.get("target", "segment"))).name
+            print(f"Fish response interrupted: {seg_label}; retry in {delay}s (possible duplicate usage)", flush=True)
+            pause(delay)
+        except (requests.exceptions.ReadTimeout, requests.exceptions.ConnectionError) as exc:
+            if (
+                not retry_interrupted
+                or isinstance(exc, (requests.exceptions.ProxyError, requests.exceptions.SSLError))
+                or attempt == max_attempts
+                or network_retries >= 2
+            ):
+                raise
+            network_retries += 1
+            delay = 30 * network_retries
+            seg_label = item.get("segment_id") or Path(str(item.get("target", "segment"))).name
+            print(
+                f"Fish connection interrupted ({type(exc).__name__}): {seg_label}; "
+                f"retry in {delay}s (possible duplicate usage)",
+                flush=True,
+            )
+            pause(delay)
 
 
 def main() -> int:
@@ -267,15 +458,18 @@ def main() -> int:
         cached = json.loads(receipt.read_text()) if args.resume and receipt.is_file() else None
         if cached and target.is_file() and cached.get("identity") == identity:
             if cached.get("sha256") != hashlib.sha256(target.read_bytes()).hexdigest():
-                raise RuntimeError("Cached Fish segment changed; refusing automatic regeneration")
+                raise RuntimeError(f"Cached Fish segment changed ({target}); refusing automatic regeneration")
             duration = ffprobe_duration(target)
             if not math.isfinite(duration) or duration <= 0:
-                raise RuntimeError("Cached Fish audio has no valid duration; reconcile before retry")
+                raise RuntimeError(f"Cached Fish audio has no valid duration ({target}); reconcile before retry")
             pending.unlink(missing_ok=True)
             status = "cached"
         else:
-            if pending.exists() or receipt.exists() or target.exists():
-                raise RuntimeError("Fish segment already exists or request outcome is uncertain; reconcile before retry")
+            existing = next((p for p in (pending, receipt, target) if p.exists()), None)
+            if existing is not None:
+                raise RuntimeError(
+                    f"Fish segment already exists or request outcome is uncertain ({existing}); reconcile before retry"
+                )
             duration = None
             status = "fresh"
         planned.append({
@@ -293,10 +487,11 @@ def main() -> int:
         })
 
     fresh = [item for item in planned if item["status"] == "fresh"]
+    coordinator = _RequestCoordinator(_request_delay_seconds())
 
     def generate(item):
         started = time.monotonic()
-        generate_segment(item, api_key, reference_id, language=language)
+        generate_segment(item, api_key, reference_id, language=language, coordinator=coordinator)
         print(
             f"Fish segment complete: {item['segment_id']} elapsed={time.monotonic() - started:.2f}s",
             flush=True,
@@ -319,10 +514,13 @@ def main() -> int:
                 for future in done:
                     try:
                         future.result()
+                    except _BatchAborted:
+                        pass
                     except Exception as exc:
                         errors.append(exc)
                 if errors:
-                    # Let already active requests settle; do not start more paid segments.
+                    # Wake sleeping workers immediately and stop starting new segments.
+                    coordinator.abort()
                     for future in pending:
                         future.cancel()
                     break

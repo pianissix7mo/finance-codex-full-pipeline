@@ -306,6 +306,7 @@ def prepare_math_script_remotion(ctx, *, preflight=False):
                 "revealFrame": 0, "hasGraph": False,
                 "readingPrompt": "Pause if you'd like to try it.",
                 "readingCountdownSeconds": 5 if intro["duration_seconds"] == 15 else 0,
+                "readingDurationSeconds": int(intro["duration_seconds"]),
             },
         }
         if not narrated_intro:
@@ -549,14 +550,16 @@ def preflight_math_layout(ctx):
         shutil.rmtree(folder)
     folder.mkdir()
     try:
-        frames = sorted({s['startFrame'] + offset for s in props['scenes']
-                         for offset in (0, min(10, s['durationInFrames'] - 1))})
+        # MathBoardScene overflow checks depend only on board state, not opacity animation.
+        frames = sorted({s['startFrame'] + min(10, max(0, s['durationInFrames'] - 1)) for s in props['scenes']})
+        preflight_concurrency = min(4, max(1, (os.cpu_count() or 2) // 2))
         for start in range(0, len(frames), 200):
             batch = frames[start:start + 200]
             command = [cli, 'render', 'src/index.ts', 'FinanceVideo', folder,
                        '--props', props_file, '--frames=' + ','.join(map(str, batch)),
                        '--sequence', '--image-format=png',
-                       '--image-sequence-pattern=frame_[frame].[ext]', '--concurrency=1',
+                       '--image-sequence-pattern=frame_[frame].[ext]',
+                       f'--concurrency={preflight_concurrency}',
                        *browser_args]
             try:
                 _run_remotion(command, ctx['root'], timeout=1800)
@@ -574,8 +577,11 @@ def preflight_math_layout(ctx):
 
 
 def _run_remotion(cmd, root, timeout, on_line=None):
-    if os.name == 'nt' and os.getenv('FINANCE_DESKTOP') == '1':
-        cmd = [__import__('shutil').which('node'), Path(root)/'node_modules/@remotion/cli/remotion-cli.js', *cmd[1:]]
+    if os.name == 'nt' and Path(str(cmd[0])).name.lower() in {'remotion', 'remotion.cmd'}:
+        node = shutil.which('node')
+        cli_js = Path(root) / 'node_modules/@remotion/cli/remotion-cli.js'
+        if node and cli_js.is_file():
+            cmd = [node, cli_js, *cmd[1:]]
     def invoke(extra_env=None):
         args = [str(x) for x in cmd]
         if '--props' in args:

@@ -164,7 +164,7 @@ class SpeedScheduleTests(unittest.TestCase):
             with self.subTest(start=start,end=end),self.assertRaises(ValueError):
                 evenly_spaced_publish_times(start,end,2,now=now)
         late_today=datetime(2027,1,2,2,0,tzinfo=timezone.utc)
-        with self.assertRaisesRegex(ValueError,'晚上20:00已过'):
+        with self.assertRaisesRegex(ValueError,'20:00 已过'):
             evenly_spaced_publish_times('2027-01-01','2027-01-02',2,now=late_today)
     def test_bulk_schedule_single_video_and_leap_day_limit(self):
         now=datetime(2028,3,1,3,0,tzinfo=timezone.utc)
@@ -200,7 +200,11 @@ class RecoveryAndGpuTests(unittest.TestCase):
             self.assertIn('--hardware-acceleration=required',calls[0]);self.assertIn('--hardware-acceleration=disable',calls[1]);self.assertEqual(read_json(root/'render-diagnostics.json')['render_concurrency'],8)
     def test_pending_processing_keeps_media_and_then_confirms_without_reupload(self):
         with tempfile.TemporaryDirectory() as temp:
-            root=Path(temp);source=fixture(root/'input');job=root/'work/jobs/test';calls=[]
+            root=Path(temp);source=root/'input';source.mkdir();job=root/'work/jobs/test';calls=[]
+            (source/'original_narration.txt').write_text('中文测试标题\n\nSlide 1｜测试主题\n第一段测试正文。',encoding='utf-8')
+            Image.new('RGB',(1920,1080),(30,50,70)).save(source/'slide1.png')
+            Image.new('RGB',(1920,1080)).save(source/'thumbnail.png')
+            write_json(source/'metadata.json',{'long':{'title':'中文测试标题','description':'离线测试说明'}})
             args=argparse.Namespace(resume=False,state=None,desktop_run_id='test',input_dir=str(source),publish_at=None)
             def step(number,ctx):
                 calls.append(number)
@@ -211,9 +215,11 @@ class RecoveryAndGpuTests(unittest.TestCase):
                 return [target]
             with patch.object(run_pipeline,'ROOT',root),patch.object(run_pipeline,'execute_stage',side_effect=step),patch.object(run_pipeline,'require_processing_complete',side_effect=[Blocked('PROCESSING_PENDING','waiting'),{'ok':True}]):
                 # Validator script lives in the actual source checkout.
-                from pipeline import contract
-                real=contract.script
-                with patch.object(contract,'script',side_effect=lambda _root,*a,**k:real(ROOT,*a,**k)):
+                from pipeline import contract, slideshow
+                real_contract=contract.script
+                real_slideshow=slideshow.script
+                with (patch.object(contract,'script',side_effect=lambda _root,*a,**k:real_contract(ROOT,*a,**k)),
+                      patch.object(slideshow,'script',side_effect=lambda _root,*a,**k:real_slideshow(ROOT,*a,**k))):
                     with self.assertRaises(Blocked):run_pipeline.execute(args)
                 self.assertTrue((job/'pipeline_state.json').exists());self.assertFalse(read_json(job/'pipeline_state.json').get('completed',False))
                 args.resume=True;args.state=str(job/'pipeline_state.json');self.assertEqual(run_pipeline.execute(args),0)

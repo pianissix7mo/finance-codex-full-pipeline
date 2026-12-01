@@ -14,6 +14,9 @@ def forbidden_network(*args, **kwargs):
 
 def main():
     root = Path(__file__).resolve().parents[1]
+    for entry in (str(root / 'scripts'), str(root)):
+        if entry not in sys.path:
+            sys.path.insert(0, entry)
     with ExitStack() as stack:
         for target in ('connect', 'connect_ex'):
             stack.enter_context(patch.object(socket.socket, target, forbidden_network))

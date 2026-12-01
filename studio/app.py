@@ -78,6 +78,11 @@ class App:
         self.gpu_mode['values']=['Auto','GPU Preferred','CPU Only'];self.gpu_mode.set('Auto')
         self.concurrency=self.selector(slots[1],3,'渲染并发')
         self.concurrency['values']=['Auto','4','6','8'];self.concurrency.set('Auto')
+        saved_output_dir=str(self.profiles.data['last'].get('output_dir') or '').strip() or r'E:\FinanceVideo'
+        self.output_dir=tk.StringVar(value=saved_output_dir)
+        ttk.Label(slots[2],text='本地 MP4 输出目录',style='Panel.TLabel').grid(row=3,column=0,columnspan=2,sticky='w',pady=(px(8),px(4)))
+        ttk.Entry(slots[2],textvariable=self.output_dir,width=14).grid(row=4,column=0,sticky='ew')
+        ttk.Button(slots[2],text='浏览',command=self.choose_output_dir).grid(row=4,column=1,padx=(px(8),0))
         today=datetime.now(ZoneInfo('America/Toronto')).date()
         self.bulk_start=tk.StringVar(value=(today+timedelta(days=1)).isoformat())
         self.bulk_end=tk.StringVar(value=(today+timedelta(days=30)).isoformat())
@@ -329,12 +334,17 @@ class App:
                     index=next((i for i,x in enumerate(items) if x['id']==last.get(kind)),min(max(old,0),len(items)-1))
                 box.current(index)
                 if kind=='channels':self._selected_channel_id=items[index]['id']
-            elif kind=='channels':
-                self._selected_channel_id=None
+            else:
+                if kind=='channels':self._selected_channel_id=None
                 box.set('')
 
         if not self.busy:
             self.gpu_mode.set(last.get('gpu',self.gpu_mode.get()))
+    def choose_output_dir(self):
+        if self.busy:return
+        chosen=filedialog.askdirectory(title='选择本地 MP4 输出目录',parent=self.root)
+        if chosen:
+            self.output_dir.set(chosen)
     def refresh_queue(self):
         # Workers mutate dictionaries under the same lock; paint a stable snapshot.
         with self.task_queue.lock:tasks=[dict(t) for t in self.task_queue.tasks]
@@ -416,7 +426,7 @@ class App:
                 '待进程完全退出后，删除 Fish 配音缓存、渲染中间文件、恢复检查点和上传会话。\n'
                 '清空整个任务队列（包括已完成记录和列表里的 YouTube 链接）。\n'
                 '下次需要重新导入 ZIP；重新制作会再次调用收费 Fish Audio，未确认上传可能重复。\n'
-                '原始 ZIP、账号授权、YouTube 上的视频和 E 盘本地 MP4 不会删除。\n'
+                '原始 ZIP、账号授权、YouTube 上的视频和本地保存的 MP4 不会删除。\n'
                 '此操作不可撤销，确定继续吗？',
                 parent=self.root):
             return
@@ -460,9 +470,12 @@ class App:
     def clear_local_mp4(self):
         if self.busy or self.emergency_cleanup_pending:
             return
+        output_var=getattr(self,'output_dir',None)
+        target_dir=(output_var.get().strip() if output_var is not None else '') or r'E:\FinanceVideo'
+        base_override=target_dir if target_dir != r'E:\FinanceVideo' else None
         if not messagebox.askyesno(
                 '确认清空本地 MP4',
-                '将永久删除 E:\\FinanceVideo 及其子文件夹下所有本地 .mp4 文件。\n'
+                f'将永久删除 {target_dir} 及其子文件夹下所有本地 .mp4 文件。\n'
                 '只删除 MP4 文件并清理空文件夹，保留原始 ZIP、稿件、账号授权与 YouTube 视频。\n'
                 '无法从软件中恢复这些本地 MP4。确定继续吗？',
                 parent=self.root):
@@ -470,7 +483,8 @@ class App:
         def do_delete():
             from .output import purge_local_mp4
             result=purge_local_mp4(self.directory,self.task_queue,
-                                   lambda msg:self.emit('status',msg))
+                                   lambda msg:self.emit('status',msg),
+                                   base_override=base_override)
             self.emit('status',f'本地 MP4 清理完成：删除 {result["deleted"]} 个，释放 {result["bytes"] / (1024**3):.2f} GB。')
         self.worker(do_delete)
 
@@ -480,7 +494,8 @@ class App:
             return
         start_text=self.bulk_start.get().strip()
         end_text=self.bulk_end.get().strip()
-        pending=[task for task in self.task_queue.tasks if task['status']=='queued']
+        with self.task_queue.lock:
+            pending=[dict(task) for task in self.task_queue.tasks if task['status']=='queued']
         if not pending:
             messagebox.showerror('批量排期','请先导入待制作的 ZIP；数量会自动填写。',parent=self.root)
             return
@@ -524,22 +539,47 @@ class App:
         ttk.Button(actions,text='确认并应用所有预约时间',command=apply).pack(side='left',padx=12)
         window.grab_set()
     def config(self):
-        fish=self.selection('fish',self.account);channel=self.selection('channels',self.channel)
+        profiles_data=getattr(getattr(self,'profiles',None),'data',None)
+        has_fish=bool(profiles_data and profiles_data.get('fish'))
+        if profiles_data is None or has_fish:
+            fish=self.selection('fish',self.account)
+            if not fish.get('reference'):raise ValueError('此 Fish 配置缺少声音 Reference ID，请在管理中补齐。')
+            voice={'reference':fish.get('reference','')}
+        else:
+            # Pre-voiced Style 3 ZIPs do not require Fish credentials; Engine.run()
+            # enforces credentials for any job without verified precomputed TTS.
+            fish=None
+            voice={'reference':''}
+        channel=self.selection('channels',self.channel)
         # Auto is a bounded starting point, not a benchmark result for the user's machine.
         count=min(8,max(1,(os.cpu_count() or 4)//2)) if self.concurrency.get()=='Auto' else int(self.concurrency.get())
         visual_theme=VISUAL_STYLE_LABEL_TO_ID.get(self.visual_theme.get())
         if visual_theme is None:raise ValueError('请选择有效的视频视觉风格。')
-        if not fish.get('reference'):raise ValueError('此 Fish 配置缺少声音 Reference ID，请在管理中补齐。')
-        return copy.deepcopy({'fish':fish,'voice':{'reference':fish.get('reference','')},'channel':channel,'gpu':self.gpu_mode.get(),'visual_theme':visual_theme,'concurrency':count})
+        result={'fish':fish,'voice':voice,'channel':channel,'gpu':self.gpu_mode.get(),'visual_theme':visual_theme,'concurrency':count}
+        output_var=getattr(self,'output_dir',None)
+        output_dir=output_var.get().strip() if output_var is not None else ''
+        if output_dir and output_dir != r'E:\FinanceVideo':
+            result['output_dir']=output_dir
+        return copy.deepcopy(result)
     def start(self):
         if self.busy:return
-        if not self.task_queue.tasks:messagebox.showerror('队列','请导入 1–100 个 ZIP。');return
+        with self.task_queue.lock:has_tasks=bool(self.task_queue.tasks)
+        if not has_tasks:messagebox.showerror('队列','请导入 1–100 个 ZIP。');return
         try:config=self.config()
         except ValueError as exc:messagebox.showerror('配置未完成',str(exc));return
-        self.profiles.data['last']={'fish':config['fish']['id'],'channels':config['channel']['id'],'gpu':config['gpu'],'visual_theme':config['visual_theme'],'visual_theme_label':self.visual_theme.get()};self.profiles.save()
+        last={'channels':config['channel']['id'],'gpu':config['gpu'],'visual_theme':config['visual_theme'],'visual_theme_label':self.visual_theme.get()}
+        if config.get('fish'):last['fish']=config['fish']['id']
+        output_var=getattr(self,'output_dir',None)
+        if output_var is not None and output_var.get().strip():
+            last['output_dir']=output_var.get().strip()
+        self.profiles.data['last']=last;self.profiles.save()
         self.stop_event.clear();self.worker(lambda:self.task_queue.run_all(self.engine,config,self.emit,self.stop_event))
     def validate_zip(self):
-        paths=[t['zip'] for t in self.task_queue.tasks if t['status']=='queued']
+        with self.task_queue.lock:
+            paths=[t['zip'] for t in self.task_queue.tasks if t['status']=='queued']
+        if not paths:
+            messagebox.showinfo('验证 ZIP','队列中没有待验证的 ZIP。',parent=self.root)
+            return
         # Read Tk widgets only on the GUI thread, never from the validation worker.
         theme=VISUAL_STYLE_LABEL_TO_ID.get(self.visual_theme.get())
         if theme is None:
@@ -551,7 +591,9 @@ class App:
             for path in paths:
                 self.engine.require_active()
                 self.engine.validate(root,{'zip':path,'visual_theme':theme},os.environ.copy())
-                self.emit('log',Path(path).stem+'：完整输入验证通过')
+                precomputed=bool(getattr(self.engine,'last_validation',{}).get('precomputed_tts'))
+                note='（已验证预生成 Fish 配音，无需调用 Fish API）' if precomputed else ''
+                self.emit('log',Path(path).stem+'：完整输入验证通过'+note)
             self.emit('status','全部 ZIP 已验证；未调用 Fish 或 YouTube。')
         self.worker(run)
     def manager(self,title,kind):

@@ -2,6 +2,7 @@
 import argparse
 import json
 import math
+import os
 import shutil
 import subprocess
 import sys
@@ -9,17 +10,25 @@ import tempfile
 import wave
 from pathlib import Path
 
+try:
+    import numpy as np
+except ImportError:
+    np = None
+
 CHUNK_SECONDS = 0.25
 
 
-def run(cmd: list[str]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(cmd, check=True, text=True, capture_output=True)
+def run(cmd: list[str], *, timeout: int = 1800) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        cmd, check=True, text=True, capture_output=True, timeout=timeout,
+        creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+    )
 
 
-def validate_video_stream(video: Path) -> dict:
+def validate_video_stream(video: Path, wav_path: Path | None = None) -> dict:
     probe = json.loads(run([
         "ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", str(video)
-    ]).stdout)
+    ], timeout=120).stdout)
     streams = probe.get("streams", [])
     videos = [stream for stream in streams if stream.get("codec_type") == "video"]
     audios = [stream for stream in streams if stream.get("codec_type") == "audio"]
@@ -31,23 +40,34 @@ def validate_video_stream(video: Path) -> dict:
     duration = float(probe.get("format", {}).get("duration", 0))
     if not math.isfinite(duration) or duration <= 0:
         raise RuntimeError("Final media duration must be finite and positive")
-    # Decode every video frame, not just container metadata or the audio track.
-    run(["ffmpeg", "-v", "error", "-xerror", "-i", str(video),
-         "-map", "0:v:0", "-an", "-f", "null", "-"])
+    # Decode every video frame (and optionally extract audio WAV in the same pass).
+    cmd = ["ffmpeg", "-nostdin", "-y", "-v", "error", "-xerror", "-i", str(video),
+           "-map", "0:v:0", "-an", "-f", "null", "-"]
+    if wav_path is not None:
+        cmd.extend(["-map", "0:a:0", "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(wav_path)])
+    run(cmd, timeout=1800)
     return {"width": stream["width"], "height": stream["height"],
             "video_decoded": True, "audio_present": True, "duration": duration}
 
 
 def decode_audio(video: Path, wav_path: Path) -> None:
-    subprocess.run([
-        "ffmpeg", "-y", "-v", "error", "-i", str(video),
+    run([
+        "ffmpeg", "-nostdin", "-y", "-v", "error", "-i", str(video),
         "-map", "0:a:0", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(wav_path)
-    ], check=True)
+    ], timeout=1800)
 
 
 def rms_db(samples: bytes) -> float:
     if not samples:
         return -120.0
+    if np is not None:
+        data = np.frombuffer(samples, dtype=np.int16)
+        if data.size == 0:
+            return -120.0
+        mean_sq = float(np.mean(data.astype(np.float64) ** 2))
+        if mean_sq <= 0:
+            return -120.0
+        return 20.0 * math.log10(math.sqrt(mean_sq) / 32768.0)
     import array
     data = array.array("h")
     data.frombytes(samples)
@@ -143,11 +163,12 @@ def main() -> int:
     if not isinstance(segments, list) or not segments:
         raise ValueError("timing manifest contains no semantic segments")
 
-    media = validate_video_stream(video)
-    container_duration = media["duration"]
     with tempfile.TemporaryDirectory() as tmp:
         wav_path = Path(tmp) / "decoded.wav"
-        decode_audio(video, wav_path)
+        media = validate_video_stream(video, wav_path=wav_path)
+        if not wav_path.is_file():
+            decode_audio(video, wav_path)
+        container_duration = media["duration"]
         levels, decoded_duration = chunk_db_levels(wav_path)
         # The decoded WAV is temporary: inspect exact opening samples before
         # TemporaryDirectory removes it.

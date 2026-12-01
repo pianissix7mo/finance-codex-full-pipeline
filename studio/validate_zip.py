@@ -8,10 +8,17 @@ from pipeline.io import Blocked
 
 def validate(source,root,visual_theme='style3'):
     folder=extract(Path(source),Path(root))
+    precomputed=False
     with tempfile.TemporaryDirectory(prefix='finance-v2-validate-') as temp:
         inputs=load_input(folder,root,temp,visual_theme=visual_theme)
-    title=next(line.strip().lstrip('# ').strip() for line in Path(inputs['narration']).read_text(encoding='utf-8').splitlines() if line.strip())
-    return {'input_dir':str(folder),'title':title,'scenes':len(inputs['scenes']),'ok':True}
+        if visual_theme == 'style3' and (Path(inputs['narration']).parent / 'tts').exists():
+            from contextlib import redirect_stdout
+            from pipeline.stages import import_precomputed_tts
+            with redirect_stdout(sys.stderr):
+                imported=import_precomputed_tts({'job':Path(temp),'input':inputs})
+            precomputed=bool(imported)
+    title=next(line.strip().lstrip('# ').strip() for line in Path(inputs['narration']).read_text(encoding='utf-8-sig').splitlines() if line.strip())
+    return {'input_dir':str(folder),'title':title,'scenes':len(inputs['scenes']),'precomputed_tts':precomputed,'ok':True}
 
 if __name__=='__main__':
     p=argparse.ArgumentParser();p.add_argument('zip');p.add_argument('--root',required=True);p.add_argument('--visual-theme',default='style3',choices=('style3','style4'));a=p.parse_args()

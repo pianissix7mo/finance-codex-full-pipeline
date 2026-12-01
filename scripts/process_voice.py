@@ -21,15 +21,20 @@ SPEED_STATE_FILENAME = "voice-speed.json"
 SPEED_MODE = "per-video-fixed"
 
 
+import os
+
 def run(cmd: list[str]) -> None:
-    subprocess.run(cmd, check=True)
+    subprocess.run(
+        cmd, check=True, timeout=1800,
+        creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+    )
 
 
 def decode_segment(src: Path, dst: Path) -> None:
     # Fish audio is already digitally synthesized: microphone-style cleanup
     # can cause metallic/grainy artifacts. Decode only, preserving its timbre.
     run([
-        "ffmpeg", "-y", "-v", "error", "-i", str(src),
+        "ffmpeg", "-nostdin", "-y", "-v", "error", "-i", str(src),
         "-ac", "1", "-ar", str(RATE),
         "-c:a", "pcm_s16le", str(dst),
     ])

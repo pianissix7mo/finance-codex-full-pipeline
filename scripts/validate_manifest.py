@@ -401,6 +401,12 @@ _ASCII_2_LINK_TOKEN_RE = re.compile(
     r"(?<![A-Za-z0-9])([A-Za-z0-9]*[A-Za-z]2[A-Za-z][A-Za-z0-9]*)(?![A-Za-z0-9])"
 )
 _ASCII_2_LINK_INNER_RE = re.compile(r"(?<=[A-Za-z])2(?=[A-Za-z])")
+# Chemical formulas and ESG gas notations where "2" is a subscript digit, not English "to".
+_CHEMICAL_2_EXCLUSION_RE = re.compile(
+    r"^(?:H2O2?|H2S(?:O4)?|H2CO3|CO2e|N2O\d?|NO2x|CH2O|C2H\d+|"
+    r"Fe2O3|Al2O3|Cr2O3|B2O3|P2O5|N2O5|Na2O|Na2CO3|K2O|K2CO3|"
+    r"Li2O|Li2CO3|SO2Cl2|Cl2O)$"
+)
 
 
 def _spoken_link_2_to(token: str) -> str:
@@ -419,6 +425,7 @@ def _required_2_to_links(text: str) -> list[tuple[str, str]]:
     return [
         (match.group(1), _spoken_link_2_to(match.group(1)))
         for match in _ASCII_2_LINK_TOKEN_RE.finditer(text)
+        if _CHEMICAL_2_EXCLUSION_RE.fullmatch(match.group(1)) is None
     ]
 
 

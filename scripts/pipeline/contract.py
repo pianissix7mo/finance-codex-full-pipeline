@@ -58,7 +58,7 @@ def load_input(folder, root, validation_dir, visual_theme=None):
     data=read_json(manifest)
     if not isinstance(data,dict) or data.get('schema_version') != 2 or data.get('source_sha256') != digest(narration):
         raise Blocked('SOURCE_HASH', 'Fish Manifest 的 source_sha256 必须对应原稿字节。')
-    lines=narration.read_text(encoding='utf-8').splitlines()
+    lines=narration.read_text(encoding='utf-8-sig').splitlines()
     title=next((line.strip() for line in lines if line.strip()),'')
     if not title or is_narration_heading(title) or TAG_RE.fullmatch(title):
         raise Blocked('NARRATION_TITLE','原稿首个非空行必须是独立完整主标题。')

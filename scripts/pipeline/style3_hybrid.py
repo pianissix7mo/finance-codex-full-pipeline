@@ -15,7 +15,16 @@ from pathlib import Path
 from PIL import Image
 
 from .io import read_json, write_json
-from .math_hybrid import _concat_manifest, _frame_map, caption_visible, split_caption
+from .math_hybrid import (
+    _concat_manifest,
+    _emit_render_progress,
+    _frame_map,
+    _render_batched_frames,
+    _run_ffmpeg_with_progress,
+    _verify_muxed_streams,
+    caption_visible,
+    split_caption,
+)
 
 FPS = 30
 WIDTH, HEIGHT = 1920, 1080
@@ -100,7 +109,7 @@ def _validate_caption_plates(paths, frames, captions):
                 raise ValueError("Caption background not transparent")
             if bool(value) != (amax != 0):
                 raise ValueError("Caption visibility differs from Remotion")
-            
+
 
 def _scene_zoom_filter(index, frames, width=WIDTH, height=HEIGHT):
     """Smooth 6% center zoom using fractional-pixel sampling, not zoompan.
@@ -131,7 +140,7 @@ def _scene_zoom_filter(index, frames, width=WIDTH, height=HEIGHT):
     )
 
 
-def _encode(ctx, props, images, concat, dest, use_gpu):
+def _encode(ctx, props, images, concat, dest, use_gpu, *, progress_range=None):
     """FFmpeg resamples every zoom frame at fractional pixel positions."""
     root = Path(ctx["root"])
     audio = _media_file(root, props.get("audio"), audio=True)
@@ -161,21 +170,31 @@ def _encode(ctx, props, images, concat, dest, use_gpu):
                 "-r", str(FPS), "-fps_mode", "cfr",
                 "-frames:v", str(props["durationInFrames"]),
                 "-pix_fmt", "yuv420p",
-                "-af", "aresample=async=1:first_pts=0,apad"])
+                "-af", "aresample=async=1:first_pts=0,apad,atrim=duration=%.9f" % duration])
     if use_gpu:
-        cmd.extend(["-c:v", "h264_nvenc", "-b:v", "16M"])
+        cmd.extend(["-c:v", "h264_nvenc", "-rc", "vbr", "-cq", "20", "-b:v", "0", "-maxrate", "16M", "-preset", "p4"])
     else:
         cmd.extend(["-c:v", "libx264", "-preset", "veryfast", "-crf", "19"])
-    cmd.extend(["-c:a", "aac", "-b:a", "192k", "-t", "%.9f" % duration,
+    cmd.extend(["-c:a", "aac", "-b:a", "192k",
                 "-movflags", "+faststart", str(dest)])
     try:
-        done = subprocess.run(cmd, cwd=root, capture_output=True, text=True,
-                              encoding="utf-8", errors="replace", timeout=7200)
-        if done.returncode:
-            raise RuntimeError("FFmpeg hybrid error: " + done.stderr[-3000:])
+        if progress_range is not None:
+            code, stderr = _run_ffmpeg_with_progress(
+                cmd, root, props["durationInFrames"], progress_range[0], progress_range[1], timeout=7200
+            )
+        else:
+            done = subprocess.run(
+                cmd, cwd=root, capture_output=True, text=True,
+                encoding="utf-8", errors="replace", timeout=7200,
+                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+            )
+            code, stderr = done.returncode, done.stderr
+        if code:
+            raise RuntimeError("FFmpeg hybrid error: " + stderr[-3000:])
         if not dest.is_file() or dest.stat().st_size < 2048:
             raise RuntimeError("FFmpeg did not produce valid-looking output")
-        return done.stderr
+        _verify_muxed_streams(dest, props["durationInFrames"], duration)
+        return stderr
     finally:
         filter_file.unlink(missing_ok=True)
 
@@ -187,7 +206,7 @@ def render_hybrid_style3(ctx, cli, props_file, output, browser_args, concurrency
     props = read_json(props_file)
     frames = caption_change_frames(props)
     total = props["durationInFrames"]
-    if len(frames) >= math.ceil(total * 0.75) or len(frames) > 1200:
+    if len(frames) >= math.ceil(total * 0.75):
         raise ValueError("Too many changing caption frames")
     images = [_input_image(ctx["root"], s["background"]) for s in props["scenes"]]
     job = Path(ctx["job"])
@@ -202,26 +221,22 @@ def render_hybrid_style3(ctx, cli, props_file, output, browser_args, concurrency
     try:
         print("STYLE3_HYBRID_SAMPLE " + json.dumps({
             "caption_frames": len(frames), "source_frames": total}), flush=True)
-        cmd = [cli, "render", "src/index.ts", "FinanceVideo", folder,
-               "--props", str(cap_props), "--frames=" + ",".join(map(str, frames)),
-               "--sequence", "--image-format=png",
-               "--image-sequence-pattern=frame_[frame].[ext]",
-               "--concurrency=" + str(int(concurrency)), *browser_args]
-        if os.getenv("FINANCE_GPU_GL") == "angle":
-            cmd.append("--gl=angle")
         with Monitor() as monitor:
-            render_log = _run_remotion(cmd, ctx["root"], timeout=7200)
+            render_log = _render_batched_frames(
+                lambda cmd, **kw: _run_remotion(cmd, ctx["root"], **kw),
+                cli, cap_props, folder, frames, browser_args, concurrency, total, end_pct=35,
+            )
             paths = _frame_map(folder, frames)
             _validate_caption_plates(paths, frames, props["captions"])
             _concat_manifest(concat, paths, frames, total)
             try:
-                encode_log = _encode(ctx, props, images, concat, output, gpu)
+                encode_log = _encode(ctx, props, images, concat, output, gpu, progress_range=(35, 99))
             except RuntimeError:
                 if not gpu:
                     raise
                 print("STYLE3_HYBRID_GPU_FALLBACK CPU encoding", flush=True)
                 output.unlink(missing_ok=True)
-                encode_log = _encode(ctx, props, images, concat, output, False)
+                encode_log = _encode(ctx, props, images, concat, output, False, progress_range=(35, 99))
                 gpu = False
         report = monitor.report()
         report.update({
@@ -237,8 +252,7 @@ def render_hybrid_style3(ctx, cli, props_file, output, browser_args, concurrency
             "Remotion caption screenshots:\n" + render_log[-16000:] +
             "\nFFmpeg composition:\n" + encode_log[-16000:], encoding="utf-8")
         print("GPU_RENDER_STATUS " + report["status"], flush=True)
-        print("REMOTION_RENDER_PROGRESS " + json.dumps({
-            "percent": 100, "frames": total, "total": total}), flush=True)
+        _emit_render_progress(100, total, total)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
         concat.unlink(missing_ok=True)

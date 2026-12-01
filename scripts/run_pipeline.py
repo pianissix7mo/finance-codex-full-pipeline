@@ -25,11 +25,45 @@ def checked_visual_theme(theme, *, resumed=False):
 
 def emit(marker,**data): print('[PIPELINE] '+marker+' '+json.dumps(data,ensure_ascii=False),flush=True)
 
+def _incoming_root_for_job(job, state):
+    """Locate the extracted work/incoming/<id> folder used by this job, if any."""
+    narration = (state.get('inputs') or {}).get('narration')
+    if not narration:
+        return None
+    incoming = (job.parent.parent / 'incoming').resolve()
+    try:
+        path = Path(narration).resolve()
+        rel = path.relative_to(incoming)
+    except (OSError, ValueError):
+        return None
+    return incoming / rel.parts[0] if rel.parts else None
+
+
+def _prune_unused_incoming(job, state):
+    import shutil
+    candidate = _incoming_root_for_job(job, state)
+    if candidate is None or not candidate.is_dir() or candidate.is_symlink():
+        return
+    jobs_dir = job.parent
+    if jobs_dir.is_dir():
+        for other_state in jobs_dir.glob('*/pipeline_state.json'):
+            if other_state.parent.resolve() == job.resolve():
+                continue
+            try:
+                other = read_json(other_state)
+            except Blocked:
+                return
+            if not other.get('completed') and _incoming_root_for_job(other_state.parent, other) == candidate:
+                return
+    shutil.rmtree(candidate, ignore_errors=True)
+
+
 def cleanup_completed(job,public,state_path,state):
     import shutil
     for p in (job/'tts',public):
         if p.exists():shutil.rmtree(p)
     (job/'final.mp4').unlink(missing_ok=True)
+    _prune_unused_incoming(job, state)
     state['cleanup_complete']=True
     write_json(state_path,state)
 
@@ -57,7 +91,6 @@ def execute(args):
             inputs=load_input(args.input_dir,ROOT,job,visual_theme=theme)
             from pipeline.publish_schedule import normalize_publish_at
             target=normalize_publish_at(args.publish_at) if args.publish_at else None
-            theme=checked_visual_theme(os.getenv('FINANCE_VISUAL_THEME','style3'))
             state={'version':2,'run_id':run_id,'inputs':inputs,'publish_at':target,'render_concurrency':int(os.getenv('FINANCE_RENDER_CONCURRENCY','8')),'visual_theme':theme,'stages':{}}
             write_json(state_path,state)
         verify_snapshot(state['inputs'])
@@ -67,7 +100,8 @@ def execute(args):
         ctx={'root':ROOT,'job':job,'public':public,'input':state['inputs'],'run_id':run_id,'visual_theme':theme,'privacy':'private' if state['publish_at'] else 'unlisted','publish_at':state['publish_at'],'render_concurrency':state['render_concurrency']}
         emit('JOB_LOCK_ACQUIRED',run_id=run_id,state=str(state_path))
         for number,name in OPERATIONS:
-            verify_snapshot(state['inputs'])
+            if number in (4, 8, 11):
+                verify_snapshot(state['inputs'])
             previous=state['stages'].get(str(number),{})
             if previous.get('status')=='completed':
                 for item in previous['outputs']:

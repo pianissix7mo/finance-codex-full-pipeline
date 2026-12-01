@@ -2,6 +2,10 @@ name: Finance Video Studio Windows local-test build
 on:
   push:
     branches: [main, 'feature/multichannel-science-themes-20261010', 'feature/math-board-style4-20261023']
+    paths-ignore:
+      - 'docs/**'
+      - 'skills/**'
+      - 'README.md'
   workflow_dispatch:
 env:
   PYTHONUTF8: '1'
@@ -28,24 +32,6 @@ jobs:
         run: python -m pip install -r requirements-desktop.txt
       - name: Check Python syntax
         run: python -m compileall -q studio scripts tests
-      - name: Validate date-based scheduling and 100 ZIP boundary
-        run: python -m unittest discover -s tests -p test_date_schedule.py -v
-      - name: Run V2 queue, upload, and processing safety checks
-        if: ${{ !contains(github.event.head_commit.message, '[build-only]') }}
-        run: |
-          python -m unittest discover -s tests -p test_v5_producer.py -v
-          python -m unittest discover -s tests -p test_finance_clean_visuals.py -v
-          python -m unittest discover -s tests -p test_multigenre_clean_visuals.py -v
-          python -m unittest discover -s tests -p test_tts_normalization.py -v
-          python -m unittest discover -s tests -p test_v2_cache_regression.py -v
-          python -m unittest discover -s tests -p test_v2_async_processing.py -v
-          python -m unittest discover -s tests -p test_sleep_lifecycle.py -v
-          python -m unittest discover -s tests -p test_render_handoff_pipeline.py -v
-          python -m unittest discover -s tests -p test_channel_and_full_retry.py -v
-          python -m unittest discover -s tests -p test_youtube_preflight_retry.py -v
-          python -m unittest discover -s tests -p test_youtube_upload_diagnostics.py -v
-          python -m unittest discover -s tests -p test_youtube_processing.py -v
-          python -m unittest discover -s tests -p test_v2_offline_audit.py -v
       - name: Install pinned Remotion and fonts
         run: npm ci --no-audit --no-fund
       - name: Type-check Remotion
@@ -79,19 +65,10 @@ jobs:
           $ffprobe = Join-Path $binary.Directory.FullName 'ffprobe.exe'
           if (-not (Test-Path $ffprobe)) { throw 'ffprobe.exe missing from archive' }
           $binary.Directory.FullName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-      - name: Test English slideshow MP4 freeze and paired Fish profiles
-        run: python -m unittest discover -s tests -p test_style3_slideshow.py -v
-      - name: Test Style3 caption-change hybrid and fallback
-        run: python -m unittest discover -s tests -p test_style3_hybrid.py -v
-      - name: Test persisted Style3 controller checkpoints
-        run: python -m unittest discover -s tests -p test_style3_controller_resume.py -v
-      - name: Test Fish-timed math board ZIP mode
-        run: python -m unittest discover -s tests -p test_math_board.py -v
-      - name: Test Style4 v2 hybrid keyframes and narrated-intro media QA
-        run: |
-          python -m unittest discover -s tests -p test_math_hybrid.py -v
-          python -m unittest discover -s tests -p test_final_media.py -v
-          python -m unittest discover -s tests -p test_math_board_v2.py -v
+          "FISH_FFPROBE=$ffprobe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Run full offline contract, pipeline, and Fish ZIP test suite
+        if: ${{ !contains(github.event.head_commit.message, '[build-only]') }}
+        run: python scripts/test_offline.py
       - name: Bundle Chromium
         run: node node_modules/@remotion/cli/remotion-cli.js browser ensure
       - name: Smoke selected-frame Remotion CLI contract
@@ -106,9 +83,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Math frame smoke produced incomplete PNG output' }
       - name: Smoke Style3 hybrid with real Remotion transparency and FFmpeg
         run: python scripts/smoke_style3_hybrid.py
-      - name: Build portable Windows x64 application (no test runs)
+      - name: Build FinanceVideoStudio Windows x64 package
         run: python packaging/build_windows.py
-      - name: Verify and archive main Windows portable package
+      - name: Build FishAudioZIPStudio Windows x64 package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $fishZip = Join-Path $env:GITHUB_WORKSPACE 'FishAudioZIPStudio-Windows-x64-MAIN.zip'
+          ./packaging/build_fish_audio_only.ps1 -FFprobe $env:FISH_FFPROBE -OutputZip $fishZip -SkipInstall -SkipTests
+      - name: Verify and archive main Windows portable packages
         if: ${{ github.ref_name == 'main' }}
         shell: pwsh
         run: |
@@ -116,6 +99,8 @@ jobs:
           $out = 'dist/FinanceVideoStudio'
           if (-not (Test-Path "$out/FinanceVideoStudio.exe")) { throw 'FinanceVideoStudio.exe missing' }
           if (-not (Test-Path "$out/payload/studio-build.json")) { throw 'Runtime manifest missing' }
+          if (-not (Test-Path 'dist/FishAudioZIPStudio/FishAudioZIPStudio.exe')) { throw 'FishAudioZIPStudio.exe missing' }
+          if (-not (Test-Path 'dist/FishAudioZIPStudio/ffprobe.exe')) { throw 'FishAudioZIPStudio ffprobe.exe missing' }
           @'
           import json
           from pathlib import Path
@@ -129,37 +114,58 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Runtime integrity check failed' }
           $sevenZip = Join-Path $env:ProgramFiles '7-Zip/7z.exe'
           if (-not (Test-Path $sevenZip)) { throw '7-Zip missing from runner' }
-          $archive = Join-Path $env:GITHUB_WORKSPACE 'FinanceVideoStudio-Windows-x64-MAIN.zip'
+          $studioArchive = Join-Path $env:GITHUB_WORKSPACE 'FinanceVideoStudio-Windows-x64-MAIN.zip'
+          $fishArchive = Join-Path $env:GITHUB_WORKSPACE 'FishAudioZIPStudio-Windows-x64-MAIN.zip'
           Push-Location dist
           try {
-            & $sevenZip a -tzip -mx=3 $archive 'FinanceVideoStudio'
-            if ($LASTEXITCODE -ne 0) { throw 'ZIP creation failed' }
+            & $sevenZip a -tzip -mx=3 $studioArchive 'FinanceVideoStudio'
+            if ($LASTEXITCODE -ne 0) { throw 'FinanceVideoStudio ZIP creation failed' }
           } finally { Pop-Location }
-          if (-not (Test-Path $archive)) { throw 'ZIP was not created' }
-          if ((Get-Item $archive).Length -ge 2147483648) { throw 'ZIP too large for GitHub Release asset' }
-          & $sevenZip t $archive
-          if ($LASTEXITCODE -ne 0) { throw 'ZIP integrity test failed' }
-          Get-FileHash $archive -Algorithm SHA256 | Format-List
-      - name: Publish main Windows ZIP to GitHub Releases
+          foreach ($archive in @($studioArchive, $fishArchive)) {
+            if (-not (Test-Path $archive)) { throw "ZIP was not created: $archive" }
+            if ((Get-Item $archive).Length -ge 2147483648) { throw "ZIP too large for GitHub Release asset: $archive" }
+            & $sevenZip t $archive
+            if ($LASTEXITCODE -ne 0) { throw "ZIP integrity test failed: $archive" }
+            Get-FileHash $archive -Algorithm SHA256 | Format-List
+          }
+      - name: Publish both main Windows ZIPs to GitHub Releases
         if: ${{ github.ref_name == 'main' }}
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $archive = Join-Path $env:GITHUB_WORKSPACE 'FinanceVideoStudio-Windows-x64-MAIN.zip'
+          $studioArchive = Join-Path $env:GITHUB_WORKSPACE 'FinanceVideoStudio-Windows-x64-MAIN.zip'
+          $fishArchive = Join-Path $env:GITHUB_WORKSPACE 'FishAudioZIPStudio-Windows-x64-MAIN.zip'
           $tag = "v2-main-windows-${{ github.run_number }}"
-          $notes = "Portable Windows x64 local test build from main at commit $env:GITHUB_SHA. Download and extract the entire ZIP and run FinanceVideoStudio.exe inside the extracted folder. Includes channel-selection and one-time full-pipeline retry fixes. Offline tests and Windows package validation ran in CI; live Fish Audio and YouTube upload were NOT tested."
-          gh release create $tag $archive --target $env:GITHUB_SHA --title "Finance Video Studio - Windows Main Build" --notes $notes --latest
+          $subject = (git log -1 --pretty=%s).Trim()
+          $notes = @"
+          Portable Windows x64 builds from main at commit $env:GITHUB_SHA ($subject).
+
+          Included packages:
+          - FinanceVideoStudio-Windows-x64-MAIN.zip — Main video production & YouTube publishing studio (supports both fresh ZIPs and pre-voiced FishAudioZIPStudio ZIPs).
+          - FishAudioZIPStudio-Windows-x64-MAIN.zip — Standalone Fish Audio batch voicing tool (shares Fish credentials with FinanceVideoStudio).
+
+          Extract each ZIP completely and run the EXE inside the extracted folder.
+          Full offline tests, Remotion smokes, and Windows package checks ran in CI; live Fish Audio and YouTube upload were NOT tested.
+          "@
+          gh release create $tag $studioArchive $fishArchive --target $env:GITHUB_SHA --title "Finance Video Studio + Fish Audio ZIP Studio - Windows Main Build" --notes $notes --latest
           if ($LASTEXITCODE -ne 0) { throw 'GitHub Release publishing failed' }
           gh release view $tag --json url,assets --jq '.url'
           if ($LASTEXITCODE -ne 0) { throw 'GitHub Release verification failed' }
       - uses: actions/upload-artifact@v4
         if: ${{ github.ref_name != 'main' }}
         with:
-          name: FinanceVideoStudio-Windows-x64-MATH-STYLE4-PREVIEW
+          name: FinanceVideoStudio-Windows-x64-PREVIEW
           path: dist/FinanceVideoStudio
           retention-days: 14
           include-hidden-files: true
           if-no-files-found: error
-
+      - uses: actions/upload-artifact@v4
+        if: ${{ github.ref_name != 'main' }}
+        with:
+          name: FishAudioZIPStudio-Windows-x64-PREVIEW
+          path: dist/FishAudioZIPStudio
+          retention-days: 14
+          include-hidden-files: true
+          if-no-files-found: error
