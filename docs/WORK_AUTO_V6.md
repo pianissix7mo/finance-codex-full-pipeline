@@ -21,7 +21,9 @@
 - 实际检查来源 ZIP 与目标 EXE 的导入契约；完整保留音频、原有 Manifest、时长、校验哈希、回执及其依赖文件的原始相对路径和字节。不得猜测目录名、重新分段、转码、剪音频、手工编造 Manifest 或重新调用 Fish。原有 TTS 不完整时报告，不擅自删除或重配。
 - 普通 ZIP 根目录白名单不适用于冻结 TTS 依赖：此类 ZIP 允许原生产器要求的嵌套路径和既有 TTS 文件。只新增/替换视觉素材、封面和不影响配音完整性的发布 Metadata；如果 Metadata 被原生产器哈希绑定，不擅自修改。
 - 打包前后比对冻结原稿及 TTS 文件 SHA256、ZIP CRC、安全成员名、Slide/分段/音频一一对应、音频可解码及实际正时长，并按原生产器规则核对 Manifest 和回执。不增加 QA 回执到输入 ZIP。
-- 普通官方免费 Style 3 校验与目标 EXE 的预生成 TTS 导入/复用校验必须分别完成。仅普通校验通过不足以证明可以跳过配音。截至本次规则更新，main 的 Style 3 loader 仍从原稿生成 Manifest，普通校验不核验 TTS 复用；每次须检查实际目标版本。如果没有可验证的 TTS 导入实现，保留全部音频并交付明确标注的素材保留包（如其余素材已经完成），说明 EXE 复用未验证；不得宣称 Stage 5 可用，不允许静默走付费 Fish，也不修改校验器来放行。
+- 普通官方免费 Style 3 校验与目标 EXE 的预生成 TTS 导入/复用校验必须分别完成。仅普通校验通过不足以证明可以跳过配音。已确认 main 的 `scripts/pipeline/stages.py` 中 `import_precomputed_tts(ctx)`（提交 `f60dd68617753e287fd467744fc42406de1786dd`）实现了 Stage 4 零 Fish API 调用的导入：Stage 3 重建并校验 Manifest，Stage 4 导入预生成音频，随后 Stage 5 执行 `process_voice.py`；已存在但不合格的 TTS 抛出 `PRECOMPUTED_TTS_INVALID`，绝不回退付费配音。普通 ZIP 校验只验证 Stage 3，额外使用隔离本地任务直接执行该免费导入函数验证，不调用付费回退；每次须检查实际目标版本。如果没有可验证的 TTS 导入实现，保留全部音频并交付明确标注的素材保留包（如其余素材已经完成），说明 EXE 复用未验证；不得宣称 Stage 5 可用，不允许静默走付费 Fish，也不修改校验器来放行。
+
+- **当前已配音 ZIP 精确目录契约：** 根目录的原稿旁保留 `tts/`，其中恰好包含 `manifest.json`、`manifest-validation.json`、`rendered_segments.json`，以及每段一份 MP3 和对应 `.receipt.json`（例如 `001-seg-001.mp3`、`001-seg-001.receipt.json`）。路径必须保持 `tts/<原始 MP3 文件名>`。导入器核对 Manifest 内容一致性、校验回执哈希、模型、分段与规范化配音文本、音频 SHA256、回执 identity、ffprobe 实际时长与声明时长误差不超过 0.02 秒，以及目录成员完全匹配。不得向 `tts/` 增加其他文件。
 
 ## 1. 普通 Style 3 ZIP 契约（冻结 TTS 见 0A）
 
