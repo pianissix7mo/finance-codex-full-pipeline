@@ -1,11 +1,17 @@
 ---
 name: hd-image-search-style3
-description: 搜图project 的前置搜图 Skill：逐 Slide 搜索主题相关的原生高清真实图片，允许同主题素材和相似场景，不要求逐句精确对应；至少 60% Slide 使用合格搜图，余下交现有 V6 Skill 补图、制作封面、metadata 和最终 EXE Style 3 ZIP。
+description: 搜图project 的前置搜图 Skill（接受已配音 TTS ZIP 并原样移交）：逐 Slide 搜索主题相关的原生高清真实图片，允许同主题素材和相似场景，不要求逐句精确对应；至少 60% Slide 使用合格搜图，余下交现有 V6 Skill 补图、制作封面、metadata 和最终 EXE Style 3 ZIP。
 ---
 
 # 搜图优先 → V6 自动补图与打包
 
 **只做前置搜图，不重复实现 V6。** 先读本 Skill，然后把搜到的图片和完整口播稿移交 [V6 Skill](../style3-input-zip-v6/SKILL.md)；需要的制作细节由 [V6 总规范](../../docs/WORK_AUTO_V6.md) 负责。**禁止修改 V6 文件。**
+
+## 输入自动识别：普通稿件或已配音 ZIP
+
+- 接受纯口播稿、已有图片 ZIP、FishAudioZIPStudio 等生产器输出的已配音 ZIP，及上述类型的多篇合集；逐篇识别。
+- 已配音输入视为冻结稿：原稿、Slide 顺序、情绪标签、发音设置和全部 TTS 音频、Manifest、时长、校验/回执及相关依赖的原始路径和字节不变。搜图阶段只读取原稿定位画面，不重新配音或修改原稿。
+- 将完整冻结输入包与搜到的图片、缺图清单一起移交 V6，不能只交提取出的 TXT 和图片。V6 使用其冻结 TTS 特例保留原音频并核验目标 EXE 的实际复用能力；不能只凭普通 ZIP 校验通过宣称可跳过配音。音频缺失或目标版本复用无法验证时如实报告，不丢弃原音频。
 
 ## 本 Skill 只负责搜图
 
@@ -24,7 +30,7 @@ description: 搜图project 的前置搜图 Skill：逐 Slide 搜索主题相关�
 ## 搜完立刻交给 V6
 
 - 保留完整口播稿与原有 Slide 编号、标题、顺序，**不改写或删减正文**；搜到的合格媒体按页编号为 `slide1.jpg`、`slide2.jpg` 等（实际扩展名可为 `jpg/png/webp`），与对应 Slide 一一匹配。
-- 将**原稿 + 已找到的各页图片 + 缺图 Slide 编号**直接交给 [`skills/style3-input-zip-v6/SKILL.md`](../style3-input-zip-v6/SKILL.md)。V6 **必须保留已经合格的搜图素材，只对没有图片的 Slide 使用 Image Generation 补齐**；不要把全部 Slide 再生图一遍。
+- 将**原稿（已配音时为完整冻结输入 ZIP） + 已找到的各页图片 + 缺图 Slide 编号**直接交给 [`skills/style3-input-zip-v6/SKILL.md`](../style3-input-zip-v6/SKILL.md)。V6 **必须保留已经合格的搜图素材，只对没有图片的 Slide 使用 Image Generation 补齐**；不要把全部 Slide 再生图一遍。
 - **全部后续步骤统一由 V6 负责**：按 V6 规范生成独立 16:9 `thumbnail.jpg/png`（即使所有 Slide 都搜齐也要生成）、编写 `metadata.json` 和 YouTube Description、制作 `original_narration.txt`、检查图像、打包并官方验证 Style 3 ZIP。多篇稿分别制作小 ZIP，再由 V6 汇总大 ZIP。
 - 移交时简短附带用户的发布偏好：**Description 可有真实新闻来源，但不要每张配图来源；末尾有相关 Hashtags，文案自然去 AI 味。** 此条仅作为给 V6 的交接要求，**本 Skill 不制作或编辑 metadata/description**。
 - **所有文章处理完才统一报告**：列出哪些 Slide 使用了 V6 补图，以及最终仍然无法完成的 Slide 编号和原因；不得把缺图或未通过验证的 ZIP 冒称可直接导入 EXE。
