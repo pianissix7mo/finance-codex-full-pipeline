@@ -66,7 +66,7 @@ class DisplayNumberRegressionTests(unittest.TestCase):
 class FishRequestFreshTests(unittest.TestCase):
     def test_headers_put_model_in_header(self):
         headers = fish_tts.request_headers("secret")
-        self.assertEqual(headers["model"], "s2.1-pro-free")
+        self.assertEqual(headers["model"], "s3-pro-free")
         self.assertEqual(headers["Authorization"], "Bearer secret")
 
     def test_body_does_not_duplicate_model(self):
@@ -259,7 +259,7 @@ class FishResumeFreshTests(unittest.TestCase):
             with patch.object(fish_tts,"synthesize",return_value=b"audio"),                  patch.object(fish_tts,"write_segment",return_value=1.0):
                 self._run(manifest,out)
             data=json.loads((out/"rendered_segments.json").read_text(encoding="utf-8"))
-            self.assertEqual(data["model"],"s2.1-pro-free")
+            self.assertEqual(data["model"],"s3-pro-free")
 
 
 class RecoveryClassifierFreshTests(unittest.TestCase):
