@@ -390,7 +390,8 @@ def import_precomputed_tts(ctx):
         if not _manifests_compatible(supplied, expected):
             raise ValueError('exported manifest differs from the validated narration, language or segments')
         portable = read_json(source/'rendered_segments.json')
-        if portable.get('model') != MODEL:
+        # Legacy free-model audio is import-only; new API requests use MODEL.
+        if portable.get('model') not in (MODEL, 's2.1-pro-free'):
             raise ValueError('unexpected Fish model')
         if {k:v for k,v in portable.items() if k not in ('model','segments')} != {k:v for k,v in supplied.items() if k != 'segments'}:
             raise ValueError('rendered manifest metadata differs')

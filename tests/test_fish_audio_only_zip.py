@@ -617,7 +617,7 @@ class FishUnattendedRecoveryTests(unittest.TestCase):
             )
             rendered.append({**seg, "file": str(mp3), "raw_duration": 1.5})
         (out_dir / "rendered_segments.json").write_text(
-            json.dumps({**manifest, "model": "s2.1-pro-free", "segments": rendered}, ensure_ascii=False),
+            json.dumps({**manifest, "model": "s3-pro-free", "segments": rendered}, ensure_ascii=False),
             encoding="utf-8",
         )
 

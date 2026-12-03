@@ -37,7 +37,7 @@ from pipeline.slideshow_fish import build_slide_segment, load_slide_pronunciatio
 from studio.store import Profiles, Vault
 from validate_manifest import TAG_RE
 
-MODEL = "s2.1-pro-free"
+MODEL = "s3-pro-free"
 DEFAULT_CONCURRENCY = 4
 DEFAULT_DELAY = 1
 TRANSIENT_COOLDOWN_SECONDS = 300

@@ -19,7 +19,7 @@ from tts_normalization import normalize_calendar_years, normalize_mixed_tts_text
 from validate_manifest import TAG_RE
 
 API_URL = "https://api.fish.audio/v1/tts"
-MODEL = "s2.1-pro-free"
+MODEL = "s3-pro-free"
 FISH_SPEED = 1.0
 CONNECT_MAX_ATTEMPTS = 3
 DEFAULT_CONCURRENCY = 4
@@ -285,7 +285,7 @@ def synthesize(
         time.sleep(1)
         response = _post(API_URL, headers=headers, json=body, timeout=(30, 600))
     if response.status_code == 402:
-        raise requests.HTTPError("Fish Audio rejected model=s2.1-pro-free with HTTP 402", response=response)
+        raise requests.HTTPError(f"Fish Audio rejected model={MODEL} with HTTP 402", response=response)
     response.raise_for_status()
     return response.content
 

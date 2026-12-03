@@ -139,7 +139,7 @@ class LegacyPrevoicedFishZipCompatTests(unittest.TestCase):
 
             rendered_doc = {
                 **{k: v for k, v in legacy_manifest.items() if k != "segments"},
-                "model": fish_tts.MODEL,
+                "model": "s2.1-pro-free",
                 "segments": rendered_segments,
             }
 
@@ -176,6 +176,7 @@ class LegacyPrevoicedFishZipCompatTests(unittest.TestCase):
             imported = import_precomputed_tts({"job": job_dir, "input": inputs})
             self.assertIsNotNone(imported)
             rendered_local = read_json(job_dir / "tts" / "rendered_segments.json")
+            self.assertEqual(rendered_local["model"], "s2.1-pro-free")
             self.assertEqual(len(rendered_local["segments"]), 2)
             self.assertTrue(all(Path(s["file"]).is_file() for s in rendered_local["segments"]))
 
