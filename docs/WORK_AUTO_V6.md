@@ -1,6 +1,6 @@
 # WORK AUTO V6 · 非数学长视频的视觉生产与 Style 3 交付
 
-本文件管理输入、冻结和导入契约。[V6 制作入口](../skills/style3-input-zip-v6/SKILL.md)管理执行顺序，[高清搜图](../skills/hd-image-search-style3/SKILL.md)管理实拍配额和交接。批次以 main 同一提交为准。常规生产按需读取对应章节；首次接入、换 EXE 版本或与规范不一致时，对照[使用说明](使用说明.md)、[分镜解析](../scripts/pipeline/slideshow.py)、[分段与读音](../scripts/pipeline/slideshow_fish.py)、[音频导入](../scripts/pipeline/stages.py)和[官方校验器](../studio/validate_zip.py)。实际导入行为以源码为准。
+本文件管理输入、冻结和导入契约。[V6 制作入口](../skills/style3-input-zip-v6/SKILL.md)管理执行顺序，[高清搜图](../skills/hd-image-search-style3/SKILL.md)管理合格非 AI 网络搜图配额和交接。批次以 main 同一提交为准。常规生产按需读取对应章节；首次接入、换 EXE 版本或与规范不一致时，对照[使用说明](使用说明.md)、[分镜解析](../scripts/pipeline/slideshow.py)、[分段与读音](../scripts/pipeline/slideshow_fish.py)、[音频导入](../scripts/pipeline/stages.py)和[官方校验器](../studio/validate_zip.py)。实际导入行为以源码为准。
 
 ## 0. 范围与定稿
 
@@ -107,6 +107,6 @@ python studio/validate_zip.py VIDEO.zip --root . --visual-theme style3
 | 独立 V6，已配音 | `python scripts/check_style3_delivery.py VIDEO.zip --require-precomputed-tts` |
 | 独立 V6，普通稿 | 只运行官方校验，并人工确认独立封面和逐页视觉 QA |
 
-制作端成功也须退出 0 且 `ok: true`。照片目录只含最终采用的编号照片，工具核对配额、尺寸和打包字节；带复用标记时还须得到 `precomputed_tts_imported: true`。结构校验不能验证画面含义、授权或冻结成员与输入包的逐字节一致性，这些分别在搜图、视觉 QA 与 §0A 核对。
+制作端成功也须退出 0 且 `ok: true`。`--approved-photos` 为兼容保留的参数名；该目录只含最终采用的编号合格非 AI 网络图（按搜图 Skill 可包括摄影、历史档案、科学图、专业非 AI 复原图），工具核对配额、尺寸和打包字节；带复用标记时还须得到 `precomputed_tts_imported: true`。结构校验不能验证画面含义、授权或冻结成员与输入包的逐字节一致性，这些分别在搜图、视觉 QA 与 §0A 核对。
 
 一篇交付一个已验证内包，多篇把通过验证的内包原样放入分发用外层 ZIP。Studio 逐个导入内包。未完成或未获校验的篇另列页码和原因；不把阻断包混入可导入合集。只做单张试图时仅交该图。
