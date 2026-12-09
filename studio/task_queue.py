@@ -2,6 +2,7 @@
 import copy,json,os,time,uuid,threading
 from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 from pathlib import Path
+from studio.input_order import filename_sort_key
 
 class TaskQueue:
     def __init__(self,directory):
@@ -37,7 +38,8 @@ class TaskQueue:
             for path in paths:
                 p=Path(path).resolve()
                 if not p.is_file() or p.suffix.lower()!='.zip':raise ValueError('只能导入已有的 ZIP 文件。')
-            for path in paths:self.tasks.append({'id':uuid.uuid4().hex,'zip':str(Path(path).resolve()),'title':Path(path).stem,'status':'queued','stage':'等待验证','elapsed':0,'url':''})
+            # Sort only the new import; preserve existing manual order and schedules.
+            for path in sorted(paths, key=filename_sort_key):self.tasks.append({'id':uuid.uuid4().hex,'zip':str(Path(path).resolve()),'title':Path(path).stem,'status':'queued','stage':'等待验证','elapsed':0,'url':''})
             self.save()
     def remove(self,ident):
         with self.lock:

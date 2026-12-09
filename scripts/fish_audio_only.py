@@ -34,6 +34,7 @@ from pipeline.io import Blocked, child_process_job, digest, is_narration_heading
 from pipeline.power import keep_awake
 from pipeline.slideshow import SLIDE_HEADING, detect_slideshow_language
 from pipeline.slideshow_fish import build_slide_segment, load_slide_pronunciations
+from studio.input_order import filename_sort_key
 from studio.store import Profiles, Vault
 from validate_manifest import TAG_RE
 
@@ -458,7 +459,8 @@ def collect_inputs(sources, output):
         names[key] = file
         if (output / relative).resolve() == file:
             raise ValueError("Input and output ZIP are the same")
-    return list(files.items())
+    # Sort the final deduplicated ZIPs globally, not by folder or picker order.
+    return sorted(files.items(), key=lambda item: filename_sort_key(item[0]))
 
 
 def _is_link_or_junction(path: Path) -> bool:
@@ -839,7 +841,10 @@ def gui():
             if path.is_dir() or (path.is_file() and path.suffix.lower() == ".zip"):
                 if path not in paths:
                     paths[path] = None
-                    listing.insert("end", str(path))
+        # Repaint all queued sources in filename order after every import.
+        listing.delete(0, "end")
+        for path in sorted(paths, key=filename_sort_key):
+            listing.insert("end", str(path))
         count.set(f"{len(paths)} ZIPs / folders queued")
 
     def drop(event):
