@@ -440,6 +440,31 @@ class VoiceBankAndEndToEndTests(unittest.TestCase):
             self.assertEqual(self.mock_server.registered_voices["us_stocks_analyst"]["consent"], "owner_self_authorized")
             self.assertTrue(self.mock_server.registered_voices["us_stocks_analyst"]["has_wav"])
 
+    def test_long_reference_voice_bank_accepts_90_and_120_seconds(self):
+        self.assertEqual(core.REF_MAX_DURATION_SEC, 120.0)
+        with tempfile.TemporaryDirectory() as td:
+            voices_dir = Path(td) / "voices"
+            for duration in (90, 120):
+                voice_id = f"long_ref_{duration}"
+                meta = core.save_voice_to_bank(
+                    voices_dir,
+                    voice_id,
+                    _make_speech_wav_bytes(duration),
+                    "Synthetic reference transcript for offline duration test.",
+                    normalize=False,
+                )
+                self.assertAlmostEqual(meta["duration"], duration, places=3)
+            discovered, issues = core.discover_voice_bank(voices_dir, validate_audio=True)
+            self.assertEqual(issues, [])
+            self.assertEqual(set(discovered), {"long_ref_90", "long_ref_120"})
+            over_limit = core.validate_wav_audio(
+                _make_speech_wav_bytes(121),
+                min_duration=core.REF_MIN_DURATION_SEC,
+                max_duration=core.REF_MAX_DURATION_SEC,
+            )
+            self.assertFalse(over_limit["ok"])
+            self.assertIn("max", over_limit["reason"])
+
     def test_end_to_end_multi_channel_batch_preemption_retry_resume_and_finance_video_studio_import(self):
         from extract_input_zip import extract as extract_zip
         from pipeline.contract import load_input
