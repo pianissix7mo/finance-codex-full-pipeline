@@ -7,3 +7,5 @@ psutil==7.0.0
 tkinterdnd2==0.4.3
 pyinstaller==6.16.0
 pywinauto==0.6.9; sys_platform == 'win32'
+# Required by offline Colab TTS audio QA tests.
+soundfile>=0.12.1,<1
