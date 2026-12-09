@@ -8,7 +8,7 @@
 | --- | --- |
 | `colab_tts_core.py` | 核心引擎（YAML 配置生成、GPU 进程清理、ICL 音色注册、长度均衡交错调度、Continuous Batching 并发合成、WAV 质检与抢占重试、Google Drive 实时断点落盘、Fish 兼容 ZIP 打包与验收） |
 | `ColabTTSZIPStudio.ipynb` | 批量生产主 Notebook：ZIP 预检 → 跨 ZIP Continuous Batching (`C=92`) → 音频 QA & 重试 → Drive 断点续传 → 自动打包兼容 ZIP |
-| `VoiceBankStudio.ipynb` | 音色库配套 Notebook：① 本人 5~15s 干声规范化与 `ref_text` 入库校对；② `Qwen3-TTS-12Hz-1.7B-VoiceDesign` 原创 19 频道 10s 母带抽卡与一键入库 |
+| `VoiceBankStudio.ipynb` | 音色库配套 Notebook：① 3~120s 授权干声规范化（5~15s 为短母带基准，长母带效果需实测）与 `ref_text` 入库校对；② `Qwen3-TTS-12Hz-1.7B-VoiceDesign` 原创 19 频道 10s 母带抽卡与一键入库 |
 
 ## 已锁定生产基准（Colab L4, 22.5 GB VRAM, 2.73 CU/h）
 
