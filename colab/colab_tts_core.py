@@ -59,9 +59,9 @@ QA_ACTIVE_AMPLITUDE = 0.01
 QA_MIN_ACTIVE_RATIO = 0.10
 QA_MIN_DURATION_SEC = 0.35
 
-# Reference voice bank constraints (5~15s target, 3~20s hard safety bounds)
+# Reference voice bank constraints (5~15s baseline, 3~120s accepted for long-reference experiments)
 REF_MIN_DURATION_SEC = 3.0
-REF_MAX_DURATION_SEC = 20.0
+REF_MAX_DURATION_SEC = 120.0
 REF_IDEAL_MIN_SEC = 5.0
 REF_IDEAL_MAX_SEC = 15.0
 REF_TARGET_SAMPLE_RATE = 24000
