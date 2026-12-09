@@ -306,6 +306,8 @@ class ColabTTSConstraintsTests(unittest.TestCase):
         with (
             patch.object(core.subprocess, "run", side_effect=fake_run) as mock_run,
             patch.object(core.os, "kill", side_effect=lambda pid, sig: killed.append((pid, sig))),
+            # Colab is Linux; Windows CI must simulate the POSIX signal too.
+            patch.object(core.signal, "SIGKILL", 9, create=True),
         ):
             report = core.kill_vllm_gpu_processes("/content/omni_env", wait_seconds=0)
 
