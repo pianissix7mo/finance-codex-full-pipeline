@@ -1,5 +1,5 @@
 import React from 'react';
-import type {MathSvgData, MathSvgElement} from '../job';
+import type {MathSvgData, MathSvgElement, InlineSvgNode} from '../job';
 
 const draw = (e: MathSvgElement, idx: number): React.ReactNode => {
   const stroke = e.stroke ?? '#79cdf2';
@@ -37,7 +37,21 @@ const draw = (e: MathSvgElement, idx: number): React.ReactNode => {
   }
 };
 
-export const SvgBoard: React.FC<{data?: MathSvgData}> = ({data}) => {
+// Python compiles the allowlisted SVG XML into inert nodes; no raw HTML injection.
+const inlineNode = (node: InlineSvgNode, prefix: string, key: string, root = false): React.ReactNode => {
+  const attrs = Object.fromEntries(Object.entries(node.attrs).map(([name, value]) => [
+    name, name === 'id' ? prefix + value : value.replace(/^url\(#([^)]*)\)$/, (_, id: string) => 'url(#' + prefix + id + ')'),
+  ]));
+  return React.createElement(node.tag, {
+    ...attrs, key,
+    ...(root ? {width: '100%', height: '100%', preserveAspectRatio: 'xMidYMid meet',
+      role: 'img', 'aria-label': 'Math diagram', style: {width: '100%', height: '100%', overflow: 'visible'}} : {}),
+  }, ...node.children.map((child, i) => typeof child === 'string' ? child : inlineNode(child, prefix, key + '-' + i)));
+};
+
+export const SvgBoard: React.FC<{data?: MathSvgData; inline?: InlineSvgNode}> = ({data, inline}) => {
+  const prefix = 'mathsvg-' + React.useId().replace(/[^a-zA-Z0-9_-]/g, '') + '-';
+  if (inline) return <>{inlineNode(inline, prefix, 'inline', true)}</>;
   if (!data || data.kind !== 'svg_geometry') return null;
   return <svg viewBox={(data.view_box ?? [0, 0, 600, 650]).join(' ')}
     preserveAspectRatio="xMidYMid meet" role="img" aria-label="Math diagram"

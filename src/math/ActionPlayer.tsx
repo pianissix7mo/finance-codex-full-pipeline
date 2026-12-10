@@ -50,7 +50,7 @@ export const ActionPlayer: React.FC<{
       fontSize={fontSize + (reading ? 4 : 2)} />}
     {item.kind === 'text' && <TextBlock text={item.text ?? ''} fontSize={fontSize} />}
     {diagram && <div style={{height: '100%', width: '100%', minHeight: 0, display: 'flex', alignItems: 'center', justifyContent: 'center'}}>
-      <SvgBoard data={mathData[item.data_ref ?? '']} />
+      <SvgBoard data={mathData[item.data_ref ?? '']} inline={item.svgTree} />
     </div>}
   </div>;
 };

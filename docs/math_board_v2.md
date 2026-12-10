@@ -117,7 +117,16 @@ not guessed. For function plots, precompute numerical SVG points with Python.
 Supported v2 actions: add_text, add_latex, add_svg, highlight, replace, new_page.
 A new_page action accompanies an incremented page; page change resets state.
 Allowed typed SVG elements: line, point, circle, rect, polyline, polygon, path,
-text. Raw SVG, URLs, embedded scripts and remote images are not accepted.
+text. Alternatively, an add_svg action may contain an inline SVG string instead of
+data_ref, e.g. {"type":"add_svg","id":"g1","svg":"<svg viewBox=\"0 0 600 650\"><line x1=\"20\" y1=\"40\" x2=\"500\" y2=\"40\" stroke=\"#79cdf2\" stroke-dasharray=\"8 4\"/></svg>"}.
+Choose exactly one format. Typed SVG remains fully supported. Inline SVG
+supports static presentation attributes, groups, transforms, text/tspan,
+local markers, gradients and clip paths; it requires a positive bounded
+viewBox. Use explicit SVG attributes, not style/CSS. Only local url(#id)
+paint/marker/clip references are accepted; scripts, event attributes, DTDs,
+HTML, images, external URLs, animation and unsupported elements are rejected.
+The same one-focused-diagram rule and viewBox overflow checks apply. No raw
+markup is inserted into the DOM.
 
 Legacy ZIPs with math_visuals.json use the original PNG Style 4 renderer.
 Style 1, 2 and 3 use their existing render paths.

@@ -7,6 +7,7 @@ import json
 import math
 import re
 import shutil
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from PIL import Image, ImageDraw
@@ -85,6 +86,102 @@ def _validate_public_metadata(meta):
 def _bounded(value, name, low=-_LIMIT, high=_LIMIT):
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not low <= value <= high:
         raise Blocked("MATH_SCRIPT_GEOMETRY", "Invalid numeric coordinate: " + name)
+
+
+
+# Inline SVG is parsed as data, never injected as markup. No CSS, external
+# resources, animation, event handlers, HTML, or executable SVG elements.
+_SVG_NS = "http://www.w3.org/2000/svg"
+_SVG_TAGS = set("svg g defs marker clipPath linearGradient radialGradient stop line circle ellipse rect polyline polygon path text tspan".split())
+_SVG_ATTRS = set(("viewBox width height x y x1 y1 x2 y2 cx cy r rx ry dx dy "
+    "d points transform id fill stroke stroke-width stroke-dasharray stroke-dashoffset "
+    "stroke-linecap stroke-linejoin stroke-miterlimit fill-opacity stroke-opacity opacity "
+    "fill-rule clip-rule clip-path font-size font-family font-weight font-style "
+    "text-anchor dominant-baseline alignment-baseline baseline-shift letter-spacing "
+    "textLength lengthAdjust rotate marker-start marker-mid marker-end markerWidth "
+    "markerHeight markerUnits refX refY orient preserveAspectRatio clipPathUnits "
+    "gradientUnits gradientTransform spreadMethod fx fy fr offset stop-color stop-opacity "
+    "vector-effect").split())
+_SVG_REF = re.compile(r"url\(#([A-Za-z_][A-Za-z0-9_.-]{0,79})\)\Z")
+_SVG_ID = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]{0,79}\Z")
+_SVG_PAINT = re.compile(r"(?:#[0-9a-fA-F]{3,8}|[A-Za-z]+|(?:rgba?|hsla?)\([0-9.,%+\-\s]+\))\Z")
+
+
+def compile_inline_svg(value):
+    """Validate an authored SVG and return a JSON-safe, inert React element tree."""
+    def fail(message):
+        raise Blocked("MATH_INLINE_SVG", message)
+
+    if (not isinstance(value, str) or not value.strip() or len(value) > 250000
+            or "<!" in value or "<?" in value):
+        fail("Inline SVG must be bounded XML without declarations, DTDs or entities.")
+    try:
+        root = ET.fromstring(value)
+    except (ET.ParseError, ValueError, UnicodeError):
+        fail("Inline SVG is not well-formed XML.")
+    def tag_name(tag):
+        if tag.startswith("{" + _SVG_NS + "}"):
+            return tag[len(_SVG_NS) + 2:]
+        return tag
+    if tag_name(root.tag) != "svg":
+        fail("Inline SVG must have an svg root.")
+    try:
+        view = [float(v) for v in re.split(r"[\s,]+", root.attrib.get("viewBox", "").strip())]
+    except ValueError:
+        fail("Inline SVG requires a numeric viewBox.")
+    if (len(view) != 4 or any(not math.isfinite(v) or abs(v) > _LIMIT for v in view)
+            or view[2] <= 0 or view[3] <= 0):
+        fail("Inline SVG requires a positive bounded viewBox.")
+    ids, refs = set(), []
+    count = 0
+    def visit(node, depth=0):
+        nonlocal count
+        count += 1
+        tag = tag_name(node.tag)
+        if count > 3000 or depth > 32 or tag not in _SVG_TAGS or (tag == "svg" and depth):
+            fail("Unsupported SVG element or excessive SVG complexity: " + tag)
+        attrs = {}
+        for key, val in node.attrib.items():
+            if key not in _SVG_ATTRS or len(val) > 20000 or any(c in val for c in "<>\\"):
+                fail("Unsupported SVG attribute: " + key)
+            val = val.strip()
+            ref = _SVG_REF.fullmatch(val)
+            if key == "id":
+                if not _SVG_ID.fullmatch(val) or val in ids:
+                    fail("SVG IDs must be safe and unique.")
+                ids.add(val)
+            elif key in ("fill", "stroke", "stop-color"):
+                if ref:
+                    refs.append(ref.group(1))
+                elif not _SVG_PAINT.fullmatch(val):
+                    fail("SVG paint must be a color or local url(#id).")
+            elif key in ("marker-start", "marker-mid", "marker-end", "clip-path"):
+                if ref:
+                    refs.append(ref.group(1))
+                elif val != "none":
+                    fail("SVG marker and clip references must be local.")
+            elif re.search(r"url\s*\(|(?:javascript|data|https?|file)\s*:", val, re.I):
+                fail("External SVG resources are forbidden.")
+            # React uses camelCase for SVG presentation attributes.
+            prop = re.sub(r"-([a-z])", lambda m: m.group(1).upper(), key)
+            attrs[prop] = val
+        children = []
+        if node.text and (tag in ("text", "tspan") or node.text.strip()):
+            if tag not in ("text", "tspan"):
+                fail("Unexpected SVG text outside a text element.")
+            children.append(node.text)
+        for child in node:
+            children.append(visit(child, depth + 1))
+            if child.tail and (tag in ("text", "tspan") or child.tail.strip()):
+                if tag not in ("text", "tspan"):
+                    fail("Unexpected SVG text outside a text element.")
+                children.append(child.tail)
+        return {"tag": tag, "attrs": attrs, "children": children}
+
+    tree = visit(root)
+    if not set(refs).issubset(ids):
+        fail("Inline SVG references an undefined local ID.")
+    return tree
 
 
 def validate_math_script(raw, segment_ids):
@@ -222,7 +319,11 @@ def validate_math_script(raw, segment_ids):
                 if not isinstance(aid, str) or not _ID.fullmatch(aid) or aid in known:
                     raise Blocked("MATH_ACTIONS", "New elements need unique IDs per page.")
                 if kind == "add_svg":
-                    if action.get("data_ref") not in data:
+                    if "svg" in action:
+                        if "data_ref" in action:
+                            raise Blocked("MATH_INLINE_SVG", "Choose exactly one SVG format.")
+                        compile_inline_svg(action["svg"])
+                    elif not isinstance(action.get("data_ref"), str) or action["data_ref"] not in data:
                         raise Blocked("MATH_GRAPH_REF", "SVG action data_ref does not exist.")
                 else:
                     content = action.get("text" if kind == "add_text" else "latex")

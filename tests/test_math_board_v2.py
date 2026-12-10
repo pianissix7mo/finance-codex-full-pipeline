@@ -303,5 +303,56 @@ class MathBoardV2Tests(unittest.TestCase):
                     validate_math_script(math, ["b1", "b2", "b3"])
 
 
+    def test_inline_svg_contract_and_render_props(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            source = base / "input"
+            math = fixture(source)
+            svg = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 650">'
+                   '<defs><marker id="arrow" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto">'
+                   '<path d="M0 0L10 5L0 10Z" fill="#ffffff"/></marker></defs>'
+                   '<g transform="translate(10 20)"><line x1="50" y1="100" x2="300" y2="100" '
+                   'stroke="#ffffff" stroke-dasharray="5 4" marker-end="url(#arrow)"/>'
+                   '<text x="150" y="80" font-size="28" text-anchor="middle">A<tspan dy="5">1</tspan></text></g></svg>')
+            math["beats"][2]["actions"][2] = {"type": "add_svg", "id": "g1", "svg": svg}
+            validate_math_script(math, ["b1", "b2", "b3"])
+            write_json(source / "math_script.json", math)
+            job = base / "job"
+            payload = load_input(source, ROOT, job, visual_theme="style4")
+            public = base / "public" / "jobs" / "inline-test"
+            public.mkdir(parents=True)
+            ctx = {"input": payload, "root": base, "job": job, "public": public}
+            bind_math_script(ctx)
+            segments = read_json(job / "manifest.json")["segments"]
+            write_json(job / "final-timing.json", {"final_duration": 9.0, "segments": [
+                {"id": s["id"], "scene_id": s["scene_id"], "display_text": s["display_text"],
+                 "final_start": i * 3.0, "final_end": (i + 1) * 3.0}
+                for i, s in enumerate(segments)]})
+            props = read_json(prepare_remotion(ctx)[0])
+            tree = props["scenes"][-1]["mathBoard"]["right"][0]["svgTree"]
+            self.assertEqual(tree["tag"], "svg")
+            line = tree["children"][1]["children"][0]
+            self.assertEqual(line["attrs"]["strokeDasharray"], "5 4")
+            self.assertEqual(line["attrs"]["markerEnd"], "url(#arrow)")
+
+    def test_inline_svg_rejects_unsafe_or_ambiguous_input(self):
+        from pipeline.math_script import compile_inline_svg
+        for inner in ('<script>alert(1)</script>', '<foreignObject/>', '<image href="https://example.com/a"/>',
+                      '<line onclick="alert(1)"/>', '<rect fill="url(https://example.com/a)"/>',
+                      '<path marker-end="url(#missing)"/>', '<g style="fill:red"/>',
+                      '<animate attributeName="x"/>', '<g id="a"/><g id="a"/>'):
+            with self.subTest(inner=inner), self.assertRaises(Blocked):
+                compile_inline_svg('<svg viewBox="0 0 600 650">' + inner + '</svg>')
+        for svg in ('<!DOCTYPE svg [<!ENTITY x "x">]><svg viewBox="0 0 1 1">&x;</svg>',
+                    '<svg viewBox="0 0 0 1"/>', '<svg/>'):
+            with self.assertRaises(Blocked):
+                compile_inline_svg(svg)
+        with tempfile.TemporaryDirectory() as tmp:
+            math = fixture(Path(tmp) / "input")
+            math["beats"][2]["actions"][2]["svg"] = '<svg viewBox="0 0 1 1"/>'
+            with self.assertRaises(Blocked):
+                validate_math_script(math, ["b1", "b2", "b3"])
+
+
 if __name__ == "__main__":
     unittest.main()

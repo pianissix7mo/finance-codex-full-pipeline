@@ -7,7 +7,8 @@ export type VisualThemeName = 'style1' | 'style2' | 'style3' | 'style4';
 export type MathAction =
   | {type: 'add_text'; id: string; text: string}
   | {type: 'add_latex'; id: string; latex: string}
-  | {type: 'add_svg'; id: string; data_ref: string}
+  | {type: 'add_svg'; id: string; data_ref: string; svg?: never}
+  | {type: 'add_svg'; id: string; svg: string; data_ref?: never}
   | {type: 'highlight'; target_id: string}
   | {type: 'replace'; target_id: string; text?: string; latex?: string}
   | {type: 'new_page'};
@@ -17,12 +18,15 @@ export type MathBoardPage = {
   title: string;
 };
 
+export type InlineSvgNode = {tag: string; attrs: Record<string, string>; children: (InlineSvgNode | string)[]};
+
 export type MathBoardItem = {
   id: string;
   kind: 'text' | 'latex' | 'svg';
   text?: string;
   latex?: string;
   data_ref?: string;
+  svgTree?: InlineSvgNode;
 };
 
 export type MathBoardState = {

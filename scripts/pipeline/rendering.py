@@ -8,6 +8,7 @@ from pathlib import Path
 import shutil
 from .io import Blocked, digest, read_json, run, run_streamed, write_json
 from .display import _normalize_display_text
+from .math_script import compile_inline_svg
 from .concurrency import RENDER_CONCURRENCY
 
 FIRST_INFO_MAX_FRAME = 6
@@ -259,7 +260,12 @@ def prepare_math_script_remotion(ctx, *, preflight=False):
                 left.append(item)
                 active.append(action["id"])
             elif kind == "add_svg":
-                right.append({"id": action["id"], "kind": "svg", "data_ref": action["data_ref"]})
+                item = {"id": action["id"], "kind": "svg"}
+                if "svg" in action:
+                    item["svgTree"] = compile_inline_svg(action["svg"])
+                else:
+                    item["data_ref"] = action["data_ref"]
+                right.append(item)
                 active.append(action["id"])
             elif kind in ("highlight", "replace"):
                 if not mutate(left, action) and not mutate(right, action):

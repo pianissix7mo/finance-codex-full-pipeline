@@ -58,4 +58,24 @@ props["scenes"].insert(0, {
         "hasGraph": False, "readingPrompt": "Pause if you'd like to try it.", "readingCountdownSeconds": 5,
     },
 })
+# Exercise both rendering paths in the existing Windows and Linux frame smoke:
+# frame 450 remains typed SVG; frame 468 uses an independently authored inline SVG.
+import copy
+import sys
+sys.path.insert(0, str(root / "scripts"))
+from pipeline.math_script import compile_inline_svg
+typed_scene = props["scenes"][1]
+typed_scene["durationInFrames"] = 15
+inline_scene = copy.deepcopy(typed_scene)
+inline_scene["startFrame"] = 465
+inline_scene["mathBoard"]["right"] = [{"id": "c", "kind": "svg", "svgTree": compile_inline_svg(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 650">'
+    '<defs><marker id="arrow" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto">'
+    '<path d="M0 0L10 5L0 10Z" fill="#79cdf2"/></marker></defs>'
+    '<line x1="70" y1="430" x2="530" y2="430" stroke="#79cdf2" stroke-width="3" '
+    'stroke-dasharray="8 5" marker-end="url(#arrow)"/>'
+    '<rect x="150" y="150" width="220" height="160" rx="12" fill="#79cdf2" fill-opacity="0.2"/>'
+    '<text x="260" y="230" font-size="28" text-anchor="middle" fill="#eef7ff">A<tspan dy="8">1</tspan></text>'
+    '</svg>')}]
+props["scenes"].append(inline_scene)
 (root / "math-v2-smoke-props.json").write_text(json.dumps(props, ensure_ascii=False), encoding="utf-8")
