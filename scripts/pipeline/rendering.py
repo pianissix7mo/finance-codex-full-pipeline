@@ -671,21 +671,50 @@ def render(ctx):
     _prepare_render_font(ctx['root'])
     browser_args = _prepare_remotion_browser(ctx, cli)
     output = ctx['job'] / 'final.mp4'
-    # Style 3: FFmpeg performs continuous slow zoom; Remotion paints captions
-    # only where the spoken text changes. Video scenes use normal Remotion.
-    # FINANCE_STYLE3_HYBRID=0 permits old/new comparison and safe opt-out.
+    # Style 3 routing:
+    # - Pure image slideshows use style3_hybrid (FFmpeg 6% slow zoom + sampled captions).
+    # - All-MP4 and mixed image+MP4 slideshows use style3_direct (FFmpeg direct/mixed
+    #   composition + sampled captions), independently toggleable via FINANCE_STYLE3_DIRECT=0.
+    # - FINANCE_STYLE3_HYBRID=0 disables all Style 3 fast paths and runs full Remotion.
     render_concurrency = ctx.get('render_concurrency', RENDER_CONCURRENCY)
+    prior_fallback = None
     if (ctx['input'].get('mode') == 'slideshow'
             and os.getenv('FINANCE_STYLE3_HYBRID', '1') != '0'):
+        route = None
         try:
-            from .style3_hybrid import render_hybrid_style3
-            render_hybrid_style3(ctx, cli, props, output, browser_args,
-                                 render_concurrency)
-            return [output]
+            from .style3_direct import classify_style3_props
+            route = classify_style3_props(read_json(props))
         except Exception as exc:
-            print('STYLE3_HYBRID_FALLBACK ' + str(exc)[-1500:], flush=True)
-            print('REMOTION_RENDER_RESET', flush=True)
-            output.unlink(missing_ok=True)
+            print('STYLE3_ROUTE_FALLBACK ' + str(exc)[-1500:], flush=True)
+            prior_fallback = {'from': 'style3_route', 'reason': str(exc)[-1500:]}
+        if route == 'image_only':
+            try:
+                from .style3_hybrid import render_hybrid_style3
+                render_hybrid_style3(ctx, cli, props, output, browser_args,
+                                     render_concurrency)
+                return [output]
+            except Exception as exc:
+                print('STYLE3_HYBRID_FALLBACK ' + str(exc)[-1500:], flush=True)
+                print('REMOTION_RENDER_RESET', flush=True)
+                output.unlink(missing_ok=True)
+                prior_fallback = {'from': 'style3_hybrid', 'reason': str(exc)[-1500:]}
+        elif route in ('direct', 'mixed'):
+            if os.getenv('FINANCE_STYLE3_DIRECT', '1') != '0':
+                try:
+                    from .style3_direct import render_direct_style3
+                    render_direct_style3(ctx, cli, props, output, browser_args,
+                                         render_concurrency)
+                    return [output]
+                except Exception as exc:
+                    print('STYLE3_DIRECT_FALLBACK ' + str(exc)[-1500:], flush=True)
+                    print('REMOTION_RENDER_RESET', flush=True)
+                    output.unlink(missing_ok=True)
+                    prior_fallback = {
+                        'from': 'style3_direct' if route == 'direct' else 'style3_mixed_hybrid',
+                        'reason': str(exc)[-1500:],
+                    }
+            else:
+                print('STYLE3_DIRECT_DISABLED FINANCE_STYLE3_DIRECT=0', flush=True)
     # Style 4 v2: sample frames at actual visual changes and hold the
     # intervening intervals in FFmpeg. Preserve full Remotion as a safe fallback.
     # FINANCE_MATH_HYBRID=0 allows a deterministic old-vs-new benchmark.
@@ -710,13 +739,15 @@ def render(ctx):
     command.append(f'--concurrency={int(render_concurrency)}')
     command.extend(browser_args)
     if os.getenv('FINANCE_DESKTOP') == '1':
+        if prior_fallback is not None:
+            return _desktop_render(command, ctx, output, prior_fallback=prior_fallback)
         return _desktop_render(command, ctx, output)
     _run_remotion(command, ctx['root'], timeout=7200)
     return [output]
 
 
 
-def _desktop_render(command, ctx, output):
+def _desktop_render(command, ctx, output, *, prior_fallback=None):
     from studio.gpu import Monitor, detect, graphics_backend, graphics_failure, graphics_flags
     mode = os.getenv('FINANCE_GPU_MODE', 'Auto')
     use_gpu = mode != 'CPU Only' and detect().get('available', False)
@@ -795,7 +826,10 @@ def _desktop_render(command, ctx, output):
         print('REMOTION_RENDER_PROGRESS '+json.dumps(
             {'percent':100, 'frames':last_total, 'total':last_total}), flush=True)
     report = monitor.report()
-    report.update(render_concurrency=ctx.get('render_concurrency',8), elapsed_seconds=round(time.monotonic()-started,3), chromium_gl=backend, chromium_gl_requested=requested_backend, mode=mode, hardware_requested=mode != 'CPU Only', fallback=fallback,
+    report.update(render_path='full_remotion', render_concurrency=ctx.get('render_concurrency',8), elapsed_seconds=round(time.monotonic()-started,3), chromium_gl=backend, chromium_gl_requested=requested_backend, mode=mode, hardware_requested=mode != 'CPU Only', fallback=fallback,
+                  prior_fallback=prior_fallback, source_frames=last_total, output_frames=last_total,
+                  encoder_requested='h264_nvenc' if mode != 'CPU Only' else 'libx264',
+                  encoder_used='h264_nvenc' if (use_gpu and ('h264_nvenc' in logs.lower())) else ('libx264' if not use_gpu else 'unconfirmed'),
                   encoder_confirmed=use_gpu and ('h264_nvenc' in logs.lower()),
                   output_bytes=output.stat().st_size)
     report['status'] = ('NVIDIA H.264 编码已确认' if report['encoder_confirmed'] else

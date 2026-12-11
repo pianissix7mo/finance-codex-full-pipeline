@@ -217,12 +217,15 @@ def render_hybrid_style3(ctx, cli, props_file, output, browser_args, concurrency
     concat = job / "style3-caption.ffconcat"
     cap_props = job / "style3-caption-props.json"
     write_json(cap_props, dict(props, captionOnly=True), compact=True)
-    gpu = os.getenv("FINANCE_GPU_MODE", "Auto") != "CPU Only" and detect().get("available", False)
+    gpu_requested = os.getenv("FINANCE_GPU_MODE", "Auto") != "CPU Only" and detect().get("available", False)
+    gpu = gpu_requested
     graphics = {'chromium_gl_requested': graphics_backend(gpu)}
+    fallback_msg = None
     try:
         print("STYLE3_HYBRID_SAMPLE " + json.dumps({
             "caption_frames": len(frames), "source_frames": total}), flush=True)
         with Monitor() as monitor:
+            t_cap = time.monotonic()
             render_log = _render_batched_frames(
                 lambda cmd, **kw: _run_remotion(cmd, ctx["root"], **kw),
                 cli, cap_props, folder, frames, browser_args, concurrency, total, end_pct=35, graphics=graphics,
@@ -230,23 +233,35 @@ def render_hybrid_style3(ctx, cli, props_file, output, browser_args, concurrency
             paths = _frame_map(folder, frames)
             _validate_caption_plates(paths, frames, props["captions"])
             _concat_manifest(concat, paths, frames, total)
+            caption_render_seconds = round(time.monotonic() - t_cap, 3)
+            t_ff = time.monotonic()
             try:
                 encode_log = _encode(ctx, props, images, concat, output, gpu, progress_range=(35, 99))
             except RuntimeError:
                 if not gpu:
                     raise
+                fallback_msg = "NVIDIA 编码失败，安全回退 CPU (libx264)"
                 print("STYLE3_HYBRID_GPU_FALLBACK CPU encoding", flush=True)
                 output.unlink(missing_ok=True)
                 encode_log = _encode(ctx, props, images, concat, output, False, progress_range=(35, 99))
                 gpu = False
+            ffmpeg_compose_seconds = round(time.monotonic() - t_ff, 3)
         report = monitor.report()
         report.update({
-            **graphics, "mode": "style3_hybrid", "render_concurrency": int(concurrency),
+            **graphics, "mode": "style3_hybrid", "render_path": "style3_hybrid",
+            "render_concurrency": int(concurrency),
             "elapsed_seconds": round(time.monotonic()-started, 3),
-            "caption_frames": len(frames), "source_frames": total,
+            "stage_timings": {
+                "caption_render_seconds": caption_render_seconds,
+                "ffmpeg_compose_seconds": ffmpeg_compose_seconds,
+            },
+            "caption_frames": len(frames), "source_frames": total, "output_frames": total,
             "browser_frames_skipped": total-len(frames),
-            "encoder_confirmed": gpu, "output_bytes": output.stat().st_size,
-            "status": "NVIDIA H.264 编码已确认" if gpu else "CPU H.264 编码",
+            "encoder_requested": "h264_nvenc" if gpu_requested else "libx264",
+            "encoder_used": "h264_nvenc" if gpu else "libx264",
+            "encoder_confirmed": gpu, "fallback": fallback_msg,
+            "output_bytes": output.stat().st_size,
+            "status": "NVIDIA H.264 编码已确认" if gpu else ("GPU 编码失败，安全回退 CPU H.264 编码" if fallback_msg else "CPU H.264 编码"),
         })
         write_json(job / "render-diagnostics.json", report)
         (job / "render-encoder.log").write_text(

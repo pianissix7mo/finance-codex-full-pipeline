@@ -83,6 +83,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Math frame smoke produced incomplete PNG output' }
       - name: Smoke Style3 hybrid with real Remotion transparency and FFmpeg
         run: python scripts/smoke_style3_hybrid.py
+      - name: Smoke Style3 direct with real Remotion transparency and FFmpeg
+        run: python scripts/smoke_style3_direct.py
       - name: Build FinanceVideoStudio Windows x64 package
         run: python packaging/build_windows.py
       - name: Build FishAudioZIPStudio Windows x64 package
