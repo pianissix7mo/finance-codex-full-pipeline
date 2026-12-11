@@ -260,11 +260,34 @@ class Style3DirectUnitTests(unittest.TestCase):
     def test_chunking_and_encoder_args(self):
         scenes = self._all_mp4_props()["scenes"]
         media = [{"media_type": "video"} for _ in scenes]
-        self.assertEqual(len(_plan_chunks(scenes, media)), 1)
+        self.assertEqual(len(_plan_chunks(scenes, media)), 2)
+        self.assertEqual(len(_plan_chunks(scenes, media, max_single_videos=2, max_single_scenes=2)), 1)
+        ten_scenes = scenes * 5
+        ten_media = media * 5
+        self.assertEqual([len(c) for c in _plan_chunks(ten_scenes, ten_media)], [1] * 10)
+        ten_media[3] = {"media_type": "image"}
+        self.assertEqual([len(c) for c in _plan_chunks(ten_scenes, ten_media)], [1] * 10)
         self.assertEqual(len(_plan_chunks(scenes, media, max_single_videos=1, chunk_max_videos=1)), 2)
         self.assertIn("h264_nvenc", _video_encoder_args(True))
         self.assertIn("libx264", _video_encoder_args(False))
         self.assertIn("-bf", _video_encoder_args(False, chunked=True))
+
+    def test_direct_watchdog_kills_silent_process(self):
+        from pipeline.style3_direct import _run_ffmpeg_cmd
+        original_popen = subprocess.Popen
+        children = []
+
+        def silent_process(_command, **kwargs):
+            child = original_popen([sys.executable, "-c", "import time; time.sleep(30)"], **kwargs)
+            children.append(child)
+            return child
+
+        with patch.dict(os.environ, {"FINANCE_STYLE3_DIRECT_STALL_SECONDS": "1"}), \
+                patch("pipeline.style3_direct.subprocess.Popen", side_effect=silent_process):
+            with self.assertRaisesRegex(RuntimeError, "no frame advancement"):
+                _run_ffmpeg_cmd(["ffmpeg"], ROOT, 30, (25, 99), timeout=10)
+        self.assertEqual(len(children), 1)
+        self.assertIsNotNone(children[0].poll())
 
     def test_caption_crop_and_concat(self):
         with tempfile.TemporaryDirectory() as d:
