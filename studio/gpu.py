@@ -23,6 +23,42 @@ def detect():
         return {'available':r.returncode == 0,'adapter':r.stdout.strip(),'cli':cli}
     except (OSError,subprocess.SubprocessError): return {'available':False,'reason':'NVIDIA 驱动检测失败'}
 
+def graphics_backend(gpu_available=None):
+    """Desktop NVIDIA defaults to ANGLE; CPU Only always requests software GL.
+
+    FINANCE_GPU_GL=default retains Chromium's legacy selection for A/B tests.
+    A requested backend is not evidence that hardware rasterization succeeded.
+    """
+    if os.getenv('FINANCE_GPU_MODE', 'Auto') == 'CPU Only':
+        return 'swangle'
+    override = os.getenv('FINANCE_GPU_GL', '').strip().lower()
+    if override in ('angle', 'swangle', 'default'):
+        return override
+    if os.getenv('FINANCE_DESKTOP') != '1':
+        return 'default'
+    if gpu_available is None:
+        gpu_available = detect().get('available', False)
+    return 'angle' if gpu_available else 'swangle'
+
+
+def graphics_failure(exc):
+    data = getattr(exc, 'data', {})
+    evidence = ' '.join(str(data.get(k, '')) for k in ('message', 'stdout', 'stderr', 'detail')) + ' ' + str(exc)
+    evidence = evidence.lower()
+    return any(marker in evidence for marker in (
+        'gpu process', 'gpu initialization', 'gpu process isn\'t usable',
+        'failed to initialize angle', 'angle initialization', 'egl_not_initialized',
+        'egl initialization', 'failed to create context', 'context lost',
+        'failed to launch the browser', 'browser has disconnected',
+        'target closed', 'browser closed', 'gpu channel',
+        'd3d11 device', 'failed to create d3d', 'webgl context',
+    ))
+
+
+def graphics_flags(backend):
+    return [] if backend == 'default' else ['--gl=' + backend]
+
+
 class Monitor:
     def __init__(self):
         self.samples=[]; self.stop_event=threading.Event(); self.gpu=detect()

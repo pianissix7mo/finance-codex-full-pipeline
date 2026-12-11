@@ -544,6 +544,28 @@ def _math_render_error(exc):
     return None
 
 
+def _render_graphics_batch(run_command, command, backend, *, cleanup=None, **kwargs):
+    """Retry a graphics startup/context failure without abandoning the hybrid path."""
+    from studio.gpu import graphics_failure, graphics_flags
+    try:
+        return run_command([*command, *graphics_flags(backend)], **kwargs), backend
+    except Blocked as exc:
+        if backend != 'angle' or _math_render_error(exc) or not graphics_failure(exc):
+            raise
+        if cleanup:
+            cleanup()
+        print('REMOTION_GRAPHICS_FALLBACK angle -> swangle', flush=True)
+        return run_command([*command, *graphics_flags('swangle')], **kwargs), 'swangle'
+
+
+def _clear_frame_batch(folder, frames):
+    wanted = set(frames)
+    for path in folder.glob('frame_*.png'):
+        match = re.fullmatch(r'frame_(\d+)\.png', path.name)
+        if match and int(match.group(1)) in wanted:
+            path.unlink()
+
+
 def preflight_math_layout(ctx):
     """Render every authored board state locally before paid narration."""
     props_file, = prepare_math_script_remotion(ctx, preflight=True)
@@ -558,7 +580,9 @@ def preflight_math_layout(ctx):
     try:
         # MathBoardScene overflow checks depend only on board state, not opacity animation.
         frames = sorted({s['startFrame'] + min(10, max(0, s['durationInFrames'] - 1)) for s in props['scenes']})
-        preflight_concurrency = min(4, max(1, (os.cpu_count() or 2) // 2))
+        preflight_concurrency = min(4, max(1, int(ctx.get('render_concurrency', 4))), max(1, (os.cpu_count() or 2) // 2))
+        from studio.gpu import graphics_backend
+        backend = graphics_backend()
         for start in range(0, len(frames), 200):
             batch = frames[start:start + 200]
             command = [cli, 'render', 'src/index.ts', 'FinanceVideo', folder,
@@ -568,7 +592,10 @@ def preflight_math_layout(ctx):
                        f'--concurrency={preflight_concurrency}',
                        *browser_args]
             try:
-                _run_remotion(command, ctx['root'], timeout=1800)
+                _, backend = _render_graphics_batch(
+                    lambda cmd, **kw: _run_remotion(cmd, ctx['root'], **kw),
+                    command, backend, cleanup=lambda: _clear_frame_batch(folder, batch),
+                    timeout=1800)
             except Blocked as exc:
                 layout = _math_render_error(exc)
                 if layout:
@@ -690,13 +717,14 @@ def render(ctx):
 
 
 def _desktop_render(command, ctx, output):
-    from studio.gpu import Monitor, detect
+    from studio.gpu import Monitor, detect, graphics_backend, graphics_failure, graphics_flags
     mode = os.getenv('FINANCE_GPU_MODE', 'Auto')
     use_gpu = mode != 'CPU Only' and detect().get('available', False)
     gpu_flags = ['--hardware-acceleration=required','--video-bitrate=16M','--log=verbose']
     cpu_flags = ['--hardware-acceleration=disable','--gl=swangle','--log=verbose']
-    flags = gpu_flags if use_gpu else cpu_flags
-    if use_gpu and os.getenv('FINANCE_GPU_GL') == 'angle': flags = [*flags, '--gl=angle']
+    requested_backend = graphics_backend(use_gpu)
+    backend = requested_backend if use_gpu else 'swangle'
+    flags = [*gpu_flags, *graphics_flags(backend)] if use_gpu else cpu_flags
     started=time.monotonic()
     # Remotion's non-interactive verbose logger reports actual "Rendered N/TOTAL"
     # frame counts. Stream only these counts to the desktop UI, never an ETA.
@@ -734,20 +762,40 @@ def _desktop_render(command, ctx, output):
             logs = _run_remotion([*command,*flags], ctx['root'], timeout=7200,
                                 on_line=render_line)
         except Blocked as exc:
-            evidence = ' '.join(str(exc.data.get(k,'')) for k in ('stdout','stderr','message')).lower()
-            if not use_gpu or not any(k in evidence for k in ('hardware','nvenc','cuda','gpu','angle','encoder')):
+            def encoder_or_gpu_error(error):
+                evidence = ' '.join(str(error.data.get(k,'')) for k in ('stdout','stderr','message')).lower()
+                return graphics_failure(error) or any(k in evidence for k in ('hardware','nvenc','cuda','gpu','angle','encoder'))
+
+            if not use_gpu or _math_render_error(exc) or not encoder_or_gpu_error(exc):
                 raise
-            fallback = 'GPU 编码或图形启动失败，安全回退 CPU'
-            output.unlink(missing_ok=True)
-            reset_progress()
-            logs = _run_remotion([*command,*cpu_flags], ctx['root'], timeout=7200,
-                                on_line=render_line)
-            use_gpu = False
+            # GPU rasterization and NVENC are independent. A graphics-only
+            # failure should not unnecessarily disable hardware encoding.
+            if backend == 'angle' and graphics_failure(exc):
+                fallback = 'ANGLE 图形启动失败，回退软件绘图，保留 NVIDIA 编码'
+                output.unlink(missing_ok=True)
+                reset_progress()
+                backend = 'swangle'
+                try:
+                    logs = _run_remotion([*command,*gpu_flags,*graphics_flags(backend)], ctx['root'],
+                                         timeout=7200, on_line=render_line)
+                except Blocked as retry:
+                    if _math_render_error(retry) or not encoder_or_gpu_error(retry):
+                        raise
+                    use_gpu = False
+            else:
+                use_gpu = False
+            if not use_gpu:
+                fallback = 'GPU 编码或图形启动失败，安全回退 CPU'
+                backend = 'swangle'
+                output.unlink(missing_ok=True)
+                reset_progress()
+                logs = _run_remotion([*command,*cpu_flags], ctx['root'], timeout=7200,
+                                    on_line=render_line)
     if output.is_file():
         print('REMOTION_RENDER_PROGRESS '+json.dumps(
             {'percent':100, 'frames':last_total, 'total':last_total}), flush=True)
     report = monitor.report()
-    report.update(render_concurrency=ctx.get('render_concurrency',8), elapsed_seconds=round(time.monotonic()-started,3), chromium_gl=os.getenv('FINANCE_GPU_GL','default') if use_gpu else 'swangle', mode=mode, hardware_requested=mode != 'CPU Only', fallback=fallback,
+    report.update(render_concurrency=ctx.get('render_concurrency',8), elapsed_seconds=round(time.monotonic()-started,3), chromium_gl=backend, chromium_gl_requested=requested_backend, mode=mode, hardware_requested=mode != 'CPU Only', fallback=fallback,
                   encoder_confirmed=use_gpu and ('h264_nvenc' in logs.lower()),
                   output_bytes=output.stat().st_size)
     report['status'] = ('NVIDIA H.264 编码已确认' if report['encoder_confirmed'] else

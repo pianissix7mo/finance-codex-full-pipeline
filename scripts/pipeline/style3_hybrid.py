@@ -201,7 +201,7 @@ def _encode(ctx, props, images, concat, dest, use_gpu, *, progress_range=None):
 
 def render_hybrid_style3(ctx, cli, props_file, output, browser_args, concurrency):
     from .rendering import _run_remotion
-    from studio.gpu import Monitor, detect
+    from studio.gpu import Monitor, detect, graphics_backend
     started = time.monotonic()
     props = read_json(props_file)
     frames = caption_change_frames(props)
@@ -218,13 +218,14 @@ def render_hybrid_style3(ctx, cli, props_file, output, browser_args, concurrency
     cap_props = job / "style3-caption-props.json"
     write_json(cap_props, dict(props, captionOnly=True), compact=True)
     gpu = os.getenv("FINANCE_GPU_MODE", "Auto") != "CPU Only" and detect().get("available", False)
+    graphics = {'chromium_gl_requested': graphics_backend(gpu)}
     try:
         print("STYLE3_HYBRID_SAMPLE " + json.dumps({
             "caption_frames": len(frames), "source_frames": total}), flush=True)
         with Monitor() as monitor:
             render_log = _render_batched_frames(
                 lambda cmd, **kw: _run_remotion(cmd, ctx["root"], **kw),
-                cli, cap_props, folder, frames, browser_args, concurrency, total, end_pct=35,
+                cli, cap_props, folder, frames, browser_args, concurrency, total, end_pct=35, graphics=graphics,
             )
             paths = _frame_map(folder, frames)
             _validate_caption_plates(paths, frames, props["captions"])
@@ -240,7 +241,7 @@ def render_hybrid_style3(ctx, cli, props_file, output, browser_args, concurrency
                 gpu = False
         report = monitor.report()
         report.update({
-            "mode": "style3_hybrid", "render_concurrency": int(concurrency),
+            **graphics, "mode": "style3_hybrid", "render_concurrency": int(concurrency),
             "elapsed_seconds": round(time.monotonic()-started, 3),
             "caption_frames": len(frames), "source_frames": total,
             "browser_frames_skipped": total-len(frames),

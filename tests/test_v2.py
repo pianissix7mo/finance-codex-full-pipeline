@@ -198,6 +198,51 @@ class RecoveryAndGpuTests(unittest.TestCase):
             with patch.dict(os.environ,{'FINANCE_GPU_MODE':'Auto'}),patch('studio.gpu.detect',return_value={'available':True}),patch('studio.gpu.Monitor',return_value=nullcontext(monitor)),patch.object(rendering,'_run_remotion',side_effect=render_command):
                 rendering._desktop_render(['remotion','render'],{'root':root,'job':root,'render_concurrency':8},out)
             self.assertIn('--hardware-acceleration=required',calls[0]);self.assertIn('--hardware-acceleration=disable',calls[1]);self.assertEqual(read_json(root/'render-diagnostics.json')['render_concurrency'],8)
+    def test_desktop_graphics_defaults_and_cpu_only(self):
+        from studio.gpu import graphics_backend
+        with patch.dict(os.environ, {'FINANCE_DESKTOP':'1','FINANCE_GPU_MODE':'Auto','FINANCE_GPU_GL':''}):
+            self.assertEqual(graphics_backend(True),'angle')
+            self.assertEqual(graphics_backend(False),'swangle')
+        with patch.dict(os.environ, {'FINANCE_DESKTOP':'1','FINANCE_GPU_MODE':'GPU Preferred','FINANCE_GPU_GL':'default'}):
+            self.assertEqual(graphics_backend(True),'default')
+        with patch.dict(os.environ, {'FINANCE_DESKTOP':'1','FINANCE_GPU_MODE':'CPU Only','FINANCE_GPU_GL':'angle'}):
+            self.assertEqual(graphics_backend(True),'swangle')
+
+    def test_sampled_frame_graphics_retry_keeps_hybrid(self):
+        from pipeline.rendering import _render_graphics_batch
+        from unittest.mock import Mock
+        run=Mock(side_effect=[Blocked('COMMAND_FAILED','GPU process is not usable'), 'ok'])
+        cleanup=Mock()
+        result, backend = _render_graphics_batch(run, ['remotion','render'], 'angle', cleanup=cleanup, timeout=60)
+        self.assertEqual((result,backend),('ok','swangle'))
+        self.assertIn('--gl=angle',run.call_args_list[0].args[0])
+        self.assertIn('--gl=swangle',run.call_args_list[1].args[0])
+        cleanup.assert_called_once()
+        run=Mock(side_effect=Blocked('COMMAND_FAILED','missing input asset'))
+        with self.assertRaises(Blocked):
+            _render_graphics_batch(run,['remotion','render'],'angle')
+        run.assert_called_once()
+
+    def test_full_graphics_retry_retains_nvenc(self):
+        from pipeline import rendering
+        from contextlib import nullcontext
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp);out=root/'final.mp4';calls=[]
+            monitor=Mock();monitor.report.return_value={}
+            def render_command(cmd,*args,**kw):
+                calls.append(cmd)
+                if len(calls)==1:raise Blocked('COMMAND_FAILED','GPU process is not usable')
+                out.write_bytes(b'media');return 'h264_nvenc'
+            with patch.dict(os.environ,{'FINANCE_DESKTOP':'1','FINANCE_GPU_MODE':'Auto','FINANCE_GPU_GL':''}),patch('studio.gpu.detect',return_value={'available':True}),patch('studio.gpu.Monitor',return_value=nullcontext(monitor)),patch.object(rendering,'_run_remotion',side_effect=render_command):
+                rendering._desktop_render(['remotion','render'],{'root':root,'job':root,'render_concurrency':4},out)
+            self.assertIn('--gl=angle',calls[0])
+            self.assertIn('--gl=swangle',calls[1])
+            self.assertIn('--hardware-acceleration=required',calls[1])
+            diag=read_json(root/'render-diagnostics.json')
+            self.assertEqual(diag['chromium_gl_requested'],'angle')
+            self.assertEqual(diag['chromium_gl'],'swangle')
+            self.assertTrue(diag['encoder_confirmed'])
+
     def test_pending_processing_keeps_media_and_then_confirms_without_reupload(self):
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp);source=root/'input';source.mkdir();job=root/'work/jobs/test';calls=[]

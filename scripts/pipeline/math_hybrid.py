@@ -308,9 +308,14 @@ def _encode_ffmpeg(ctx, concat_file, props, dest, use_gpu, *, progress_range=Non
     return stderr
 
 
-def _render_batched_frames(run_remotion, cli, props_file, folder, frames, browser_args, concurrency, total, *, end_pct=60):
+def _render_batched_frames(run_remotion, cli, props_file, folder, frames, browser_args, concurrency, total, *, end_pct=60, graphics=None):
     """Render selected Remotion frames in CLI-safe chunks with live progress updates."""
     frame_pattern = re.compile(r"\bRendered\s+(\d+)\s*/\s*(\d+)\b")
+    from studio.gpu import graphics_backend
+    from .rendering import _render_graphics_batch, _clear_frame_batch
+    graphics = graphics if graphics is not None else {}
+    backend = graphics.get('chromium_gl_requested') or graphics_backend()
+    graphics['chromium_gl_requested'] = backend
     chunk_size = 400
     logs = []
     completed_before = 0
@@ -322,9 +327,6 @@ def _render_batched_frames(run_remotion, cli, props_file, folder, frames, browse
                "--sequence", "--image-format=png",
                "--image-sequence-pattern=frame_[frame].[ext]",
                "--concurrency=" + str(int(concurrency)), "--log=verbose", *browser_args]
-        if os.getenv("FINANCE_GPU_GL") == "angle":
-            cmd.append("--gl=angle")
-
         def on_line(line, base=completed_before):
             nonlocal last_pct
             match = frame_pattern.search(line)
@@ -336,8 +338,14 @@ def _render_batched_frames(run_remotion, cli, props_file, folder, frames, browse
                 last_pct = pct
                 _emit_render_progress(pct, min(total, int(total * pct / 100)), total)
 
-        logs.append(run_remotion(cmd, timeout=7200, on_line=on_line))
+        log, backend = _render_graphics_batch(
+            run_remotion, cmd, backend, cleanup=lambda: _clear_frame_batch(folder, batch),
+            timeout=7200, on_line=on_line,
+        )
+        logs.append(log)
         completed_before += len(batch)
+    graphics['chromium_gl'] = backend
+    graphics['graphics_fallback'] = backend != graphics['chromium_gl_requested']
     return "\n".join(logs)
 
 
@@ -348,7 +356,7 @@ def render_hybrid_math(ctx, cli, props_file, output, browser_args, concurrency):
     Intermediate source PNGs are always removed (final MP4 is not removed).
     """
     from .rendering import _run_remotion
-    from studio.gpu import detect, Monitor
+    from studio.gpu import detect, Monitor, graphics_backend
     started = time.monotonic()
     props = read_json(props_file)
     frames = changing_frames(props)
@@ -362,6 +370,7 @@ def render_hybrid_math(ctx, cli, props_file, output, browser_args, concurrency):
     concat_file = Path(ctx["job"]) / "math-hybrid.ffconcat"
     log = ""
     use_gpu = os.getenv("FINANCE_GPU_MODE", "Auto") != "CPU Only" and detect().get("available", False)
+    graphics = {'chromium_gl_requested': graphics_backend(use_gpu)}
     try:
         print("MATH_HYBRID_SAMPLE " + json.dumps({
             "selected": len(frames), "total": total,
@@ -371,7 +380,7 @@ def render_hybrid_math(ctx, cli, props_file, output, browser_args, concurrency):
         with Monitor() as monitor:
             log = _render_batched_frames(
                 lambda cmd, **kw: _run_remotion(cmd, ctx["root"], **kw),
-                cli, props_file, folder, frames, browser_args, concurrency, total, end_pct=65,
+                cli, props_file, folder, frames, browser_args, concurrency, total, end_pct=65, graphics=graphics,
             )
             paths = _frame_map(folder, frames)
             _concat_manifest(concat_file, paths, frames, total)
@@ -386,7 +395,7 @@ def render_hybrid_math(ctx, cli, props_file, output, browser_args, concurrency):
                 use_gpu = False
         report = monitor.report()
         report.update({
-            "mode": "math_hybrid", "render_concurrency": int(concurrency),
+            **graphics, "mode": "math_hybrid", "render_concurrency": int(concurrency),
             "elapsed_seconds": round(time.monotonic() - started, 3),
             "selected_frames": len(frames), "source_frames": total,
             "skipped_browser_frames": total - len(frames),

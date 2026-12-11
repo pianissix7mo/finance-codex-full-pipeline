@@ -77,7 +77,7 @@ class App:
         self.gpu_mode=self.selector(slots[0],3,'GPU 加速')
         self.gpu_mode['values']=['Auto','GPU Preferred','CPU Only'];self.gpu_mode.set('Auto')
         self.concurrency=self.selector(slots[1],3,'渲染并发')
-        self.concurrency['values']=['Auto','4','6','8'];self.concurrency.set('Auto')
+        self.concurrency['values']=['Auto','2','4','6','8'];self.concurrency.set('Auto')
         saved_output_dir=str(self.profiles.data['last'].get('output_dir') or '').strip() or r'E:\FinanceVideo'
         self.output_dir=tk.StringVar(value=saved_output_dir)
         ttk.Label(slots[2],text='本地 MP4 输出目录',style='Panel.TLabel').grid(row=3,column=0,columnspan=2,sticky='w',pady=(px(8),px(4)))
@@ -552,7 +552,7 @@ class App:
             voice={'reference':''}
         channel=self.selection('channels',self.channel)
         # Auto is a bounded starting point, not a benchmark result for the user's machine.
-        count=min(8,max(1,(os.cpu_count() or 4)//2)) if self.concurrency.get()=='Auto' else int(self.concurrency.get())
+        count=min(4,max(1,(os.cpu_count() or 4)//2)) if self.concurrency.get()=='Auto' else int(self.concurrency.get())
         visual_theme=VISUAL_STYLE_LABEL_TO_ID.get(self.visual_theme.get())
         if visual_theme is None:raise ValueError('请选择有效的视频视觉风格。')
         result={'fish':fish,'voice':voice,'channel':channel,'gpu':self.gpu_mode.get(),'visual_theme':visual_theme,'concurrency':count}
