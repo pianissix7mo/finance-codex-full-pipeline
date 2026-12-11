@@ -20,6 +20,8 @@ import json
 import math
 import os
 import re
+import queue
+import threading
 import shutil
 import subprocess
 import time
@@ -32,7 +34,6 @@ from .math_hybrid import (
     _emit_render_progress,
     _frame_map,
     _render_batched_frames,
-    _run_ffmpeg_with_progress,
     caption_visible,
     split_caption,
 )
@@ -44,10 +45,10 @@ VIDEO_EXTENSIONS = (".mp4",)
 IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".webp")
 
 # Resource caps to prevent unbounded simultaneous MP4 decoders in one pass.
-MAX_SINGLE_PASS_VIDEOS = 16
-MAX_SINGLE_PASS_SCENES = 24
-CHUNK_MAX_VIDEOS = 10
-CHUNK_MAX_SCENES = 16
+MAX_SINGLE_PASS_VIDEOS = 1
+MAX_SINGLE_PASS_SCENES = 1
+CHUNK_MAX_VIDEOS = 1
+CHUNK_MAX_SCENES = 1
 VIDEO_DECODER_THREADS = 2
 MP4_TIMESCALE = 15360  # 30 * 512: exact integer ticks per 30fps frame.
 CAPTION_BBOX_PAD = 4
@@ -655,19 +656,79 @@ def _verify_direct_output(dest, expected_frames, expected_duration, *, video_onl
     return result
 
 
-def _run_ffmpeg_cmd(cmd, cwd, total_frames, progress_range, timeout=7200):
-    if progress_range is not None and total_frames > 0:
-        return _run_ffmpeg_with_progress(
-            cmd, cwd, total_frames, progress_range[0], progress_range[1], timeout=timeout
-        )
+def _run_ffmpeg_cmd(cmd, cwd, total_frames, progress_range, timeout=7200, *,
+                    frame_offset=0, display_total=None):
+    """Monitor real frame advancement even when FFmpeg stops writing stdout."""
+    stall_limit = _env_positive_int("FINANCE_STYLE3_DIRECT_STALL_SECONDS", 90)
+    command = [cmd[0], "-progress", "pipe:1", "-nostats", *cmd[1:]]
     creationflags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
-    done = subprocess.run(
-        cmd, cwd=cwd, capture_output=True, text=True,
-        encoding="utf-8", errors="replace", timeout=timeout,
-        creationflags=creationflags,
-    )
-    return done.returncode, done.stderr
+    proc = subprocess.Popen(command, cwd=cwd, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, text=True, encoding="utf-8",
+                            errors="replace", bufsize=1, creationflags=creationflags)
+    messages = queue.Queue()
+    stderr = []
 
+    def read_progress():
+        try:
+            for line in proc.stdout:
+                messages.put(line)
+        finally:
+            messages.put(None)
+
+    def read_errors():
+        for line in proc.stderr:
+            stderr.append(line)
+            if len(stderr) > 2000:
+                del stderr[:1000]
+
+    readers = [threading.Thread(target=fn, daemon=True) for fn in (read_progress, read_errors)]
+    for reader in readers:
+        reader.start()
+    started = last_advance = time.monotonic()
+    last_frame = 0
+    last_pct = -1
+    stdout_done = False
+    display_total = display_total or total_frames
+    try:
+        while True:
+            now = time.monotonic()
+            if now - started >= timeout or now - last_advance >= stall_limit:
+                reason = "hard timeout" if now - started >= timeout else "no frame advancement"
+                raise RuntimeError(f"FFmpeg {reason} at frame {last_frame}/{total_frames} "
+                                   f"(stall limit {stall_limit}s)")
+            if stdout_done and proc.poll() is not None:
+                break
+            try:
+                line = messages.get(timeout=0.25)
+            except queue.Empty:
+                continue
+            if line is None:
+                stdout_done = True
+                continue
+            if not line.startswith("frame="):
+                continue
+            raw = line.split("=", 1)[1].strip()
+            if not raw.isdigit():
+                continue
+            frame = min(total_frames, int(raw))
+            if frame > last_frame:
+                last_frame = frame
+                last_advance = time.monotonic()
+            if progress_range is not None and total_frames > 0:
+                lo, hi = progress_range
+                pct = min(hi, lo + int((hi - lo) * last_frame / total_frames))
+                if pct > last_pct:
+                    last_pct = pct
+                    _emit_render_progress(pct, min(display_total, frame_offset + last_frame), display_total)
+        return proc.returncode, "".join(stderr)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        for reader in readers:
+            reader.join(timeout=5)
+        for stream in (proc.stdout, proc.stderr):
+            stream.close()
 
 def _encode_single_pass(root, work_dir, pairs, audio_path, caption_concat, crop_box,
                         total_frames, partial_dest, use_gpu, *, progress_range=None):
@@ -756,7 +817,10 @@ def _encode_chunked(root, work_dir, chunks, intervals, text_to_frame, caption_pa
             p0 = start_pct + int((encode_end_pct - start_pct) * done_frames / total_frames)
             p1 = start_pct + int((encode_end_pct - start_pct) * (done_frames + chunk_frames) / total_frames)
             chunk_range = (p0, max(p0, p1))
-        code, stderr = _run_ffmpeg_cmd(cmd, root, chunk_frames, chunk_range, timeout=7200)
+        print(f"STYLE3_DIRECT_CHUNK_START {chunk_idx + 1}/{len(chunks)} "
+              f"frames={chunk_frames} encoder={'h264_nvenc' if use_gpu else 'libx264'}", flush=True)
+        code, stderr = _run_ffmpeg_cmd(cmd, root, chunk_frames, chunk_range, timeout=7200,
+                                       frame_offset=done_frames, display_total=total_frames)
         if code:
             raise RuntimeError(f"FFmpeg direct chunk {chunk_idx} error: " + stderr[-3000:])
         if not chunk_out.is_file() or chunk_out.stat().st_size < 1024:
@@ -765,6 +829,7 @@ def _encode_chunked(root, work_dir, chunks, intervals, text_to_frame, caption_pa
         logs.append(f"[chunk {chunk_idx}: {chunk_frames} frames]\n{stderr}")
         chunk_files.append(chunk_out)
         done_frames += chunk_frames
+        print(f"STYLE3_DIRECT_CHUNK_OK {chunk_idx + 1}/{len(chunks)} frames={done_frames}/{total_frames}", flush=True)
 
     chunks_concat = chunk_dir / "chunks.ffconcat"
     concat_lines = ["ffconcat version 1.0"]
@@ -786,7 +851,9 @@ def _encode_chunked(root, work_dir, chunks, intervals, text_to_frame, caption_pa
         str(partial_dest),
     ]
     mux_range = (encode_end_pct, end_pct) if progress_range is not None else None
-    code, mux_stderr = _run_ffmpeg_cmd(mux_cmd, root, total_frames, mux_range, timeout=3600)
+    print("STYLE3_DIRECT_MUX_START", flush=True)
+    code, mux_stderr = _run_ffmpeg_cmd(mux_cmd, root, total_frames, mux_range, timeout=3600,
+                                       frame_offset=total_frames, display_total=total_frames)
     if code:
         raise RuntimeError("FFmpeg direct chunk concat/mux error: " + mux_stderr[-3000:])
     if not partial_dest.is_file() or partial_dest.stat().st_size < 2048:
@@ -921,7 +988,7 @@ def render_direct_style3(ctx, cli, props_file, output, browser_args, concurrency
                         raise
                     gpu_fallback_reason = str(exc)[-1500:]
                     fallback_msg = "NVIDIA 编码失败，安全回退 CPU (libx264)"
-                    print("STYLE3_DIRECT_GPU_FALLBACK CPU encoding", flush=True)
+                    print("STYLE3_DIRECT_GPU_FALLBACK CPU encoding: " + gpu_fallback_reason, flush=True)
                     partial_output.unlink(missing_ok=True)
                     gpu = False
 
