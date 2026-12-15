@@ -379,15 +379,22 @@ def import_precomputed_tts(ctx):
     try:
         if not source.is_dir() or source.is_symlink():
             raise ValueError('tts must be a regular directory')
-        if ctx['input'].get('mode') != 'slideshow':
-            raise ValueError('precomputed TTS currently supports slideshow inputs only')
+        mode = ctx['input'].get('mode')
+        if mode not in ('slideshow', 'math_board', 'math_board_v2'):
+            raise ValueError('precomputed TTS requires slideshow or math board inputs')
         expected = read_json(job/'manifest.json')
         supplied_path = source/'manifest.json'
         supplied = read_json(supplied_path)
         validation = read_json(source/'manifest-validation.json')
         if validation.get('ok') is not True or validation.get('manifest_sha256') != digest(supplied_path):
             raise ValueError('exported manifest validation receipt does not match')
-        if not _manifests_compatible(supplied, expected):
+        # Math beats are authoritative: do not allow slideshow legacy rewrites.
+        compatible = (_manifests_compatible(supplied, expected) if mode == 'slideshow'
+                      else supplied == expected and supplied.get('mode') == mode)
+        # A v2 math script may intentionally carry the legacy math_board manifest mode.
+        if mode == 'math_board_v2' and supplied == expected and supplied.get('mode') == 'math_board':
+            compatible = True
+        if not compatible:
             raise ValueError('exported manifest differs from the validated narration, language or segments')
         portable = read_json(source/'rendered_segments.json')
         # Legacy free-model audio is import-only; new API requests use MODEL.

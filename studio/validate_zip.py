@@ -11,7 +11,7 @@ def validate(source,root,visual_theme='style3'):
     precomputed=False
     with tempfile.TemporaryDirectory(prefix='finance-v2-validate-') as temp:
         inputs=load_input(folder,root,temp,visual_theme=visual_theme)
-        if visual_theme == 'style3' and (Path(inputs['narration']).parent / 'tts').exists():
+        if (Path(inputs['narration']).parent / 'tts').exists():
             from contextlib import redirect_stdout
             from pipeline.stages import import_precomputed_tts
             with redirect_stdout(sys.stderr):

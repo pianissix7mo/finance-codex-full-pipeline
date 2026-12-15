@@ -315,6 +315,70 @@ def locate_narration(archive, files):
     return item
 
 
+def _frozen_math_manifest(archive, files, narration, raw, language):
+    """Use the authored math beats verbatim; never rebuild them as slides."""
+    parent = PurePosixPath(narration.filename).parent
+    candidates = [
+        item for item in files
+        if PurePosixPath(item.filename).name.casefold() == "fish_manifest.json"
+        and PurePosixPath(item.filename).parent == parent
+    ]
+    math_assets = any(
+        PurePosixPath(item.filename).parent == parent
+        and PurePosixPath(item.filename).name.casefold() in ("math_script.json", "math_visuals.json")
+        for item in files
+    )
+    if len(candidates) != 1:
+        if math_assets or len(candidates) > 1:
+            raise ValueError("Math ZIP requires one unambiguous fish_manifest.json beside the narration")
+        return None
+    item = candidates[0]
+    if item.file_size > 4 * 1024 * 1024:
+        raise ValueError("Fish manifest exceeds 4 MiB")
+    try:
+        manifest = json.loads(archive.read(item).decode("utf-8-sig"))
+    except (ValueError, UnicodeError):
+        if math_assets:
+            raise ValueError("Invalid math Fish manifest")
+        return None
+    if not isinstance(manifest, dict) or manifest.get("mode") not in ("math_board", "math_board_v2"):
+        if math_assets:
+            raise ValueError("Math ZIP requires a math_board or math_board_v2 Fish manifest")
+        return None
+    if PurePosixPath(narration.filename).name != "original_narration.txt":
+        raise ValueError("Math ZIP requires original_narration.txt")
+    lines = raw.decode("utf-8-sig").splitlines()
+    title_index = next((i for i, line in enumerate(lines) if line.strip()), None)
+    title = lines[title_index].strip().lstrip("#").strip() if title_index is not None else ""
+    body = "\n".join(lines[title_index + 1:]) if title_index is not None else ""
+    if (not title or len(title) > 100 or not body.strip()
+            or manifest.get("schema_version") != 2
+            or manifest.get("source_sha256") != hashlib.sha256(raw).hexdigest()
+            or manifest.get("source_body_text") != body
+            or manifest.get("closing_appended") is not False
+            or manifest.get("language") not in ("en", "zh")):
+        raise ValueError("Frozen math narration and Fish manifest mismatch")
+    if language != "auto" and language != manifest["language"]:
+        raise ValueError("Selected language differs from the frozen math manifest; use Auto")
+    segments = manifest.get("segments")
+    if not isinstance(segments, list) or not 1 <= len(segments) <= 150:
+        raise ValueError("Math narration requires 1-150 authored Fish beats")
+    ids = []
+    for index, segment in enumerate(segments, 1):
+        if (not isinstance(segment, dict)
+                or not isinstance(segment.get("id"), str)
+                or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", segment["id"])
+                or segment.get("scene_id") != f"scene-{index:03d}"
+                or any(not isinstance(segment.get(key), str) or not segment[key].strip()
+                       for key in ("display_text", "tts_text"))
+                or not isinstance(segment.get("tts_replacements"), list)):
+            raise ValueError("Invalid authored math beat or scene order")
+        ids.append(segment["id"])
+    if len(set(ids)) != len(ids):
+        raise ValueError("Duplicate math beat IDs")
+    return manifest
+
+
 def prepare_zip(source, job, language):
     with zipfile.ZipFile(source) as archive:
         files = [item for item in validated_members(archive) if not _is_ignored_junk(item.filename)]
@@ -329,6 +393,9 @@ def prepare_zip(source, job, language):
         ):
             raise ValueError("Input already contains TTS; refusing to overwrite or regenerate")
         raw = archive.read(narration)
+        math_manifest = _frozen_math_manifest(archive, files, narration, raw, language)
+        if math_manifest is not None:
+            return math_manifest, prefix, narration.filename
         pronunciation_files = [
             i for i in files
             if PurePosixPath(i.filename).name.casefold() == "fish_pronunciation.json"
