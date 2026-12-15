@@ -188,6 +188,8 @@ def run_checked(script, *args, capture=False, log_file=None, stop_event=None):
         else [sys.executable, "-u", str(ROOT / "scripts" / script)]
     )
     env = os.environ.copy()
+    if script == "validate_manifest.py":
+        env = {k: v for k, v in env.items() if not k.startswith("FISH_")}
     env["PYTHONUTF8"] = "1"
     env["PYTHONUNBUFFERED"] = "1"
     if not frozen:
@@ -494,12 +496,12 @@ def _cleanup_exported_audio(job):
             pass
 
 
-def collect_inputs(sources, output):
+def collect_inputs(sources, output=None):
     files = {}
     for item in sources:
         source = Path(item).resolve()
         if source.is_dir():
-            if output.is_relative_to(source):
+            if output is not None and output.is_relative_to(source):
                 raise ValueError("Output must be outside input folders")
             candidates = (
                 (p, p.relative_to(source))
@@ -524,7 +526,7 @@ def collect_inputs(sources, output):
         if key in names and names[key] != file:
             raise ValueError("Duplicate output filename; rename one ZIP: " + str(relative))
         names[key] = file
-        if (output / relative).resolve() == file:
+        if output is not None and (output / relative).resolve() == file:
             raise ValueError("Input and output ZIP are the same")
     # Sort the final deduplicated ZIPs globally, not by folder or picker order.
     return sorted(files.items(), key=lambda item: filename_sort_key(item[0]))
@@ -629,6 +631,55 @@ def _describe_tts_failure(error_info: dict | None, exc: BaseException):
 
     detail = f"配音失败（非暂时性错误，详见诊断日志）：{message}"
     return ("stop", "配音失败", detail, None, False)
+
+
+def _prepare_checked(file, job, language):
+    """Shared by offline preflight and production, including the frozen EXE."""
+    manifest, prefix, narration_name = prepare_zip(file, job, language)
+    manifest_path = job / "manifest.json"
+    if manifest_path.exists():
+        if json.loads(manifest_path.read_text(encoding="utf-8")) != manifest:
+            raise ValueError("Manifest changed; reconcile before resuming")
+    else:
+        write_json(manifest_path, manifest, compact=True)
+    try:
+        checked = json.loads(run_checked("validate_manifest.py", manifest_path, capture=True).stdout)
+    except subprocess.CalledProcessError as exc:
+        # The standalone validator emits one diagnostic; a frozen internal command
+        # may report a traceback. Do not bury the segment and reason in a command line.
+        detail = (exc.stderr or "").strip().splitlines()
+        if detail:
+            raise ValueError(detail[-1]) from exc
+        raise
+    if checked.get("ok") is not True:
+        raise ValueError("Manifest failed validation")
+    checked["manifest_sha256"] = digest(manifest_path)
+    write_json(job / "manifest-validation.json", checked)
+    return manifest, manifest_path, prefix, narration_name
+
+
+def validate_only(sources, language="auto", *, stop_event=None, report=print):
+    """Check all inputs, with no output directory, Fish slot, account or synthesis."""
+    files = collect_inputs(sources)
+    failed = 0
+    for index, (file, relative) in enumerate(files, 1):
+        if stop_event is not None and stop_event.is_set():
+            raise _BatchCancelled("用户已停止验证")
+        try:
+            with tempfile.TemporaryDirectory(prefix="fish-validate-") as tmp:
+                _prepare_checked(file, Path(tmp), language)
+        except _BatchCancelled:
+            raise
+        except Exception as exc:
+            # A damaged archive or malformed manifest must not hide later issues.
+            failed += 1
+            report(f"[{index}/{len(files)}] 验证失败：{relative}（{exc or type(exc).__name__}）")
+        else:
+            report(f"[{index}/{len(files)}] 验证通过：{relative}")
+    if stop_event is not None and stop_event.is_set():
+        raise _BatchCancelled("用户已停止验证")
+    report(f"离线验证完成：{len(files) - failed} 通过，{failed} 失败。未配音。")
+    return failed
 
 
 def batch(
@@ -743,18 +794,7 @@ def _batch(source, output, language, delay, concurrency, *, stop_event=None):
                         continue
 
                     try:
-                        manifest, prefix, narration_name = prepare_zip(file, job, language)
-                        manifest_path = job / "manifest.json"
-                        if manifest_path.exists():
-                            if json.loads(manifest_path.read_text(encoding="utf-8")) != manifest:
-                                raise ValueError("Manifest changed; reconcile before resuming")
-                        else:
-                            write_json(manifest_path, manifest, compact=True)
-                        checked = json.loads(run_checked("validate_manifest.py", manifest_path, capture=True).stdout)
-                        if checked.get("ok") is not True:
-                            raise ValueError("Manifest failed validation")
-                        checked["manifest_sha256"] = digest(manifest_path)
-                        write_json(job / "manifest-validation.json", checked)
+                        manifest, manifest_path, prefix, narration_name = _prepare_checked(file, job, language)
                     except (
                         Blocked,
                         ValueError,
@@ -1168,6 +1208,37 @@ def gui():
         status.set("正在停止…")
         threading.Thread(target=terminate_active, daemon=True).start()
 
+    def preflight():
+        nonlocal busy
+        if busy:
+            return
+        if not paths:
+            messagebox.showerror("Missing input", "请先拖入 ZIP 或文件夹。")
+            return
+        selected, language = list(paths), lang.get()
+        cancel_requested.clear()
+        busy = True
+        check_button.config(state="disabled")
+        button.config(state="disabled")
+        stop_button.config(state="normal")
+        status.set("离线验证中")
+
+        def work():
+            def report(line):
+                messages.put(("log", line + "\n"))
+
+            try:
+                failed = validate_only(selected, language, stop_event=cancel_requested, report=report)
+                result = f"验证结束：{failed} 失败" if failed else "验证全部通过"
+            except _BatchCancelled:
+                result = "已停止验证"
+            except Exception as exc:
+                report(f"无法验证：{exc}")
+                result = "验证未完成"
+            messages.put(("done", result))
+
+        threading.Thread(target=work, daemon=True).start()
+
     def start():
         nonlocal busy
         values = {k: v.get().strip() for k, v in fields.items()}
@@ -1214,6 +1285,7 @@ def gui():
         language = lang.get()
         cancel_requested.clear()
         busy = True
+        check_button.config(state="disabled")
         button.config(state="disabled")
         stop_button.config(state="normal")
         status.set("运行中")
@@ -1317,6 +1389,7 @@ def gui():
             status.set(latest_status)
         if done_value is not None:
             busy = False
+            check_button.config(state="normal")
             button.config(state="normal")
             stop_button.config(state="disabled")
             status.set(done_value)
@@ -1338,6 +1411,8 @@ def gui():
             return
         window.destroy()
 
+    check_button = ttk.Button(actions, text="验证全部 ZIP（不配音）", command=preflight)
+    check_button.pack(side="left", padx=(0, 8))
     button = ttk.Button(actions, text="Generate Fish Audio", command=start)
     button.pack(side="left")
     stop_button = ttk.Button(actions, text="Stop", command=stop_batch, state="disabled")
@@ -1360,6 +1435,12 @@ if __name__ == "__main__":
             from fish_tts import main
         elif script == "validate_manifest.py":
             from validate_manifest import main
+            try:
+                raise SystemExit(main())
+            except Exception as exc:
+                # Emit a useful error on the captured pipe even in a windowed build.
+                print(f"manifest validation failed: {exc}", file=sys.stderr, flush=True)
+                raise SystemExit(2)
         else:
             raise SystemExit("Unsupported internal command")
         raise SystemExit(main())
@@ -1370,12 +1451,15 @@ if __name__ == "__main__":
         inputs = parser.add_mutually_exclusive_group(required=True)
         inputs.add_argument("--input", nargs="+")
         inputs.add_argument("--queue-file")
-        parser.add_argument("--output", required=True)
+        parser.add_argument("--output")
+        parser.add_argument("--validate-only", action="store_true", help="Check input ZIPs offline without Fish or output files")
         parser.add_argument("--language", choices=("auto", "zh", "en"), default="auto")
         parser.add_argument("--delay", type=int, default=DEFAULT_DELAY)
         parser.add_argument("--concurrency", type=int, choices=range(1, 5), default=DEFAULT_CONCURRENCY)
         parser.add_argument("--runtime-credentials-stdin", action="store_true")
         args = parser.parse_args()
+        if not args.validate_only and not args.output:
+            parser.error("--output is required for audio generation")
         cli_stop = threading.Event()
         for _sig_name in ("SIGINT", "SIGTERM"):
             _sig = getattr(signal, _sig_name, None)
@@ -1385,10 +1469,13 @@ if __name__ == "__main__":
                 except (OSError, ValueError):
                     pass
         try:
+            sources = args.input or json.loads(Path(args.queue_file).read_text(encoding="utf-8"))
+            if args.validate_only:
+                failed = validate_only(sources, args.language, stop_event=cli_stop)
+                raise SystemExit(1 if failed else 0)
             if args.runtime_credentials_stdin:
                 from pipeline.runtime import hydrate_credentials
                 hydrate_credentials(sys.stdin)
-            sources = args.input or json.loads(Path(args.queue_file).read_text(encoding="utf-8"))
             batch(sources, args.output, args.language, args.delay, args.concurrency, stop_event=cli_stop)
         except _BatchCancelled:
             raise SystemExit(130)

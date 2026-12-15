@@ -27,6 +27,70 @@ from fish_audio_only import (
 
 
 class FishAudioZipTests(unittest.TestCase):
+
+    def test_offline_cli_preserves_inputs_and_reports_bad_segment_then_continues(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "01.zip").write_bytes(b"not a zip")
+            body = "Compare to-2 now."
+            raw = ("# Title\n" + body).encode()
+            for name, fixed in (("02.zip", False), ("03.zip", True)):
+                beat = {
+                    "id": "b7", "scene_id": "scene-001", "display_text": body,
+                    "tts_text": body.replace("to-2", "to-two") if fixed else body,
+                    "tts_replacements": [
+                        {"kind": "english_number", "original": "to-2", "spoken": "to-two"}
+                    ] if fixed else [],
+                }
+                manifest = {
+                    "mode": "math_board_v2", "schema_version": 2, "language": "en",
+                    "source_body_text": body, "source_sha256": hashlib.sha256(raw).hexdigest(),
+                    "closing_appended": False, "segments": [beat],
+                }
+                with zipfile.ZipFile(root / name, "w") as archive:
+                    archive.writestr("original_narration.txt", raw)
+                    archive.writestr("fish_manifest.json", json.dumps(manifest))
+
+            before = {p.name: p.read_bytes() for p in root.iterdir()}
+            env = {k: v for k, v in os.environ.items() if not k.startswith("FISH_")}
+            env.update(PYTHONUTF8="1", FINANCE_RESOURCE_LOCK_DIR=str(root / "locks"))
+            def check(path):
+                return subprocess.run(
+                    [sys.executable, str(ROOT / "scripts" / "fish_audio_only.py"),
+                     "--validate-only", "--input", str(path)],
+                    capture_output=True, text=True, encoding="utf-8", env=env, timeout=30,
+                )
+            proc = check(root)
+            self.assertEqual(proc.returncode, 1, proc.stderr)
+            self.assertIn("验证失败：01.zip", proc.stdout)
+            self.assertIn("验证失败：02.zip", proc.stdout)
+            self.assertIn("segment b7 English hyphen-number token 'to-2'", proc.stdout)
+            self.assertIn("to-two", proc.stdout)
+            self.assertIn("验证通过：03.zip", proc.stdout)
+            self.assertIn("1 通过，2 失败", proc.stdout)
+            self.assertEqual(check(root / "03.zip").returncode, 0)
+            self.assertEqual({p.name: p.read_bytes() for p in root.iterdir()}, before)
+
+    def test_offline_validation_no_account_slot_or_synthesis(self):
+        import fish_audio_only as app
+        import threading
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "slide.zip"
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr("narration.txt", "Example narration for the first slide.")
+            with patch.object(app, "fish_slot") as slot, patch.object(app, "Vault") as vault, \
+                    patch.object(app, "run_checked", wraps=app.run_checked) as runner:
+                self.assertEqual(app.validate_only([path], report=lambda _: None), 0)
+                slot.assert_not_called()
+                vault.assert_not_called()
+                self.assertEqual([c.args[0] for c in runner.call_args_list], ["validate_manifest.py"])
+                stop = threading.Event()
+                stop.set()
+                with self.assertRaises(app._BatchCancelled):
+                    app.validate_only([path], stop_event=stop)
+                self.assertEqual(runner.call_count, 1)
+
     def test_preserves_original_assets_and_adds_portable_audio(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
