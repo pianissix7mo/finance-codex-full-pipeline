@@ -224,5 +224,31 @@ class UploadDiagnosticsTests(unittest.TestCase):
         self.assertEqual(upload._upload_audit_path(state),
                          Path(self.tmp.name) / 'work/upload_events/run-1/stage_11.external-attempt.events.jsonl')
 
+    def test_sanitizes_youtube_title_and_description_preserving_retry_identity(self):
+        self.assertEqual(
+            upload.sanitize_youtube_text("M >= 9, x <= 5, a > b, c < d"),
+            "M ≥ 9, x ≤ 5, a ＞ b, c ＜ d",
+        )
+        self.data = {
+            'title': 'Check a < b and c > d',
+            'description': 'proving M >= 9 and k <= 3',
+            'privacy': 'private',
+            'channel': 'finance',
+        }
+        self.identity = upload.upload_identity(self.video, self.data, 'test-run', 11)
+        upload.write_json_atomic(self.state, {
+            **self.identity,
+            'status': 'request_rejected',
+            'status_code': 400,
+            'attempt_count': 1,
+        })
+        result = self.send()
+        self.assertEqual(result['video_id'], VIDEO)
+        sent = self.session.post.call_args.kwargs['json']['snippet']
+        self.assertEqual(sent['title'], 'Check a ＜ b and c ＞ d')
+        self.assertEqual(sent['description'], 'proving M ≥ 9 and k ≤ 3')
+        self.assertEqual(self.saved()['metadata'], self.data)
+        self.assertEqual(self.saved()['metadata_sha256'], self.identity['metadata_sha256'])
+
 if __name__ == '__main__':
     unittest.main()

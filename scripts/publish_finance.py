@@ -629,6 +629,16 @@ def _upload_thumbnail_direct(
     return False, last_error
 
 
+def sanitize_youtube_text(text: str) -> str:
+    return (
+        text
+        .replace(">=", "≥")
+        .replace("<=", "≤")
+        .replace(">", "＞")
+        .replace("<", "＜")
+    )
+
+
 def upload_direct_to_youtube(session, video, data, thumbnail, *, attempt_state, identity) -> dict:
     if attempt_state is not None:
         session._finance_audit = (str(_upload_audit_path(Path(attempt_state))), identity.get("run_id"))
@@ -691,7 +701,8 @@ def _upload_direct_to_youtube(session, video, data, thumbnail, *, attempt_state,
                              "Content-Type": "application/json; charset=UTF-8",
                              "X-Upload-Content-Type": "video/mp4",
                              "X-Upload-Content-Length": str(video.stat().st_size)},
-                    json={"snippet": {"title": data["title"], "description": data.get("description", ""),
+                    json={"snippet": {"title": sanitize_youtube_text(data["title"]),
+                                      "description": sanitize_youtube_text(data.get("description", "")),
                                       "categoryId": data.get("category_id", "22")},
                           "status": _youtube_status(data)},
                     timeout=(30, 120),
