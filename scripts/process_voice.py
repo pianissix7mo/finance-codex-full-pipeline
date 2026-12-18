@@ -19,6 +19,8 @@ SPEED_MIN = 1.10
 SPEED_MAX = 1.12
 SPEED_STATE_FILENAME = "voice-speed.json"
 SPEED_MODE = "per-video-fixed"
+OPENING_EXTRA_SPEED_MARGIN = 1.005
+OPENING_EXTRA_SPEED_MAX = 1.10
 
 
 import os
@@ -236,6 +238,21 @@ def join_with_natural_pauses(segments, audio_parts, speed):
     return pieces, offsets, cursor_samples / RATE, boundaries
 
 
+def _apply_atempo(audio: np.ndarray, speed: float) -> np.ndarray:
+    """Apply ffmpeg atempo without altering sample rate or channel count."""
+    with tempfile.TemporaryDirectory() as tmp:
+        tmpdir = Path(tmp)
+        src_wav = tmpdir / "opening.wav"
+        dst_wav = tmpdir / "opening_sped.wav"
+        write_wav(src_wav, audio)
+        run([
+            "ffmpeg", "-nostdin", "-y", "-v", "error", "-i", str(src_wav),
+            "-af", f"atempo={speed:.6f},alimiter=limit=0.89:level=0",
+            "-ac", "1", "-ar", str(RATE), "-c:a", "pcm_s16le", str(dst_wav),
+        ])
+        return read_wav(dst_wav)
+
+
 def pad_opening_to_fixed_time(audio: np.ndarray, transition_seconds: float,
                               target_seconds: int, leading_silence: float) -> tuple[np.ndarray, float]:
     """Place lesson segment 2 at the precise intro endpoint, without cutting Fish."""
@@ -243,14 +260,33 @@ def pad_opening_to_fixed_time(audio: np.ndarray, transition_seconds: float,
     target_samples = round((target_seconds - leading_silence) * RATE)
     if transition < 0 or transition > len(audio):
         raise ValueError("Invalid opening Fish segment boundary")
+    opening = audio[:transition]
+    rest = audio[transition:]
     gap_samples = target_samples - transition
     if gap_samples < 0:
-        raise ValueError(
-            f"The opening Fish narration is {abs(gap_samples) / RATE:.2f}s too long for "
-            f"a {target_seconds}s reading page. Shorten only the opening speech."
-        )
-    return np.concatenate((audio[:transition], np.zeros(gap_samples, dtype=np.float32),
-                           audio[transition:])), gap_samples / RATE
+        overflow_seconds = abs(gap_samples) / RATE
+        if target_samples <= 0:
+            raise ValueError(
+                f"The opening Fish narration is {overflow_seconds:.2f}s too long for "
+                f"a {target_seconds}s reading page. Shorten only the opening speech."
+            )
+        required_speed = transition / target_samples
+        if required_speed > OPENING_EXTRA_SPEED_MAX:
+            raise ValueError(
+                f"The opening Fish narration is {overflow_seconds:.2f}s too long for "
+                f"a {target_seconds}s reading page (requires {required_speed:.3f}x extra speed, "
+                f"max {OPENING_EXTRA_SPEED_MAX:.2f}x). Shorten only the opening speech."
+            )
+        extra_speed = min(OPENING_EXTRA_SPEED_MAX, required_speed * OPENING_EXTRA_SPEED_MARGIN)
+        opening = _apply_atempo(opening, extra_speed)
+        gap_samples = target_samples - len(opening)
+        if gap_samples < 0:
+            raise ValueError(
+                f"The opening Fish narration is {abs(gap_samples) / RATE:.2f}s too long for "
+                f"a {target_seconds}s reading page even after {extra_speed:.3f}x extra speed. "
+                f"Shorten only the opening speech."
+            )
+    return np.concatenate((opening, np.zeros(gap_samples, dtype=np.float32), rest)), gap_samples / RATE
 
 
 def main() -> int:
@@ -306,15 +342,27 @@ def main() -> int:
             boundary['adjusted_pause_seconds'] *= speed * timing_scale
         intro_silence = 0.12 if narrated_intro else INTRO_SILENCE_SECONDS
         extra_reading_pause = 0.0
+        opening_scale = 1.0
+        rest_shift = 0.0
         if narrated_intro:
             # The first segment is the two-line spoken reading invitation.
             # The next Fish segment must start at exactly 15s, even if
             # this introduction happens to last only 8-12 seconds.
+            old_len = len(sped)
             transition = raw_offsets[1]["clean_start"] * timing_scale
+            old_transition = round(transition * RATE)
+            target_samples = round((args.reading_seconds - intro_silence) * RATE)
             sped, extra_reading_pause = pad_opening_to_fixed_time(
                 sped, transition, args.reading_seconds, intro_silence)
+            playback_duration = len(sped) / RATE
+            rest_shift = (len(sped) - old_len) / RATE
+            new_transition = target_samples - round(extra_reading_pause * RATE)
+            if old_transition > 0:
+                opening_scale = new_transition / old_transition
             boundaries[0]["kind"] = "fixed_reading"
-            boundaries[0]["adjusted_pause_seconds"] += extra_reading_pause
+            boundaries[0]["adjusted_pause_seconds"] = (
+                boundaries[0]["adjusted_pause_seconds"] * opening_scale + extra_reading_pause
+            )
         intro = np.zeros(round(RATE * intro_silence), dtype=np.float32)
         final_pcm = np.concatenate([intro, sped])
         final_wav = tmpdir / "final.wav"
@@ -325,13 +373,19 @@ def main() -> int:
 
     final_segments = []
     for index, seg in enumerate(raw_offsets):
-        shift = extra_reading_pause if narrated_intro and index > 0 else 0.0
+        if narrated_intro and index == 0:
+            final_start = intro_silence + seg["clean_start"] * timing_scale * opening_scale
+            final_end = intro_silence + seg["clean_end"] * timing_scale * opening_scale
+        else:
+            shift = rest_shift if narrated_intro and index > 0 else 0.0
+            final_start = intro_silence + seg["clean_start"] * timing_scale + shift
+            final_end = intro_silence + seg["clean_end"] * timing_scale + shift
         final_segments.append({
             "id": seg["id"],
             "scene_id": seg["scene_id"],
             "display_text": seg["display_text"],
-            "final_start": intro_silence + seg["clean_start"] * timing_scale + shift,
-            "final_end": intro_silence + seg["clean_end"] * timing_scale + shift,
+            "final_start": final_start,
+            "final_end": final_end,
         })
     if narrated_intro:
         # Round to the exact frame-aligned reading boundary. The PCM insertion
@@ -347,7 +401,7 @@ def main() -> int:
         "speed_range": json.loads(speed_state.read_text(encoding="utf-8"))["speed_range"],
         "speed_mode": SPEED_MODE,
         "reference_db": reference_db,
-        "final_duration": intro_silence + playback_duration + extra_reading_pause,
+        "final_duration": intro_silence + playback_duration,
         "pause_processing_version": 1,
         "pause_boundaries": boundaries,
     }

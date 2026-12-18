@@ -88,4 +88,58 @@ class ParallelVoiceTests(unittest.TestCase):
             self.assertEqual(payload['mode'],process_voice.SPEED_MODE)
 
 
+    def test_opening_overflow_rejects_above_speed_cap(self):
+        sample=np.ones(18*process_voice.RATE,dtype=np.float32)
+        with self.assertRaisesRegex(ValueError,'max 1.10x'):
+            process_voice.pad_opening_to_fixed_time(sample,17.0,15,0.12)
+
+    @unittest.skipUnless(shutil.which('ffmpeg'),'ffmpeg required for opening atempo adjustment')
+    def test_opening_small_overflow_auto_speeds_only_opening_and_syncs_timing(self):
+        rate=process_voice.RATE
+        opening_len=round(15.07*rate)
+        rest_len=round(2.0*rate)
+        opening=np.full(opening_len,0.2,dtype=np.float32)
+        rest=np.full(rest_len,0.4,dtype=np.float32)
+        combined=np.concatenate([opening,rest])
+        padded,silence=process_voice.pad_opening_to_fixed_time(combined,15.07,15,0.12)
+        target_samples=round((15-0.12)*rate)
+        self.assertGreaterEqual(silence,0.0)
+        self.assertEqual(len(padded),target_samples+rest_len)
+        self.assertTrue(np.array_equal(padded[target_samples:],rest))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base=Path(tmp)
+            # Freeze speed at 1.100 so b1 is ~15.07s after global atempo (0.19s over 14.88s).
+            (base/process_voice.SPEED_STATE_FILENAME).write_text(json.dumps({
+                'version':1,'speed':1.1,'speed_range':[1.10,1.12],'mode':process_voice.SPEED_MODE,
+            }))
+            t0=np.arange(round(16.6*rate))/rate
+            t1=np.arange(round(2.2*rate))/rate
+            seg0=base/'b1.wav'; seg1=base/'b2.wav'
+            process_voice.write_wav(seg0,(0.2*np.sin(2*np.pi*220*t0)).astype(np.float32))
+            process_voice.write_wav(seg1,(0.2*np.sin(2*np.pi*330*t1)).astype(np.float32))
+            manifest=base/'rendered.json'
+            manifest.write_text(json.dumps({'segments':[
+                {'id':'b1','scene_id':'scene-001','display_text':'Opening question.','file':str(seg0)},
+                {'id':'b2','scene_id':'scene-002','display_text':'Step one.','file':str(seg1)},
+            ]}))
+            audio=base/'final-voice.m4a'; timing_path=base/'final-timing.json'
+            with patch.object(sys,'argv',['process_voice.py',str(manifest),'--out-audio',str(audio),
+                '--out-timing',str(timing_path),'--reading-seconds','15','--reading-segment-id','b1']), \
+                contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(process_voice.main(),0)
+            timing=json.loads(timing_path.read_text())
+            b1,b2=timing['segments']
+            self.assertEqual(b2['final_start'],15.0)
+            self.assertLessEqual(b1['final_end'],15.0)
+            # Lesson segment duration stays ~2.0s (2.2s / 1.1), not sped up or shifted late.
+            self.assertAlmostEqual(b2['final_end']-b2['final_start'],2.0,delta=0.05)
+            self.assertAlmostEqual(timing['final_duration'],b2['final_end'],delta=0.02)
+            # Confirm decoded audio duration matches reported final_duration.
+            decoded=base/'decoded.wav'
+            process_voice.decode_segment(audio,decoded)
+            decoded_dur=len(process_voice.read_wav(decoded))/rate
+            self.assertAlmostEqual(decoded_dur,timing['final_duration'],delta=0.05)
+
+
 if __name__=='__main__':unittest.main()
