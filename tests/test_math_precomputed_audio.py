@@ -113,6 +113,45 @@ class MathPrecomputedAudioTests(unittest.TestCase):
             with self.assertRaises(Blocked):
                 import_precomputed_tts(ctx)
 
+    def test_prepare_allows_long_math_title_and_keeps_hash_and_empty_checks(self):
+        _, base_manifest = fixture()
+        long_title = b"Long Frozen Math Narration Title " * 4
+        self.assertGreater(len(long_title), 100)
+        body_bytes = b"\nRead the question.\n\nThe answer is four.\n"
+        raw = long_title + b"\n" + body_bytes
+        manifest = {
+            **base_manifest,
+            "source_sha256": sha(raw),
+            "source_body_text": "\nRead the question.\n\nThe answer is four.",
+        }
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "input.zip"
+            with zipfile.ZipFile(source, "w") as archive:
+                archive.writestr("original_narration.txt", raw)
+                archive.writestr("fish_manifest.json", json.dumps(manifest))
+            supplied, prefix, narration = prepare_zip(source, root, "auto")
+            self.assertEqual(supplied, manifest)
+            self.assertEqual(prefix, "tts")
+            self.assertEqual(narration, "original_narration.txt")
+
+            empty_title_raw = b"###\n" + body_bytes
+            with zipfile.ZipFile(source, "w") as archive:
+                archive.writestr("original_narration.txt", empty_title_raw)
+                archive.writestr("fish_manifest.json", json.dumps({
+                    **manifest, "source_sha256": sha(empty_title_raw),
+                }))
+            with self.assertRaisesRegex(ValueError, "mismatch"):
+                prepare_zip(source, root, "auto")
+
+            with zipfile.ZipFile(source, "w") as archive:
+                archive.writestr("original_narration.txt", raw)
+                archive.writestr("fish_manifest.json", json.dumps({
+                    **manifest, "source_sha256": "0" * 64,
+                }))
+            with self.assertRaisesRegex(ValueError, "mismatch"):
+                prepare_zip(source, root, "auto")
+
 
 if __name__ == "__main__":
     unittest.main()

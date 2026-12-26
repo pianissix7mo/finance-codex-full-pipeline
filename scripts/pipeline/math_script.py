@@ -372,8 +372,8 @@ def load_math_script_input(folder, root, validation_dir):
     if idx is None:
         raise Blocked("MATH_NARRATION", "Narration must have a title.")
     title = lines[idx].strip().lstrip("#").strip()
-    if not title or len(title) > 100:
-        raise Blocked("MATH_TITLE", "Narration title must be 1-100 characters.")
+    if not title:
+        raise Blocked("MATH_TITLE", "Narration title must not be empty.")
     body = "\n".join(lines[idx+1:])
     if not body.strip():
         raise Blocked("MATH_NARRATION", "Narration body is empty.")

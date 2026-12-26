@@ -353,7 +353,7 @@ def _frozen_math_manifest(archive, files, narration, raw, language):
     title_index = next((i for i, line in enumerate(lines) if line.strip()), None)
     title = lines[title_index].strip().lstrip("#").strip() if title_index is not None else ""
     body = "\n".join(lines[title_index + 1:]) if title_index is not None else ""
-    if (not title or len(title) > 100 or not body.strip()
+    if (not title or not body.strip()
             or manifest.get("schema_version") != 2
             or manifest.get("source_sha256") != hashlib.sha256(raw).hexdigest()
             or manifest.get("source_body_text") != body

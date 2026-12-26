@@ -139,8 +139,8 @@ def load_slideshow_input(folder, root, validation_dir):
     if title_index is None:
         raise Blocked('SLIDESHOW_NARRATION', '口播稿为空')
     title = lines[title_index].strip().lstrip('#').strip()
-    if not title or len(title) > 100 or SLIDE_HEADING.match(lines[title_index].replace('**', '')) or FISH_TAG.fullmatch(title):
-        raise Blocked('SLIDESHOW_TITLE', '第一非空行必须是最多 100 字符的视频主标题')
+    if not title or SLIDE_HEADING.match(lines[title_index].replace('**', '')) or FISH_TAG.fullmatch(title):
+        raise Blocked('SLIDESHOW_TITLE', '第一非空行必须是视频主标题')
     if any(re.search(r'(?i)\bHOOK\b', line) and re.match(r'^\s*(?:#+\s*)?[【\[]?\s*HOOK', line)
            for line in lines):
         raise Blocked('SLIDESHOW_HOOK', '图片+视频模式不使用独立 HOOK')

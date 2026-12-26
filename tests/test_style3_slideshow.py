@@ -377,6 +377,67 @@ class SlideshowContractTests(unittest.TestCase):
                 checked_visual_theme(theme)
             self.assertEqual(checked_visual_theme(theme, resumed=True), theme)
 
+    def test_long_first_line_title_preserves_bytes_hash_and_receipt_while_keeping_other_checks(self):
+        import hashlib
+        long_title = (
+            'Moral Letters to Lucilius | EP11: How to Grieve Without Breaking — '
+            'And the Heroic Soul in a Broken Body'
+        )
+        self.assertGreater(len(long_title), 100)
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            folder = fixture(base/'input')
+            narration = folder/'original_narration.txt'
+            narration.write_text(
+                f'{long_title}\n\n'
+                'Slide 01\n'
+                '[warmly] In 2026, the first reflection remained calm and clear.\n\n'
+                'Slide 02\n'
+                'Researchers preserved 3.5 billion examples without changing a byte.\n',
+                encoding='utf-8',
+            )
+            raw_bytes = narration.read_bytes()
+            expected_sha = hashlib.sha256(raw_bytes).hexdigest()
+            result = load_input(folder, ROOT, base/'job', visual_theme='style3')
+            verify_snapshot(result)
+            self.assertEqual(narration.read_bytes(), raw_bytes)
+            self.assertEqual(result['narration_sha256'], expected_sha)
+            manifest = read_json(base/'job'/'manifest.json')
+            self.assertEqual(manifest['source_sha256'], expected_sha)
+            receipt = read_json(base/'job'/'manifest-validation.json')
+            self.assertTrue(receipt['ok'])
+            self.assertEqual(receipt['manifest_sha256'], result['fish_manifest']['sha256'])
+
+            # YouTube metadata.json title limit (100 chars) stays enforced.
+            (folder/'metadata.json').write_text(
+                json.dumps({'long': {'title': 'T' * 101, 'description': 'Valid description.'}}),
+                encoding='utf-8',
+            )
+            with self.assertRaises(Blocked) as blocked:
+                load_input(folder, ROOT, base/'job-meta-too-long', visual_theme='style3')
+            self.assertEqual(blocked.exception.data['code'], 'SLIDESHOW_METADATA')
+
+            # Restore valid metadata and confirm non-title first lines and prelude are still rejected.
+            (folder/'metadata.json').write_text(
+                json.dumps({'long': {'title': 'Valid YouTube title', 'description': 'Valid description.'}}),
+                encoding='utf-8',
+            )
+            for idx, first_line in enumerate(('###   ', 'Slide 1', '[warmly]')):
+                narration.write_text(
+                    f'{first_line}\n\nSlide 01\nBody one.\n\nSlide 02\nBody two.\n',
+                    encoding='utf-8',
+                )
+                with self.subTest(first_line=first_line), self.assertRaises(Blocked) as blocked:
+                    load_input(folder, ROOT, base/f'job-bad-title-{idx}', visual_theme='style3')
+                self.assertEqual(blocked.exception.data['code'], 'SLIDESHOW_TITLE')
+            narration.write_text(
+                f'{long_title}\nUnexpected prelude line.\n\nSlide 01\nBody one.\n\nSlide 02\nBody two.\n',
+                encoding='utf-8',
+            )
+            with self.assertRaises(Blocked) as blocked:
+                load_input(folder, ROOT, base/'job-prelude', visual_theme='style3')
+            self.assertEqual(blocked.exception.data['code'], 'SLIDESHOW_PRELUDE')
+
 
 
 class FishPairedConfigTests(unittest.TestCase):

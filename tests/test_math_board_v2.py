@@ -353,6 +353,42 @@ class MathBoardV2Tests(unittest.TestCase):
             with self.assertRaises(Blocked):
                 validate_math_script(math, ["b1", "b2", "b3"])
 
+    def test_long_narration_title_allowed_while_empty_and_long_metadata_rejected(self):
+        long_title = "Long Math Board V2 Title " * 6
+        self.assertGreater(len(long_title), 100)
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            source = base / "input"
+            fixture(source)
+            narration = source / "original_narration.txt"
+            manifest_path = source / "fish_manifest.json"
+            body = "\n".join(narration.read_text(encoding="utf-8").splitlines()[1:])
+            narration.write_text(long_title + "\n" + body + "\n", encoding="utf-8")
+            raw_bytes = narration.read_bytes()
+            manifest = read_json(manifest_path)
+            manifest["source_sha256"] = digest(narration)
+            manifest["source_body_text"] = body
+            write_json(manifest_path, manifest)
+            payload = load_input(source, ROOT, base / "job", visual_theme="style4")
+            self.assertEqual(narration.read_bytes(), raw_bytes)
+            self.assertEqual(payload["narration_sha256"], digest(narration))
+            self.assertTrue(read_json(base / "job" / "manifest-validation.json")["ok"])
+
+            meta = read_json(source / "metadata.json")
+            bad_meta = {**meta, "title": "T" * 101, "long": {**meta["long"], "title": "T" * 101}}
+            write_json(source / "metadata.json", bad_meta)
+            with self.assertRaises(Blocked) as blocked:
+                load_input(source, ROOT, base / "job-meta", visual_theme="style4")
+            self.assertEqual(blocked.exception.data["code"], "MATH_METADATA")
+
+            write_json(source / "metadata.json", meta)
+            narration.write_text("###\n" + body + "\n", encoding="utf-8")
+            manifest["source_sha256"] = digest(narration)
+            write_json(manifest_path, manifest)
+            with self.assertRaises(Blocked) as blocked:
+                load_input(source, ROOT, base / "job-empty", visual_theme="style4")
+            self.assertEqual(blocked.exception.data["code"], "MATH_TITLE")
+
 
 if __name__ == "__main__":
     unittest.main()

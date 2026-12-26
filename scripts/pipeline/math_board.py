@@ -60,8 +60,8 @@ def load_math_input(folder, root, validation_dir):
     if title_index is None:
         raise Blocked("MATH_NARRATION", "Narration is empty.")
     title = lines[title_index].strip().lstrip("#").strip()
-    if not title or len(title) > 100:
-        raise Blocked("MATH_TITLE", "Math title must be between 1 and 100 characters.")
+    if not title:
+        raise Blocked("MATH_TITLE", "Math title must not be empty.")
     source_body = "\n".join(lines[title_index + 1:])
     if not source_body.strip():
         raise Blocked("MATH_NARRATION", "Narration body is empty.")
